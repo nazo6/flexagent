@@ -764,6 +764,178 @@ async fn permission_policy_can_be_set_while_stopped() {
 }
 
 #[tokio::test]
+async fn cancel_on_stopped_session_is_safe_noop() {
+    let (manager, mock, dir) = setup().await;
+    let (_repo, session_id) = setup_stopped_session(&manager, &mock, &dir, "stopped cancel").await;
+
+    manager
+        .control(
+            &CommandId::from("c-cancel-stopped"),
+            &session_id,
+            &SessionControlAction::Cancel,
+        )
+        .await
+        .expect("cancel while stopped");
+}
+
+#[tokio::test]
+async fn model_and_mode_changes_while_stopped_apply_on_resume() {
+    let (manager, mock, dir) = setup().await;
+    mock.set_start_capabilities(AgentCapabilitiesPreview {
+        current_mode: Some("code".to_owned()),
+        available_modes: vec![
+            ModeInfo {
+                mode_id: "code".to_owned(),
+                name: "Code".to_owned(),
+                description: None,
+            },
+            ModeInfo {
+                mode_id: "plan".to_owned(),
+                name: "Plan".to_owned(),
+                description: None,
+            },
+        ],
+        config_options: vec![
+            ConfigOptionInfo {
+                key: "mode".to_owned(),
+                name: "Mode".to_owned(),
+                description: None,
+                category: Some(ConfigOptionCategory::Mode),
+                current_value: choice("code"),
+                options: vec![choice("code"), choice("plan")],
+            },
+            ConfigOptionInfo {
+                key: "model".to_owned(),
+                name: "Model".to_owned(),
+                description: None,
+                category: Some(ConfigOptionCategory::Model),
+                current_value: choice("gpt-5"),
+                options: vec![choice("gpt-5"), choice("gpt-4")],
+            },
+            ConfigOptionInfo {
+                key: "thought_level".to_owned(),
+                name: "Thought level".to_owned(),
+                description: None,
+                category: Some(ConfigOptionCategory::ThoughtLevel),
+                current_value: choice("low"),
+                options: vec![choice("low"), choice("high")],
+            },
+        ],
+    });
+    let (_repo, session_id) = setup_stopped_session(&manager, &mock, &dir, "stopped config").await;
+
+    manager
+        .control(
+            &CommandId::from("c-config-stopped"),
+            &session_id,
+            &SessionControlAction::SetConfig {
+                key: "model".to_owned(),
+                value: choice("gpt-4"),
+            },
+        )
+        .await
+        .expect("set config while stopped");
+    manager
+        .control(
+            &CommandId::from("c-mode-stopped"),
+            &session_id,
+            &SessionControlAction::SetMode {
+                mode_id: "plan".to_owned(),
+            },
+        )
+        .await
+        .expect("set mode while stopped");
+
+    // The projection immediately reflects the selection so every client shows it.
+    let stored = manager
+        .bus()
+        .db()
+        .session_resume_config(&session_id)
+        .await
+        .expect("query")
+        .expect("resume config");
+    assert_eq!(stored.current_mode.as_deref(), Some("plan"));
+    let model = stored
+        .config_options
+        .iter()
+        .find(|option| option.key == "model")
+        .expect("model option");
+    assert_eq!(model.current_value, choice("gpt-4"));
+    let mode = stored
+        .config_options
+        .iter()
+        .find(|option| is_mode_option(option))
+        .expect("mode option");
+    assert_eq!(mode.current_value, choice("plan"));
+
+    mock.set_resume_supported(true);
+    manager
+        .resume(ResumeParams {
+            command_id: &CommandId::from("c-resume-config"),
+            session_id: &session_id,
+            force_replay: false,
+        })
+        .await
+        .expect("resume");
+    wait_idle(&manager, &session_id).await;
+
+    let starts = mock.starts();
+    let start = starts.last().expect("resume start");
+    assert_eq!(start.initial_mode.as_deref(), Some("plan"));
+    assert!(
+        start
+            .initial_config
+            .iter()
+            .any(|config| config.key == "model" && config.value == choice("gpt-4"))
+    );
+    assert!(
+        start
+            .initial_config
+            .iter()
+            .any(|config| config.key == "thought_level" && config.value == choice("low"))
+    );
+    // The mode is applied through `initial_mode`, not twice as a config option.
+    assert!(
+        !start
+            .initial_config
+            .iter()
+            .any(|config| config.key == "mode")
+    );
+}
+
+#[tokio::test]
+async fn unknown_config_key_while_stopped_is_rejected() {
+    let (manager, mock, dir) = setup().await;
+    let preview = AgentCapabilitiesPreview {
+        current_mode: Some("code".to_owned()),
+        available_modes: Vec::new(),
+        config_options: vec![ConfigOptionInfo {
+            key: "model".to_owned(),
+            name: "Model".to_owned(),
+            description: None,
+            category: Some(ConfigOptionCategory::Model),
+            current_value: choice("gpt-5"),
+            options: vec![choice("gpt-5")],
+        }],
+    };
+    mock.set_start_capabilities(preview);
+    let (_repo, session_id) = setup_stopped_session(&manager, &mock, &dir, "unknown config").await;
+
+    let err = manager
+        .control(
+            &CommandId::from("c-config-unknown"),
+            &session_id,
+            &SessionControlAction::SetConfig {
+                key: "missing".to_owned(),
+                value: choice("x"),
+            },
+        )
+        .await
+        .expect_err("unknown key");
+    assert!(matches!(err, NodeError::InvalidState(_)));
+}
+
+#[tokio::test]
 async fn resume_restores_permission_policy() {
     let (manager, mock, dir) = setup().await;
     let (_repo, session_id) = setup_stopped_session(&manager, &mock, &dir, "policy resume").await;

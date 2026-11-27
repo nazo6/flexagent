@@ -97,6 +97,8 @@ pub(crate) struct MockStart {
     pub fork_from: Option<String>,
     /// Native fork boundary (before this agent message)
     pub fork_before_message_id: Option<String>,
+    /// Initial mode applied after `session/new` / restore
+    pub initial_mode: Option<String>,
     /// Initial configuration applied after `session/new`
     pub initial_config: Vec<InitialConfig>,
 }
@@ -372,6 +374,7 @@ impl AgentDriver for MockAgent {
             resume: req.resume,
             fork_from: req.fork_from,
             fork_before_message_id: req.fork_before_message_id,
+            initial_mode: req.initial_mode,
             initial_config: req.initial_config,
         });
         if let Some(agent_session_id) = bound_agent_session.clone() {

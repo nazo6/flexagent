@@ -267,35 +267,45 @@ impl SessionManager {
             return Ok(());
         }
 
-        // The remaining actions operate on the running agent, so the session must
-        // be active. Do not hold the lock across await (clone the handle, then operate)
-        let (handle, is_busy) = {
-            let sessions = self.inner.sessions.lock().expect("sessions poisoned");
-            let session = sessions.active.get(session_id).ok_or_else(|| {
-                NodeError::InvalidSession(format!("session {session_id} is not active"))
-            })?;
-            (Arc::clone(&session.handle), session.busy)
-        };
+        // Mode / config changes are meaningful without a live agent: they are
+        // persisted so the next resume applies them (see `resume_stopped_session`).
+        // Wait for an in-flight resume first so the change is not lost while the
+        // driver is starting.
+        let wait_for_resume = matches!(
+            action,
+            SessionControlAction::SetMode { .. } | SessionControlAction::SetConfig { .. }
+        );
+        let active = self.active_handle(session_id, wait_for_resume).await?;
         match action {
-            SessionControlAction::SetMode { mode_id } => handle
-                .set_mode(mode_id.clone())
-                .await
-                .map_err(|err| NodeError::Hub(format!("failed to set mode: {err:#}"))),
-            SessionControlAction::SetConfig { key, value } => handle
-                .set_config(key.clone(), value.clone())
-                .await
-                .map_err(|err| NodeError::Hub(format!("failed to set config: {err:#}"))),
+            SessionControlAction::SetMode { mode_id } => match active {
+                Some((handle, _)) => handle
+                    .set_mode(mode_id.clone())
+                    .await
+                    .map_err(|err| NodeError::Hub(format!("failed to set mode: {err:#}"))),
+                None => self.set_mode_while_stopped(session_id, mode_id).await,
+            },
+            SessionControlAction::SetConfig { key, value } => match active {
+                Some((handle, _)) => handle
+                    .set_config(key.clone(), value.clone())
+                    .await
+                    .map_err(|err| NodeError::Hub(format!("failed to set config: {err:#}"))),
+                None => self.set_config_while_stopped(session_id, key, value).await,
+            },
             SessionControlAction::SetPermissionPolicy { .. } => {
                 unreachable!("the approval policy is handled before the active-session lookup")
             }
-            SessionControlAction::Compact => handle
-                .compact_context()
-                .await
-                .map_err(|err| NodeError::Hub(format!("failed to compact: {err:#}"))),
+            SessionControlAction::Compact => {
+                let (handle, _) = active.ok_or_else(|| inactive_session(session_id))?;
+                handle
+                    .compact_context()
+                    .await
+                    .map_err(|err| NodeError::Hub(format!("failed to compact: {err:#}")))
+            }
             SessionControlAction::Revert {
                 up_to_node_seq,
                 files,
             } => {
+                let (handle, is_busy) = active.ok_or_else(|| inactive_session(session_id))?;
                 if is_busy {
                     return Err(NodeError::InvalidState(
                         "revert requires an idle session".to_owned(),
@@ -339,7 +349,11 @@ impl SessionManager {
                 Ok(())
             }
             SessionControlAction::Cancel => {
-                // If already idle (no turn running) there is nothing to cancel, so treat as success
+                // If already stopped or idle (no turn running) there is nothing
+                // to cancel, so treat as success.
+                let Some((handle, is_busy)) = active else {
+                    return Ok(());
+                };
                 if !is_busy {
                     return Ok(());
                 }
@@ -348,20 +362,151 @@ impl SessionManager {
                     .await
                     .map_err(|err| NodeError::Hub(format!("failed to cancel: {err:#}")))
             }
-            SessionControlAction::KillTerminal { terminal_id } => handle
-                .kill_terminal(terminal_id)
-                .await
-                .map_err(|err| NodeError::Hub(format!("failed to kill terminal: {err:#}"))),
-            SessionControlAction::Kill => handle
-                .shutdown()
-                .await
-                .map_err(|err| NodeError::Hub(format!("failed to shutdown: {err:#}"))),
-            SessionControlAction::Dispose => handle
-                .dispose()
-                .await
-                .map_err(|err| NodeError::Hub(format!("failed to dispose: {err:#}"))),
+            SessionControlAction::KillTerminal { terminal_id } => {
+                let (handle, _) = active.ok_or_else(|| inactive_session(session_id))?;
+                handle
+                    .kill_terminal(terminal_id)
+                    .await
+                    .map_err(|err| NodeError::Hub(format!("failed to kill terminal: {err:#}")))
+            }
+            SessionControlAction::Kill => {
+                let (handle, _) = active.ok_or_else(|| inactive_session(session_id))?;
+                handle
+                    .shutdown()
+                    .await
+                    .map_err(|err| NodeError::Hub(format!("failed to shutdown: {err:#}")))
+            }
+            SessionControlAction::Dispose => {
+                let (handle, _) = active.ok_or_else(|| inactive_session(session_id))?;
+                handle
+                    .dispose()
+                    .await
+                    .map_err(|err| NodeError::Hub(format!("failed to dispose: {err:#}")))
+            }
         }
     }
+
+    /// Returns the live handle and busy flag, optionally waiting for an
+    /// in-flight resume.
+    async fn active_handle(
+        &self,
+        session_id: &str,
+        wait_for_resume: bool,
+    ) -> Result<Option<(Arc<dyn ActiveSessionHandle>, bool)>, NodeError> {
+        let deadline = Instant::now() + AUTO_RESUME_TIMEOUT;
+        loop {
+            let (active, resuming) = {
+                let sessions = self.inner.sessions.lock().expect("sessions poisoned");
+                (
+                    sessions
+                        .active
+                        .get(session_id)
+                        .map(|session| (Arc::clone(&session.handle), session.busy)),
+                    sessions.resuming.contains(session_id),
+                )
+            };
+            if active.is_some() || !resuming || !wait_for_resume {
+                return Ok(active);
+            }
+            if Instant::now() >= deadline {
+                return Err(NodeError::InvalidState(format!(
+                    "session is resuming: {session_id}"
+                )));
+            }
+            tokio::time::sleep(RESUME_WAIT_INTERVAL).await;
+        }
+    }
+
+    /// Applies a mode change to a stopped session.
+    ///
+    /// The persisted capabilities double as the desired configuration: the
+    /// change is projected immediately (so every client sees it) and applied
+    /// to the agent when the session resumes.
+    async fn set_mode_while_stopped(
+        &self,
+        session_id: &str,
+        mode_id: &str,
+    ) -> Result<(), NodeError> {
+        let mut config = self.resume_config(session_id).await?;
+        config.current_mode = Some(mode_id.to_owned());
+        if let Some(option) = config
+            .config_options
+            .iter_mut()
+            .find(|option| is_mode_option(option))
+        {
+            option.current_value = option
+                .options
+                .iter()
+                .find(|value| value.select_value() == Some(mode_id))
+                .cloned()
+                .unwrap_or_else(|| {
+                    ConfigOptionValue::Choice(ConfigOptionChoice::from_value(mode_id.to_owned()))
+                });
+        }
+        self.record_resume_config(session_id, config).await
+    }
+
+    /// Applies a config change to a stopped session (see
+    /// [`Self::set_mode_while_stopped`]).
+    async fn set_config_while_stopped(
+        &self,
+        session_id: &str,
+        key: &str,
+        value: &ConfigOptionValue,
+    ) -> Result<(), NodeError> {
+        let mut config = self.resume_config(session_id).await?;
+        let option = config
+            .config_options
+            .iter_mut()
+            .find(|option| option.key == key)
+            .ok_or_else(|| NodeError::InvalidState(format!("unknown config option: {key}")))?;
+        option.current_value = value.clone();
+        if is_mode_option(option) {
+            config.current_mode = value.select_value().map(str::to_owned);
+        }
+        self.record_resume_config(session_id, config).await
+    }
+
+    /// Loads the configuration baseline for a session.
+    async fn resume_config(
+        &self,
+        session_id: &str,
+    ) -> Result<fxg_db::SessionResumeConfig, NodeError> {
+        self.inner
+            .bus
+            .db()
+            .session_resume_config(session_id)
+            .await?
+            .ok_or_else(|| NodeError::InvalidSession(session_id.to_owned()))
+    }
+
+    /// Projects the configuration baseline as `CapabilitiesUpdated`.
+    async fn record_resume_config(
+        &self,
+        session_id: &str,
+        config: fxg_db::SessionResumeConfig,
+    ) -> Result<(), NodeError> {
+        self.inner
+            .bus
+            .record(
+                session_id,
+                UnifiedEventPayload::CapabilitiesUpdated {
+                    current_mode: config.current_mode,
+                    available_modes: Vec::new(),
+                    available_commands: Vec::new(),
+                    config_options: config.config_options,
+                    fork_scope: None,
+                    native_features: Vec::new(),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+/// Error for an operation that requires a running session.
+fn inactive_session(session_id: &str) -> NodeError {
+    NodeError::InvalidSession(format!("session {session_id} is not active"))
 }
 
 /// Sends the prompt at the head of the queue after a turn ends.

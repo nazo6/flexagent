@@ -10,12 +10,12 @@ use std::time::Duration;
 
 use fxg_agent::{AgentAuthRequired, DriverEvent, StartSessionRequest};
 use fxg_protocol::client_api::AgentCapabilitiesPreview;
-use fxg_protocol::common::{ConfigOptionCategory, ConfigOptionInfo, InitialConfig, SessionStatus};
+use fxg_protocol::common::{InitialConfig, SessionStatus};
 use fxg_protocol::events::UnifiedEventPayload;
 use fxg_protocol::util::uuid_v7;
 use tokio::sync::mpsc;
 
-use super::{Inner, NodeError, ProbeCacheEntry, ProbeKey, SessionManager};
+use super::{Inner, NodeError, ProbeCacheEntry, ProbeKey, SessionManager, is_model_option};
 
 /// Upper bound for starting the agent process and creating the ACP session.
 ///
@@ -90,12 +90,6 @@ impl Inner {
             preview,
         );
     }
-}
-
-/// Whether the option selects the agent's model.
-fn is_model_option(option: &ConfigOptionInfo) -> bool {
-    option.category.as_ref() == Some(&ConfigOptionCategory::Model)
-        || (option.category.is_none() && option.key == "model")
 }
 
 /// Stable cache key for the initial configuration applied to a probe.

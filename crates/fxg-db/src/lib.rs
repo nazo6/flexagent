@@ -54,5 +54,6 @@ pub use push::PushSubscriptionRecord;
 pub use queries::ProjectSessionCursor;
 pub use queries::SessionFilter;
 pub use queries::SessionPage;
+pub use queries::SessionResumeConfig;
 pub use registration::{NodeRecord, ProjectBindingRecord, ProjectRecord};
 pub use settings::NodePairing;

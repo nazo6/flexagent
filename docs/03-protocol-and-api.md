@@ -86,7 +86,8 @@ Client ⇔ Hub / Local Node（HTTP / WebSocket）で共有する型を定義し�
 `revert` / `compact` / `cancel` / `kill_terminal` / `kill` / `dispose` を持ちます。
 
 - `set_mode` / `set_config` / `set_permission_policy`: モード・設定・承認ポリシーを
-  変更する。
+  変更する。停止中 (未レジューム) のセッションでも受け付け、モード・設定は次回の
+  レジューム時にエージェントへ再適用される。
 - `revert`: 指定した `up_to_node_seq` まで会話を戻す。native driver では
   `files = true` により workspace のファイルも復元でき、`SessionReverted` が
   記録される。

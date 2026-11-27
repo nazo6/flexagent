@@ -828,6 +828,35 @@ impl SessionManager {
             .resolve_launch_spec(&session.agent_id, &cwd, &[])
             .await?;
 
+        // Re-apply the persisted baseline so model / mode changes made while
+        // the session was stopped survive the resume (and the history-replay
+        // fallback, which creates a fresh agent session).
+        let resume_config = self
+            .inner
+            .bus
+            .db()
+            .session_resume_config(session_id)
+            .await?
+            .ok_or_else(|| NodeError::InvalidSession(session_id.to_owned()))?;
+        let initial_mode = resume_config.current_mode;
+        let mut config_options: Vec<_> = resume_config
+            .config_options
+            .into_iter()
+            // The mode selector is applied through `initial_mode`; sending it
+            // as a config option would apply it twice.
+            .filter(|option| !is_mode_option(option))
+            .collect();
+        // Apply the model first: dependent options (effort levels, ...) are
+        // validated against the selected model.
+        config_options.sort_by_key(|option| !is_model_option(option));
+        let initial_config: Vec<InitialConfig> = config_options
+            .into_iter()
+            .map(|option| InitialConfig {
+                key: option.key,
+                value: option.current_value,
+            })
+            .collect();
+
         // Attempt native restore (the caller injects a replay if it fails)
         let (agent_session_id, allow_fresh) = match mode {
             // With `--replay`, do not pass the agent-side ID so a fresh session is created
@@ -844,7 +873,7 @@ impl SessionManager {
                 cwd: &cwd,
                 spec: &spec,
                 extra_args: Vec::new(),
-                initial_mode: None,
+                initial_mode,
                 has_custom_title: true,
                 resume: Some(ResumeRequest {
                     agent_session_id,
@@ -853,7 +882,7 @@ impl SessionManager {
                 }),
                 fork_from: None,
                 fork_before_message_id: None,
-                initial_config: Vec::new(),
+                initial_config,
             })
             .await?;
 

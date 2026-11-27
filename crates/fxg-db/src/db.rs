@@ -339,6 +339,14 @@ impl Db {
         queries::get_session(&self.pool, session_id).await
     }
 
+    /// Configuration baseline re-applied when a session resumes.
+    pub async fn session_resume_config(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<queries::SessionResumeConfig>, DbError> {
+        queries::session_resume_config(&self.pool, session_id).await
+    }
+
     /// Returns the node that owns a session (including deleted / tombstoned rows).
     pub async fn session_owner(
         &self,

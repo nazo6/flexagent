@@ -31,10 +31,11 @@
 )]
 
 use fxg_protocol::common::{
-    AuditAction, AuditLogEntry, ElicitationMode, ElicitationRequestEntry, ElicitationRequestStatus,
-    EventType, ForkScope, NodeLifecycleStatus, NodeSummary, PermissionPolicy,
-    PermissionRequestEntry, PermissionRequestStatus, ProjectBindingSummary, ProjectSummary,
-    ResolvedBy, SearchHit, SessionCursor, SessionStatus, SessionSummary, SessionUsage,
+    AuditAction, AuditLogEntry, ConfigOptionInfo, ElicitationMode, ElicitationRequestEntry,
+    ElicitationRequestStatus, EventType, ForkScope, NodeLifecycleStatus, NodeSummary,
+    PermissionPolicy, PermissionRequestEntry, PermissionRequestStatus, ProjectBindingSummary,
+    ProjectSummary, ResolvedBy, SearchHit, SessionCursor, SessionStatus, SessionSummary,
+    SessionUsage,
 };
 use fxg_protocol::events::SessionEventBatch;
 use fxg_protocol::node_hub::SessionSyncState;
@@ -439,6 +440,44 @@ pub async fn get_session(
     .fetch_optional(pool)
     .await?;
     row.map(SessionRow::into_summary).transpose()
+}
+
+/// Persisted session configuration re-applied when the session resumes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionResumeConfig {
+    /// Last selected mode (`None` = keep the agent default)
+    pub current_mode: Option<String>,
+    /// Last reported / selected configuration options
+    pub config_options: Vec<ConfigOptionInfo>,
+}
+
+/// Retrieves the configuration baseline for resuming a session.
+///
+/// The projection stores the last capabilities reported by the agent. While a
+/// session is stopped, `set_config` / `set_mode` update the same projection, so
+/// this is also the desired configuration for the next resume. Returns `None`
+/// when the session does not exist (or is deleted).
+pub async fn session_resume_config(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<Option<SessionResumeConfig>, DbError> {
+    let row = sqlx::query!(
+        r#"
+        SELECT current_mode, config_options_json
+          FROM sessions
+         WHERE session_id = ? AND deleted_at IS NULL
+        "#,
+        session_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some(SessionResumeConfig {
+        current_mode: row.current_mode,
+        config_options: serde_json::from_str(&row.config_options_json)?,
+    }))
 }
 
 /// Returns the node that owns a session, including tombstoned (deleted) rows.

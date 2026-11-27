@@ -25,7 +25,8 @@ use fxg_agent::{
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::AgentCapabilitiesPreview;
 use fxg_protocol::common::{
-    ClientSource, ElicitationAction, ElicitationContent, ElicitationMode, ElicitationSchema,
+    ClientSource, ConfigOptionCategory, ConfigOptionChoice, ConfigOptionInfo, ConfigOptionValue,
+    ElicitationAction, ElicitationContent, ElicitationMode, ElicitationSchema, InitialConfig,
     PermissionOption, PermissionPolicy, PromptInput, ResolvedBy, SessionControlAction,
     SessionStatus,
 };
@@ -69,6 +70,21 @@ pub type DriverFactory =
 /// Builds the default driver factory from a shared catalog.
 fn catalog_driver_factory(catalog: Arc<AgentCatalog>) -> DriverFactory {
     Arc::new(move |spec: &AgentLaunchSpec| catalog.driver_for(spec))
+}
+
+/// Whether a config option selects the session mode.
+///
+/// Some agents report the mode selector without a category, using the key
+/// `mode` (mirrors the normalization in `fxg-agent`).
+fn is_mode_option(option: &ConfigOptionInfo) -> bool {
+    option.category.as_ref() == Some(&ConfigOptionCategory::Mode)
+        || (option.category.is_none() && option.key == "mode")
+}
+
+/// Whether a config option selects the agent model.
+fn is_model_option(option: &ConfigOptionInfo) -> bool {
+    option.category.as_ref() == Some(&ConfigOptionCategory::Model)
+        || (option.category.is_none() && option.key == "model")
 }
 
 /// Result of `ensure_session`.

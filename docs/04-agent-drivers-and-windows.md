@@ -463,6 +463,14 @@ Web UI はプロジェクトとエージェントの組み合わせごとに最�
 `initial_config` には、現在のエージェントのプローブ結果と照合済みの値だけを
 送ります (プローブできなかった場合はエージェント既定値を使う)。
 
+停止中 (未レジューム) のセッションでも `set_mode` / `set_config` を受け付けます。
+変更は `CapabilitiesUpdated` として `sessions.current_mode` /
+`config_options_json` に投影され、全クライアントに即時反映されます。次回の
+レジュームでは、この投影を `initial_mode` / `initial_config` としてエージェントに
+再適用します (ネイティブ復元が失敗して履歴リプレイ用の新しいセッションを作る
+場合も同じです)。モードは `initial_mode` で適用するため、`initial_config` からは
+モード用の config option を除外します。
+
 ### 4.4 新規セッション前の能力プローブ
 
 ACP は `initialize` ではモデル一覧を返さず、`session/new` のレスポンスに含まれる
