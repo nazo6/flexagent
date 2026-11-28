@@ -2,6 +2,7 @@ import { ApiError } from "#lib/api/errors.ts";
 import type { ApiClient } from "#lib/api/client.ts";
 import type { AttachmentMeta, Draft } from "#lib/generated/bindings.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { problems } from "#lib/stores/problems.svelte.ts";
 import { randomUuid } from "#lib/uuid.ts";
 import { SvelteMap } from "svelte/reactivity";
 import { toast } from "svelte-sonner";
@@ -92,6 +93,17 @@ export function saveActiveDraftId(scope: string, draftId: string, storage?: Stor
   }
 }
 
+/** Forgets the selected draft for one scope (device-local). */
+export function clearActiveDraftId(scope: string, storage?: Storage | null): void {
+  const store = resolveStorage(storage);
+  if (store === null) return;
+  try {
+    store.removeItem(ACTIVE_KEY_PREFIX + scope);
+  } catch {
+    // Selection is a convenience; ignore quota / disabled storage.
+  }
+}
+
 function loadLegacyDraft(sessionId: string, storage?: Storage | null): string {
   const store = resolveStorage(storage);
   if (store === null) return "";
@@ -149,8 +161,15 @@ export class ComposerDraftStore {
   #status = new SvelteMap<string, DraftSaveStatus>();
   #apis = new Map<string, ApiClient>();
   #scopeSession = new Map<string, string | null>();
+  #contexts = new Map<string, DraftContext>();
   #loaded = new Set<string>();
   #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** First-draft creation in flight per scope (coalesces early keystrokes). */
+  #creating = new Map<string, Promise<void>>();
+  /** Newest body typed while that first draft is being created. */
+  #pendingBody = new Map<string, string>();
+  /** Invalidates in-flight creations after the scope is cleared. */
+  #epochs = new Map<string, number>();
   #deviceId: string;
   #storage: Storage | null | undefined;
 
@@ -177,8 +196,8 @@ export class ComposerDraftStore {
   }
 
   /**
-   * Loads the scope once. A scope with no drafts gets one (migrating the old
-   * localStorage draft on the first run) so the composer always has an editor.
+   * Loads the scope once. Empty scopes stay empty: the composer is just a
+   * blank editor until the first edit creates a draft.
    */
   async ensure(
     scope: string,
@@ -188,18 +207,34 @@ export class ComposerDraftStore {
   ): Promise<Draft | null> {
     this.#apis.set(scope, api);
     this.#scopeSession.set(scope, sessionId);
+    this.#contexts.set(scope, context);
     if (this.#loaded.has(scope)) return this.activeDraft(scope);
     this.#loaded.add(scope);
 
     try {
       let drafts = await this.#fetch(api, sessionId);
-      if (drafts.length === 0) {
+      // A draft created by typing while the list was loading is not in the
+      // response; keep it instead of overwriting the local cache.
+      const local = this.list(scope);
+      if (drafts.length === 0 && local.length === 0) {
         // The pre-multi-draft store used `fxg:composer_draft:<id>`; the
         // new-session screen used the fixed id "new-session".
         const legacyId = sessionId ?? "new-session";
         const legacy = loadLegacyDraft(legacyId, this.#storage);
-        drafts = [await this.#createRemote(api, sessionId, legacy, context)];
-        if (legacy !== "") clearLegacyDraft(legacyId, this.#storage);
+        clearLegacyDraft(legacyId, this.#storage);
+        if (legacy.trim() !== "") {
+          drafts = [await this.#createRemote(api, sessionId, legacy, context)];
+        }
+      }
+      if (local.length > 0) {
+        const fetchedIds = new Set(drafts.map((draft) => draft.draft_id));
+        drafts = [...drafts, ...local.filter((draft) => !fetchedIds.has(draft.draft_id))];
+      }
+      // The legacy migration above awaited; include anything typed meanwhile.
+      const current = this.list(scope);
+      if (current.length > 0) {
+        const ids = new Set(drafts.map((draft) => draft.draft_id));
+        drafts = [...drafts, ...current.filter((draft) => !ids.has(draft.draft_id))];
       }
       this.#drafts.set(scope, drafts);
       this.#restoreActive(scope, drafts);
@@ -210,21 +245,6 @@ export class ComposerDraftStore {
     }
   }
 
-  /** Creates a new empty draft and selects it. */
-  async create(
-    scope: string,
-    sessionId: string | null,
-    api: ApiClient,
-    context: DraftContext = {},
-  ): Promise<Draft> {
-    this.#apis.set(scope, api);
-    this.#scopeSession.set(scope, sessionId);
-    const draft = await this.#createRemote(api, sessionId, "", context);
-    this.#drafts.set(scope, [...this.list(scope), draft]);
-    this.select(scope, draft.draft_id);
-    return draft;
-  }
-
   /** Selects a draft in one scope (device-local). */
   select(scope: string, draftId: string): void {
     if (!this.list(scope).some((draft) => draft.draft_id === draftId)) return;
@@ -232,8 +252,33 @@ export class ComposerDraftStore {
     saveActiveDraftId(scope, draftId, this.#storage);
   }
 
-  /** Updates the body locally and schedules a debounced save. */
-  setText(scope: string, draftId: string, body: string): void {
+  /**
+   * Leaves the current draft without deleting it, so the composer starts
+   * blank; the next edit creates a new draft.
+   */
+  clearActive(scope: string): void {
+    this.#active.delete(scope);
+    clearActiveDraftId(scope, this.#storage);
+  }
+
+  /**
+   * Updates the body locally and schedules a debounced save.
+   *
+   * Without a draft, the first non-empty body creates one; an empty composer
+   * never leaves an empty draft behind.
+   */
+  setText(scope: string, draftId: string | null, body: string): void {
+    if (draftId === null || draftId === "") {
+      // The component may not have observed the draft created by an earlier
+      // keystroke yet; write into it instead of starting a second one.
+      const active = this.activeDraft(scope);
+      if (active !== null) {
+        this.setText(scope, active.draft_id, body);
+        return;
+      }
+      if (body.trim() !== "") void this.#createFromBody(scope, body);
+      return;
+    }
     const drafts = this.list(scope);
     const index = drafts.findIndex((draft) => draft.draft_id === draftId);
     if (index < 0 || drafts[index].body === body) return;
@@ -270,13 +315,8 @@ export class ComposerDraftStore {
     this.#drafts.set(scope, next);
   }
 
-  /** Deletes one draft and selects the next one (creates a draft when empty). */
-  async remove(
-    scope: string,
-    draftId: string,
-    sessionId: string | null,
-    api: ApiClient,
-  ): Promise<void> {
+  /** Deletes one draft and selects the next one (empty when none is left). */
+  async remove(scope: string, draftId: string, api: ApiClient): Promise<void> {
     this.#cancelSave(draftId);
     this.#status.delete(draftId);
     await this.#deleteRemote(api, draftId);
@@ -286,7 +326,8 @@ export class ComposerDraftStore {
     if (next !== undefined) {
       this.select(scope, next.draft_id);
     } else {
-      await this.create(scope, sessionId, api);
+      this.#active.delete(scope);
+      clearActiveDraftId(scope, this.#storage);
     }
   }
 
@@ -301,14 +342,9 @@ export class ComposerDraftStore {
     );
   }
 
-  /** Drops a sent draft and prepares a fresh one (session composers). */
-  async consume(
-    scope: string,
-    draftId: string,
-    sessionId: string | null,
-    api: ApiClient,
-  ): Promise<void> {
-    await this.remove(scope, draftId, sessionId, api);
+  /** Drops a sent draft (session and new-session composers). */
+  async consume(scope: string, draftId: string, api: ApiClient): Promise<void> {
+    await this.remove(scope, draftId, api);
   }
 
   /** Forgets a scope (the new-session screen after starting a session). */
@@ -317,11 +353,22 @@ export class ComposerDraftStore {
       this.#cancelSave(draft.draft_id);
       this.#status.delete(draft.draft_id);
     }
+    this.#cancelCreation(scope);
     this.#drafts.delete(scope);
     this.#active.delete(scope);
     this.#apis.delete(scope);
     this.#scopeSession.delete(scope);
+    this.#contexts.delete(scope);
     this.#loaded.delete(scope);
+    clearActiveDraftId(scope, this.#storage);
+  }
+
+  /**
+   * Abandons a first-draft creation still in flight because its text was sent
+   * or discarded before the draft existed.
+   */
+  cancelPending(scope: string): void {
+    this.#cancelCreation(scope);
   }
 
   /** Flushes a pending autosave immediately (e.g. before navigation). */
@@ -367,10 +414,8 @@ export class ComposerDraftStore {
           if (next !== undefined) {
             this.select(scope, next.draft_id);
           } else {
-            const api = this.#apis.get(scope);
-            if (api !== undefined) {
-              await this.create(scope, this.#scopeSession.get(scope) ?? null, api);
-            }
+            this.#active.delete(scope);
+            clearActiveDraftId(scope, this.#storage);
           }
         }
         continue;
@@ -431,7 +476,63 @@ export class ComposerDraftStore {
     if (active !== undefined) {
       this.#active.set(scope, active.draft_id);
       saveActiveDraftId(scope, active.draft_id, this.#storage);
+    } else {
+      this.#active.delete(scope);
+      clearActiveDraftId(scope, this.#storage);
     }
+  }
+
+  /**
+   * Creates the first draft for a scope from the text that triggered it.
+   *
+   * Keystrokes that arrive while the request is in flight are coalesced into
+   * this one draft instead of creating several.
+   */
+  async #createFromBody(scope: string, body: string): Promise<void> {
+    const api = this.#apis.get(scope);
+    if (api === undefined) return;
+    const sessionId = this.#scopeSession.get(scope) ?? null;
+    const context = this.#contexts.get(scope) ?? {};
+    const epoch = this.#epochs.get(scope) ?? 0;
+
+    this.#pendingBody.set(scope, body);
+    const pending = this.#creating.get(scope);
+    if (pending !== undefined) {
+      await pending;
+      return;
+    }
+
+    const task = (async () => {
+      try {
+        const draft = await this.#createRemote(
+          api,
+          sessionId,
+          this.#pendingBody.get(scope) ?? body,
+          context,
+        );
+        // The screen was left (scope cleared) while the draft was being created.
+        if ((this.#epochs.get(scope) ?? 0) !== epoch) {
+          await this.#deleteRemote(api, draft.draft_id);
+          this.#pendingBody.delete(scope);
+          return;
+        }
+        const latest = this.#pendingBody.get(scope) ?? body;
+        this.#pendingBody.delete(scope);
+        this.#drafts.set(scope, [...this.list(scope), { ...draft, body: latest }]);
+        this.select(scope, draft.draft_id);
+        if (latest !== draft.body) {
+          this.#status.set(draft.draft_id, "pending");
+          this.#schedule(scope, draft.draft_id);
+        }
+      } catch (error) {
+        this.#pendingBody.delete(scope);
+        problems.report("create draft", error, "warning");
+      }
+    })();
+
+    this.#creating.set(scope, task);
+    await task;
+    if (this.#creating.get(scope) === task) this.#creating.delete(scope);
   }
 
   #schedule(scope: string, draftId: string): void {
@@ -452,6 +553,13 @@ export class ComposerDraftStore {
       clearTimeout(timer);
       this.#timers.delete(draftId);
     }
+  }
+
+  /** Invalidates a first-draft creation in flight for one scope. */
+  #cancelCreation(scope: string): void {
+    this.#epochs.set(scope, (this.#epochs.get(scope) ?? 0) + 1);
+    this.#pendingBody.delete(scope);
+    this.#creating.delete(scope);
   }
 
   async #save(scope: string, draftId: string): Promise<void> {

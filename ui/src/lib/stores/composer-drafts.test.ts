@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "#lib/api/client.ts";
 import { ApiError } from "#lib/api/errors.ts";
 import type {
@@ -109,6 +109,22 @@ function fakeApi(initial: Draft[] = []): ApiClient {
   return api as unknown as ApiClient;
 }
 
+/** Loads a scope and creates its first draft with a body edit. */
+async function firstDraft(
+  store: ComposerDraftStore,
+  api: ApiClient,
+  sessionId: string | null = "session-a",
+  body = "seed",
+): Promise<Draft> {
+  const scope = draftScope(sessionId);
+  await store.ensure(scope, sessionId, api);
+  store.setText(scope, null, body);
+  await vi.waitFor(() => expect(store.activeDraft(scope)).not.toBeNull());
+  const draft = store.activeDraft(scope);
+  if (draft === null) throw new Error("draft missing");
+  return draft;
+}
+
 describe("composer draft helpers", () => {
   it("maps session IDs to scopes", () => {
     expect(draftScope(null)).toBe(NEW_SESSION_SCOPE);
@@ -152,21 +168,26 @@ describe("ComposerDraftStore", () => {
   it("keeps multiple drafts per scope and switches between them", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const api = fakeApi();
-    const first = await store.ensure("session:session-a", "session-a", api);
-    const second = await store.create("session:session-a", "session-a", api);
+    const scope = "session:session-a";
+    const first = await firstDraft(store, api);
 
-    expect(store.list("session:session-a")).toHaveLength(2);
-    expect(store.activeDraft("session:session-a")?.draft_id).toBe(second.draft_id);
+    store.clearActive(scope);
+    store.setText(scope, null, "second prompt");
+    await vi.waitFor(() => expect(store.list(scope)).toHaveLength(2));
+    const second = store.activeDraft(scope);
+    if (second === null) throw new Error("draft missing");
 
-    store.select("session:session-a", first?.draft_id ?? "");
-    expect(store.activeDraft("session:session-a")?.draft_id).toBe(first?.draft_id);
+    expect(second.draft_id).not.toBe(first.draft_id);
+    expect(store.list(scope)).toHaveLength(2);
+
+    store.select(scope, first.draft_id);
+    expect(store.activeDraft(scope)?.draft_id).toBe(first.draft_id);
   });
 
   it("autosaves the body with the observed revision", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const api = fakeApi();
-    const active = await store.ensure("session:session-a", "session-a", api);
-    if (active === null) throw new Error("draft missing");
+    const active = await firstDraft(store, api);
 
     store.setText("session:session-a", active.draft_id, "updated body");
     await store.flush("session:session-a", active.draft_id);
@@ -178,8 +199,7 @@ describe("ComposerDraftStore", () => {
   it("renames a draft and reports the save status", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const api = fakeApi();
-    const active = await store.ensure("session:session-a", "session-a", api);
-    if (active === null) throw new Error("draft missing");
+    const active = await firstDraft(store, api);
 
     store.rename("session:session-a", active.draft_id, "Plan B");
     await store.flush("session:session-a", active.draft_id);
@@ -191,21 +211,83 @@ describe("ComposerDraftStore", () => {
   it("removes a draft and selects the remaining one", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const api = fakeApi();
-    const first = await store.ensure("session:session-a", "session-a", api);
-    const second = await store.create("session:session-a", "session-a", api);
-    if (first === null) throw new Error("draft missing");
+    const scope = "session:session-a";
+    const first = await firstDraft(store, api);
 
-    await store.remove("session:session-a", second.draft_id, "session-a", api);
+    store.clearActive(scope);
+    store.setText(scope, null, "second prompt");
+    await vi.waitFor(() => expect(store.list(scope)).toHaveLength(2));
+    const second = store.activeDraft(scope);
+    if (second === null) throw new Error("draft missing");
 
-    expect(store.list("session:session-a")).toHaveLength(1);
-    expect(store.activeDraft("session:session-a")?.draft_id).toBe(first.draft_id);
+    await store.remove(scope, second.draft_id, api);
+
+    expect(store.list(scope)).toHaveLength(1);
+    expect(store.activeDraft(scope)?.draft_id).toBe(first.draft_id);
+  });
+
+  it("leaves an empty scope after removing the last draft", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const api = fakeApi();
+    const scope = "session:session-a";
+    const active = await firstDraft(store, api);
+
+    await store.remove(scope, active.draft_id, api);
+
+    expect(store.list(scope)).toHaveLength(0);
+    expect(store.activeDraft(scope)).toBeNull();
+  });
+
+  it("never creates a draft for an empty composer", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const api = fakeApi();
+    const scope = "session:session-a";
+
+    const active = await store.ensure(scope, "session-a", api);
+    store.setText(scope, null, "   \n");
+
+    expect(active).toBeNull();
+    expect(store.list(scope)).toHaveLength(0);
+    expect(store.activeDraft(scope)).toBeNull();
+  });
+
+  it("creates one draft for the first non-empty body", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const api = fakeApi();
+    const scope = "session:session-a";
+    await store.ensure(scope, "session-a", api);
+
+    store.setText(scope, null, "a");
+    store.setText(scope, null, "ab");
+    store.setText(scope, null, "abc");
+
+    await vi.waitFor(() => expect(store.list(scope)).toHaveLength(1));
+    expect(store.activeDraft(scope)?.body).toBe("abc");
+  });
+
+  it("does not recreate a draft cleared before the first save finished", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const scope = "session:session-a";
+    const created: Draft[] = [];
+    const api = fakeApi();
+    api.createDraft = async (request: CreateDraftRequest) => {
+      const item = draft({ ...request, body: request.body ?? "" });
+      created.push(item);
+      return item;
+    };
+    await store.ensure(scope, "session-a", api);
+
+    store.setText(scope, null, "sent prompt");
+    store.clearScope(scope);
+
+    await vi.waitFor(() => expect(created).toHaveLength(1));
+    expect(store.list(scope)).toHaveLength(0);
   });
 
   it("keeps the draft object when attachments are unchanged", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const api = fakeApi();
-    const active = await store.ensure("session:session-a", "session-a", api);
-    if (active === null) throw new Error("draft missing");
+    const active = await firstDraft(store, api);
     const scope = "session:session-a";
 
     // Replacing the draft with an equal copy would invalidate readers that
@@ -297,7 +379,7 @@ describe("ComposerDraftStore", () => {
     expect(store.activeDraft("session:session-a")?.body).toBe("local edit");
   });
 
-  it("replaces a draft deleted on another device", async () => {
+  it("leaves the scope empty when the draft is deleted on another device", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const remote = draft({ draft_id: "draft-1", session_id: "session-a", body: "remote" });
     const api = fakeApi([remote]);
@@ -306,7 +388,7 @@ describe("ComposerDraftStore", () => {
     await api.deleteDraft("draft-1");
     await store.applyChange("draft-1", 2, true);
 
-    expect(store.list("session:session-a")).toHaveLength(1);
-    expect(store.list("session:session-a")[0]?.draft_id).not.toBe("draft-1");
+    expect(store.list("session:session-a")).toHaveLength(0);
+    expect(store.activeDraft("session:session-a")).toBeNull();
   });
 });

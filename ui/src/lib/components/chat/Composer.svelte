@@ -65,8 +65,8 @@
   } = $props();
 
   // Drafts are loaded from the connected endpoint and cached per scope. The
-  // first load creates a draft (migrating the old localStorage text) so the
-  // composer always has an editor.
+  // editor stays local until the first edit creates a draft (migrating the old
+  // localStorage text on the first load).
   const scope = $derived(draftScope(sessionId));
   const activeDraft = $derived(composerDrafts.activeDraft(scope));
   let text = $state("");
@@ -76,7 +76,7 @@
   /** Replace the composer text and mirror it into the active draft. */
   function setText(value: string): void {
     text = value;
-    if (editingDraftId !== null) composerDrafts.setText(scope, editingDraftId, value);
+    composerDrafts.setText(scope, editingDraftId, value);
   }
 
   /** Replace the composer text (e.g. restoring a reverted user turn). */
@@ -119,7 +119,15 @@
   // pending).
   $effect(() => {
     const draft = activeDraft;
-    if (draft === null) return;
+    if (draft === null) {
+      // The active draft was deleted elsewhere: keep the text, but let the
+      // next edit create a fresh draft instead of writing into a ghost.
+      if (editingDraftId !== null) {
+        editingDraftId = null;
+        loadedRevision = 0;
+      }
+      return;
+    }
     if (draft.draft_id !== editingDraftId) {
       editingDraftId = draft.draft_id;
       loadedRevision = draft.revision;
@@ -139,9 +147,17 @@
   );
 
   function flushDraft(): void {
-    if (editingDraftId === null) return;
     composerDrafts.setText(scope, editingDraftId, text);
-    void composerDrafts.flush(scope, editingDraftId);
+    if (editingDraftId !== null) void composerDrafts.flush(scope, editingDraftId);
+  }
+
+  /** Leaves the current draft and starts a blank editor. */
+  function startNewDraft(): void {
+    composerDrafts.clearActive(scope);
+    editingDraftId = null;
+    loadedRevision = 0;
+    text = "";
+    composer.clear(false);
   }
 
   onMount(() => {
@@ -238,6 +254,8 @@
   async function send() {
     const value = text.trim();
     if ((value === "" && attachments.length === 0) || sending) return;
+    // Capture before the request: the draft may be created by this send's text.
+    const draftId = editingDraftId ?? composerDrafts.activeDraft(scope)?.draft_id ?? null;
     sending = true;
     try {
       const result = await sync.sendPrompt(sessionId, {
@@ -259,9 +277,13 @@
       text = "";
       // The draft is consumed below, so there is nothing to mirror.
       composer.clear(false);
-      if (editingDraftId !== null) {
-        void composerDrafts.consume(scope, editingDraftId, sessionId, sync.connection.client);
+      // A first draft may have finished saving while the prompt was in flight.
+      const sentDraft = draftId ?? composerDrafts.activeDraft(scope)?.draft_id ?? null;
+      if (sentDraft !== null) {
+        void composerDrafts.consume(scope, sentDraft, sync.connection.client);
       }
+      // Abandon a first draft that is still being created.
+      composerDrafts.cancelPending(scope);
       resumeRequired = false;
     } catch (error) {
       // Keep the composer text so the user can retry without retyping.
@@ -440,7 +462,7 @@
       label={m.chat_attach_image()}
       onfiles={(files) => void composer.addImageFiles(files)}
     />
-    <ComposerDraftPicker {scope} {sessionId} />
+    <ComposerDraftPicker {scope} onnew={startNewDraft} />
     {#if saveStatus === "pending" || saveStatus === "saving"}
       <span class="text-muted-foreground shrink-0 text-[11px]">{m.drafts_saving()}</span>
     {:else if saveStatus === "error"}
@@ -546,9 +568,7 @@
 
   <ComposerTextarea
     bind:value={text}
-    onvaluechange={(value) => {
-      if (editingDraftId !== null) composerDrafts.setText(scope, editingDraftId, value);
-    }}
+    onvaluechange={(value) => composerDrafts.setText(scope, editingDraftId, value)}
     onkeydown={onKeydown}
     onpaste={composer.onPaste}
     ondrop={composer.onDrop}

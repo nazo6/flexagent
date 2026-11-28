@@ -93,7 +93,6 @@
       forkSession: params.get("fork_session") ?? "",
       forkUpTo: Number.isSafeInteger(forkUpto) && forkUpto >= 0 ? forkUpto : null,
       agent: params.get("agent") ?? "",
-      draft: params.get("draft") ?? "",
     };
   });
 
@@ -141,7 +140,6 @@
   let promptText = $state("");
   let editingDraftId = $state<string | null>(null);
   let loadedRevision = $state(0);
-  let appliedInitialDraft = false;
   let busy = $state(false);
   let browserOpen = $state(false);
   let fileBrowserOpen = $state(false);
@@ -157,18 +155,12 @@
   /** Replace the prompt and mirror it into the active draft. */
   function setPrompt(value: string): void {
     promptText = value;
-    if (editingDraftId !== null) composerDrafts.setText(draftScope, editingDraftId, value);
+    composerDrafts.setText(draftScope, editingDraftId, value);
   }
 
   $effect(() => {
     void composerDrafts
       .ensure(draftScope, null, sync.connection.client)
-      .then(() => {
-        // `?draft=<id>` from the Drafts page opens that draft once.
-        if (appliedInitialDraft || initialUrl.draft === "") return;
-        appliedInitialDraft = true;
-        composerDrafts.select(draftScope, initialUrl.draft);
-      })
       .catch((error) => problems.report("load drafts", error));
   });
 
@@ -177,7 +169,15 @@
   // apply it while local edits are pending.
   $effect(() => {
     const draft = activeDraft;
-    if (draft === null) return;
+    if (draft === null) {
+      // The active draft was deleted elsewhere: keep the text, but let the
+      // next edit create a fresh draft instead of writing into a ghost.
+      if (editingDraftId !== null) {
+        editingDraftId = null;
+        loadedRevision = 0;
+      }
+      return;
+    }
     if (draft.draft_id !== editingDraftId) {
       editingDraftId = draft.draft_id;
       loadedRevision = draft.revision;
@@ -193,9 +193,17 @@
   });
 
   function flushDraft(): void {
-    if (editingDraftId === null) return;
     composerDrafts.setText(draftScope, editingDraftId, promptText);
-    void composerDrafts.flush(draftScope, editingDraftId);
+    if (editingDraftId !== null) void composerDrafts.flush(draftScope, editingDraftId);
+  }
+
+  /** Leaves the current draft and starts a blank editor. */
+  function startNewDraft(): void {
+    composerDrafts.clearActive(draftScope);
+    editingDraftId = null;
+    loadedRevision = 0;
+    promptText = "";
+    composer.clear(false);
   }
 
   onDestroy(flushDraft);
@@ -758,6 +766,8 @@
   async function handleStartSession(initialPrompt?: string) {
     if (!canSubmit || !selectedProject) return;
     busy = true;
+    // Capture before the request: the draft may be created by this send's text.
+    const draftId = editingDraftId ?? composerDrafts.activeDraft(draftScope)?.draft_id ?? null;
     const promptToSend = (initialPrompt ?? promptText).trim();
     const useProvisioner = isProvisionerMode && selectedProvisioner !== null;
     const extraArgs = extraArgsText.trim() ? extraArgsText.trim().split(/\s+/) : null;
@@ -808,8 +818,13 @@
       promptText = "";
       // The draft is discarded below, so there is nothing to mirror.
       composer.clear(false);
-      if (editingDraftId !== null) {
-        await composerDrafts.discard(draftScope, editingDraftId, sync.connection.client);
+      // A first draft may have finished saving while the session was being created.
+      const lateDraft = composerDrafts.activeDraft(draftScope)?.draft_id ?? null;
+      if (lateDraft !== null && lateDraft !== draftId) {
+        await composerDrafts.discard(draftScope, lateDraft, sync.connection.client);
+      }
+      if (draftId !== null) {
+        await composerDrafts.discard(draftScope, draftId, sync.connection.client);
       }
       composerDrafts.clearScope(draftScope);
       // Replace the consumed new-session screen so Back returns to where the
@@ -1528,7 +1543,7 @@
           label={m.chat_attach_image()}
           onfiles={(files) => void composer.addImageFiles(files)}
         />
-        <ComposerDraftPicker scope={draftScope} sessionId={null} />
+        <ComposerDraftPicker scope={draftScope} onnew={startNewDraft} />
 
         <ComposerMoreButton
           label={m.composer_more_options()}

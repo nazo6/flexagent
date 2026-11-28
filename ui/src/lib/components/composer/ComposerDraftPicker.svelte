@@ -12,12 +12,12 @@
 
   let {
     scope,
-    sessionId,
+    onnew,
   }: {
     /** Draft scope (`session:<id>` or `new`). */
     scope: string;
-    /** Target session (`null` on the new-session screen). */
-    sessionId: string | null;
+    /** Clears the editor; the next edit creates a draft. */
+    onnew: () => void;
   } = $props();
 
   const drafts = $derived(composerDrafts.list(scope));
@@ -25,10 +25,12 @@
   const activeId = $derived(activeDraft?.draft_id ?? null);
   let renameOpen = $state(false);
 
-  function removeActive(): void {
+  async function removeActive(): Promise<void> {
     if (activeId === null || activeDraft === null) return;
     if (!confirm(m.drafts_delete_confirm({ title: draftTitle(activeDraft) }))) return;
-    void composerDrafts.remove(scope, activeId, sessionId, sync.connection.client);
+    await composerDrafts.remove(scope, activeId, sync.connection.client);
+    // The removed draft was the last one: clear the editor it was showing.
+    if (composerDrafts.list(scope).length === 0) onnew();
   }
 </script>
 
@@ -61,9 +63,7 @@
       </DropdownMenu.Item>
     {/each}
     <DropdownMenu.Separator />
-    <DropdownMenu.Item
-      onSelect={() => void composerDrafts.create(scope, sessionId, sync.connection.client)}
-    >
+    <DropdownMenu.Item onSelect={onnew}>
       <PlusIcon />
       {m.drafts_new()}
     </DropdownMenu.Item>
@@ -73,7 +73,7 @@
         {m.drafts_rename()}
       </DropdownMenu.Item>
     {/if}
-    {#if drafts.length > 1 && activeId !== null}
+    {#if activeId !== null}
       <DropdownMenu.Item onSelect={removeActive}>
         <Trash2Icon />
         {m.drafts_delete()}
