@@ -90,7 +90,7 @@ impl SessionRuntime {
     }
 
     pub(super) async fn refresh_capabilities(&self, client: &OpenCodeClient) {
-        match fetch_capabilities(client, &self.cwd, Some(&self.agent_session_id)).await {
+        match fetch_capabilities(client, &self.cwd, Some(&self.agent_session_id), None).await {
             Ok((payload, commands, context_size)) => {
                 let changed = {
                     let mut state = self.state.lock().expect("state poisoned");

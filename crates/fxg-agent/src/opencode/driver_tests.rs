@@ -14,25 +14,55 @@ fn parse_server_url_reads_the_listen_line() {
 }
 
 #[test]
-fn model_values_round_trip() {
+fn model_values_use_the_base_model_and_round_trip() {
     let value = parse_model_ref("opencode-go/model#high").expect("model");
     assert_eq!(value["providerID"], "opencode-go");
     assert_eq!(value["id"], "model");
     assert_eq!(value["variant"], "high");
+    // The effort is a separate option, so the model value never carries the
+    // variant suffix.
     assert_eq!(
         model_ref_value(&value)
             .and_then(|value| value.select_value().map(str::to_owned))
             .as_deref(),
-        Some("opencode-go/model#high")
+        Some("opencode-go/model")
     );
+}
+
+#[test]
+fn initial_model_applies_the_effort_option() {
+    let config = [
+        InitialConfig {
+            key: "model".to_owned(),
+            value: ConfigOptionValue::Choice(ConfigOptionChoice::from_value(
+                "gateway/deepseek/deepseek-v4.1-flash",
+            )),
+        },
+        InitialConfig {
+            key: "thought_level".to_owned(),
+            value: ConfigOptionValue::Choice(ConfigOptionChoice::from_value("high")),
+        },
+    ];
     assert_eq!(
-        model_ref_value(&json!({
-            "providerID": "opencode",
-            "id": "big-pickle",
-            "variant": "default",
-        }))
-        .and_then(|value| value.select_value().map(str::to_owned))
-        .as_deref(),
+        initial_model(&config).as_deref(),
+        Some("gateway/deepseek/deepseek-v4.1-flash#high")
+    );
+}
+
+#[test]
+fn initial_model_omits_the_default_effort() {
+    let config = [
+        InitialConfig {
+            key: "model".to_owned(),
+            value: ConfigOptionValue::Choice(ConfigOptionChoice::from_value("opencode/big-pickle")),
+        },
+        InitialConfig {
+            key: "thought_level".to_owned(),
+            value: ConfigOptionValue::Choice(ConfigOptionChoice::from_value("default")),
+        },
+    ];
+    assert_eq!(
+        initial_model(&config).as_deref(),
         Some("opencode/big-pickle")
     );
 }

@@ -18,11 +18,12 @@ pub(super) async fn wait_for_capabilities(
     client: &OpenCodeClient,
     cwd: &Path,
     session_id: Option<&str>,
+    initial_model: Option<&str>,
 ) -> Option<(UnifiedEventPayload, Vec<String>, u64)> {
     let deadline = tokio::time::Instant::now() + CATALOG_READY_TIMEOUT;
     let mut latest = None;
     loop {
-        if let Ok(value) = fetch_capabilities(client, cwd, session_id).await {
+        if let Ok(value) = fetch_capabilities(client, cwd, session_id, initial_model).await {
             if capabilities_ready(&value.0) {
                 return Some(value);
             }
@@ -46,10 +47,193 @@ fn capabilities_ready(payload: &UnifiedEventPayload) -> bool {
     }
 }
 
+/// One selectable model from `/api/model`.
+struct CatalogModel {
+    provider_id: String,
+    id: String,
+    name: String,
+    /// Reasoning-effort variants (`reasoningEffort` settings), without
+    /// OpenCode's internal `default` sentinel.
+    variants: Vec<String>,
+}
+
+impl CatalogModel {
+    /// Wire value of the model option (`provider/model`).
+    fn select_value(&self) -> String {
+        format!("{}/{}", self.provider_id, self.id)
+    }
+}
+
+/// Parses the model catalog, skipping disabled entries.
+fn parse_catalog_models(models: Option<&Value>) -> Vec<CatalogModel> {
+    let Some(models) = models
+        .and_then(|value| value.get("data"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    models
+        .iter()
+        .filter(|model| model.get("enabled").and_then(Value::as_bool) != Some(false))
+        .filter_map(|model| {
+            let id = model
+                .get("modelID")
+                .or_else(|| model.get("id"))
+                .and_then(Value::as_str)?;
+            let provider_id = model.get("providerID").and_then(Value::as_str)?;
+            let name = model.get("name").and_then(Value::as_str).unwrap_or(id);
+            let variants = model
+                .get("variants")
+                .and_then(Value::as_array)
+                .map(|variants| {
+                    variants
+                        .iter()
+                        .filter_map(|variant| variant.get("id").and_then(Value::as_str))
+                        .filter(|variant| *variant != "default")
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(CatalogModel {
+                provider_id: provider_id.to_owned(),
+                id: id.to_owned(),
+                name: name.to_owned(),
+                variants,
+            })
+        })
+        .collect()
+}
+
+/// Provider display names keyed by provider ID.
+fn parse_provider_names(providers: Option<&Value>) -> HashMap<String, String> {
+    providers
+        .and_then(|value| value.get("data"))
+        .and_then(Value::as_array)
+        .map(|providers| {
+            providers
+                .iter()
+                .filter_map(|provider| {
+                    Some((
+                        provider.get("id")?.as_str()?.to_owned(),
+                        provider.get("name").and_then(Value::as_str)?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Display label for an OpenCode variant ID (`xhigh`, `high`, ...).
+fn variant_label(id: &str) -> String {
+    match id {
+        "xhigh" => "Extra high".to_owned(),
+        _ => {
+            let mut chars = id.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
+            })
+        }
+    }
+}
+
+fn variant_choice(id: &str) -> ConfigOptionValue {
+    ConfigOptionValue::Choice(ConfigOptionChoice {
+        value: id.to_owned(),
+        name: variant_label(id),
+        description: None,
+    })
+}
+
+fn model_matches_ref(model: &CatalogModel, model_ref: &Value) -> bool {
+    model_ref.get("providerID").and_then(Value::as_str) == Some(model.provider_id.as_str())
+        && model_ref.get("id").and_then(Value::as_str) == Some(model.id.as_str())
+}
+
+/// Builds the model and effort selectors for the current session model.
+///
+/// OpenCode folds reasoning effort into the model reference (`variant`). fxg
+/// exposes it as a separate `thought_level` option so the model list is not
+/// duplicated per effort and the provider can be shown next to the model.
+fn model_config_options(
+    models: &[CatalogModel],
+    provider_names: &HashMap<String, String>,
+    current_model_ref: Option<&Value>,
+) -> Vec<ConfigOptionInfo> {
+    let model_options: Vec<ConfigOptionValue> = models
+        .iter()
+        .map(|model| {
+            let description = provider_names
+                .get(&model.provider_id)
+                .cloned()
+                .unwrap_or_else(|| model.provider_id.clone());
+            ConfigOptionValue::Choice(ConfigOptionChoice {
+                value: model.select_value(),
+                name: model.name.clone(),
+                description: Some(description),
+            })
+        })
+        .collect();
+    let Some(first_model) = model_options.first().cloned() else {
+        return Vec::new();
+    };
+    let current_model = current_model_ref
+        .and_then(model_ref_value)
+        .and_then(|candidate| {
+            let value = candidate.select_value()?;
+            model_options
+                .iter()
+                .find(|option| option.select_value() == Some(value))
+                .cloned()
+        })
+        .unwrap_or(first_model);
+
+    let mut options = vec![ConfigOptionInfo {
+        key: "model".to_owned(),
+        name: "Model".to_owned(),
+        description: None,
+        category: Some(ConfigOptionCategory::Model),
+        current_value: current_model.clone(),
+        options: model_options,
+    }];
+
+    let selected_model = current_model
+        .select_value()
+        .and_then(|value| models.iter().find(|model| model.select_value() == value));
+    let current_variant = current_model_ref
+        .filter(|model_ref| selected_model.is_some_and(|model| model_matches_ref(model, model_ref)))
+        .and_then(|model_ref| model_ref.get("variant"))
+        .and_then(Value::as_str)
+        .filter(|variant| !variant.is_empty() && *variant != "default")
+        .unwrap_or("default");
+
+    if let Some(model) = selected_model
+        && !model.variants.is_empty()
+    {
+        let mut thought_options = vec![variant_choice("default")];
+        thought_options.extend(model.variants.iter().map(|variant| variant_choice(variant)));
+        let current = thought_options
+            .iter()
+            .find(|option| option.select_value() == Some(current_variant))
+            .cloned()
+            .unwrap_or_else(|| thought_options[0].clone());
+        options.push(ConfigOptionInfo {
+            key: "thought_level".to_owned(),
+            name: "Effort".to_owned(),
+            description: None,
+            category: Some(ConfigOptionCategory::ThoughtLevel),
+            current_value: current,
+            options: thought_options,
+        });
+    }
+
+    options
+}
+
 pub(super) async fn fetch_capabilities(
     client: &OpenCodeClient,
     cwd: &Path,
     session_id: Option<&str>,
+    initial_model: Option<&str>,
 ) -> anyhow::Result<(UnifiedEventPayload, Vec<String>, u64)> {
     // These endpoints resolve the project configuration from `location`.
     // Without it, a shared server uses its own start directory (the first
@@ -58,6 +242,7 @@ pub(super) async fn fetch_capabilities(
     let agents = optional(client.get(&format!("/api/agent?{location}")).await);
     let models = optional(client.get(&format!("/api/model?{location}")).await);
     let commands = optional(client.get(&format!("/api/command?{location}")).await);
+    let providers = optional(client.get(&format!("/api/provider?{location}")).await);
     let session = match session_id {
         Some(id) => optional(client.get(&format!("/api/session/{id}")).await),
         None => None,
@@ -99,55 +284,6 @@ pub(super) async fn fetch_capabilities(
         })
         .unwrap_or_default();
 
-    let model_options = models
-        .as_ref()
-        .and_then(|value| value.get("data"))
-        .and_then(Value::as_array)
-        .map(|models| {
-            let mut options = Vec::new();
-            for model in models {
-                if model.get("enabled").and_then(Value::as_bool) == Some(false) {
-                    continue;
-                }
-                let Some(model_id) = model
-                    .get("modelID")
-                    .or_else(|| model.get("id"))
-                    .and_then(Value::as_str)
-                else {
-                    continue;
-                };
-                let Some(provider_id) = model.get("providerID").and_then(Value::as_str) else {
-                    continue;
-                };
-                let name = model
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(model_id);
-                let variants = model
-                    .get("variants")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                options.push(ConfigOptionValue::Choice(ConfigOptionChoice {
-                    value: format!("{provider_id}/{model_id}"),
-                    name: name.to_owned(),
-                    description: None,
-                }));
-                for variant in variants {
-                    let Some(variant_id) = variant.get("id").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    options.push(ConfigOptionValue::Choice(ConfigOptionChoice {
-                        value: format!("{provider_id}/{model_id}#{variant_id}"),
-                        name: format!("{name} ({variant_id})"),
-                        description: None,
-                    }));
-                }
-            }
-            options
-        })
-        .unwrap_or_default();
-
     let current_mode = session
         .as_ref()
         .and_then(|value| value.pointer("/data/agent"))
@@ -161,6 +297,9 @@ pub(super) async fn fetch_capabilities(
         .cloned()
         .filter(|model| !model.is_null());
     if current_model_ref.is_none() {
+        current_model_ref = initial_model.and_then(parse_model_ref);
+    }
+    if current_model_ref.is_none() {
         current_model_ref = current_mode
             .as_ref()
             .and_then(|mode| agent_models.get(mode))
@@ -171,10 +310,6 @@ pub(super) async fn fetch_capabilities(
             .and_then(|value| value.get("data").cloned())
             .filter(|model| !model.is_null());
     }
-    let current_model = current_model_ref
-        .as_ref()
-        .and_then(model_ref_value)
-        .map(|candidate| resolve_model_choice(&model_options, candidate));
     let context_size = current_model_ref
         .as_ref()
         .and_then(|model| {
@@ -198,18 +333,10 @@ pub(super) async fn fetch_capabilities(
         })
         .unwrap_or(0);
 
-    let config_options = if model_options.is_empty() {
-        Vec::new()
-    } else {
-        vec![ConfigOptionInfo {
-            key: "model".to_owned(),
-            name: "Model".to_owned(),
-            description: None,
-            category: Some(ConfigOptionCategory::Model),
-            current_value: current_model.unwrap_or_else(|| model_options[0].clone()),
-            options: model_options,
-        }]
-    };
+    let catalog_models = parse_catalog_models(models.as_ref());
+    let provider_names = parse_provider_names(providers.as_ref());
+    let config_options =
+        model_config_options(&catalog_models, &provider_names, current_model_ref.as_ref());
 
     let mut available_commands = commands
         .as_ref()
@@ -353,46 +480,19 @@ async fn resync_pending(
     }
 }
 
+/// Base wire value (`provider/model`) of a model reference.
+///
+/// The variant is exposed as a separate `thought_level` option, so the model
+/// choice never carries a `#variant` suffix.
 pub(super) fn model_ref_value(value: &Value) -> Option<ConfigOptionValue> {
     let id = value.get("id").and_then(Value::as_str)?;
     let provider = value.get("providerID").and_then(Value::as_str)?;
-    let variant = value.get("variant").and_then(Value::as_str);
-    let wire = match variant {
-        // OpenCode fills in `"default"` when no variant was requested, whereas
-        // selectable choices only include explicit variants (or none at all).
-        Some(variant) if !variant.is_empty() && variant != "default" => {
-            format!("{provider}/{id}#{variant}")
-        }
-        _ => format!("{provider}/{id}"),
-    };
+    let wire = format!("{provider}/{id}");
     Some(ConfigOptionValue::Choice(ConfigOptionChoice {
         name: wire.clone(),
         value: wire,
         description: None,
     }))
-}
-
-fn resolve_model_choice(
-    options: &[ConfigOptionValue],
-    candidate: ConfigOptionValue,
-) -> ConfigOptionValue {
-    let Some(wire) = candidate.select_value() else {
-        return candidate;
-    };
-    if let Some(exact) = options
-        .iter()
-        .find(|choice| choice.select_value() == Some(wire))
-    {
-        return exact.clone();
-    }
-    if let Some((base, _)) = wire.split_once('#')
-        && let Some(fallback) = options
-            .iter()
-            .find(|choice| choice.select_value() == Some(base))
-    {
-        return fallback.clone();
-    }
-    candidate
 }
 
 pub(super) fn parse_model_ref(value: &str) -> Option<Value> {
@@ -1738,5 +1838,108 @@ mod tests {
         );
         assert!(message.contains("opencode auth login"));
         assert!(message.contains("fxg agents login opencode"));
+    }
+
+    fn catalog_model(provider_id: &str, id: &str, name: &str, variants: &[&str]) -> CatalogModel {
+        CatalogModel {
+            provider_id: provider_id.to_owned(),
+            id: id.to_owned(),
+            name: name.to_owned(),
+            variants: variants
+                .iter()
+                .map(|variant| (*variant).to_owned())
+                .collect(),
+        }
+    }
+
+    fn choice_value(value: &ConfigOptionValue) -> (&str, &str, Option<&str>) {
+        let ConfigOptionValue::Choice(choice) = value else {
+            panic!("expected a choice");
+        };
+        (&choice.value, &choice.name, choice.description.as_deref())
+    }
+
+    #[test]
+    fn model_options_show_the_provider_and_split_effort() {
+        let models = vec![
+            catalog_model("opencode", "seaglass", "Seaglass", &["low", "high"]),
+            catalog_model(
+                "gateway",
+                "deepseek/deepseek-v4.1-flash",
+                "DeepSeek V4.1 Flash",
+                &[],
+            ),
+        ];
+        let providers = HashMap::from([
+            ("opencode".to_owned(), "OpenCode".to_owned()),
+            ("gateway".to_owned(), "GoModel".to_owned()),
+        ]);
+        let current = json!({
+            "providerID": "opencode",
+            "id": "seaglass",
+            "variant": "high",
+        });
+
+        let options = model_config_options(&models, &providers, Some(&current));
+
+        assert_eq!(options.len(), 2);
+        let model = &options[0];
+        assert_eq!(model.key, "model");
+        assert_eq!(
+            choice_value(&model.current_value),
+            ("opencode/seaglass", "Seaglass", Some("OpenCode"))
+        );
+        assert_eq!(
+            choice_value(&model.options[0]),
+            ("opencode/seaglass", "Seaglass", Some("OpenCode"))
+        );
+        assert_eq!(
+            choice_value(&model.options[1]),
+            (
+                "gateway/deepseek/deepseek-v4.1-flash",
+                "DeepSeek V4.1 Flash",
+                Some("GoModel")
+            )
+        );
+
+        let effort = &options[1];
+        assert_eq!(effort.key, "thought_level");
+        assert_eq!(effort.category, Some(ConfigOptionCategory::ThoughtLevel));
+        assert_eq!(effort.current_value.select_value(), Some("high"));
+        let values: Vec<_> = effort
+            .options
+            .iter()
+            .map(|option| choice_value(option).0)
+            .collect();
+        assert_eq!(values, ["default", "low", "high"]);
+    }
+
+    #[test]
+    fn models_without_variants_have_no_effort_option() {
+        let models = vec![catalog_model("opencode", "iceman", "Iceman", &[])];
+        let options = model_config_options(&models, &HashMap::new(), None);
+
+        assert_eq!(options.len(), 1);
+        assert_eq!(
+            choice_value(&options[0].options[0]),
+            ("opencode/iceman", "Iceman", Some("opencode"))
+        );
+    }
+
+    #[test]
+    fn current_model_falls_back_to_the_first_catalog_entry() {
+        let models = vec![
+            catalog_model("opencode", "seaglass", "Seaglass", &["low"]),
+            catalog_model("opencode", "iceman", "Iceman", &[]),
+        ];
+        let options = model_config_options(&models, &HashMap::new(), None);
+
+        assert_eq!(
+            options[0].current_value.select_value(),
+            Some("opencode/seaglass")
+        );
+        // The first model has variants, so the effort selector is present.
+        assert_eq!(options[1].key, "thought_level");
+        assert_eq!(options[1].current_value.select_value(), Some("default"));
     }
 }

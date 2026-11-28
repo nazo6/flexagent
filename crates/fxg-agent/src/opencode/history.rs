@@ -2,15 +2,28 @@
 
 use super::*;
 
+/// Model reference from the initial config, with the effort variant applied.
+///
+/// fxg exposes the model and the effort (`thought_level`) as separate options,
+/// while OpenCode takes both in one model reference (`provider/model#variant`).
 pub(super) fn initial_model(
     initial_config: &[fxg_protocol::common::InitialConfig],
 ) -> Option<String> {
-    initial_config.iter().find_map(|config| {
-        if config.key == "model" {
-            config.value.select_value().map(str::to_owned)
-        } else {
-            None
+    let model = initial_config.iter().find_map(|config| {
+        (config.key == "model")
+            .then_some(config.value.select_value())
+            .flatten()
+    })?;
+    let variant = initial_config.iter().find_map(|config| {
+        (config.key == "thought_level")
+            .then_some(config.value.select_value())
+            .flatten()
+    });
+    Some(match variant {
+        Some(variant) if !variant.is_empty() && variant != "default" && !model.contains('#') => {
+            format!("{model}#{variant}")
         }
+        _ => model.to_owned(),
     })
 }
 

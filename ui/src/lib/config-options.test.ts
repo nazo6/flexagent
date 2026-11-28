@@ -253,6 +253,24 @@ describe("resolveInitialConfig", () => {
     });
   });
 
+  it("matches a saved model that still carries a legacy variant suffix", () => {
+    const option: ConfigOptionInfo = {
+      ...modelOption,
+      current_value: { value: "opencode/gpt-5", name: "GPT-5" },
+      options: [
+        { value: "opencode/gpt-5", name: "GPT-5" },
+        { value: "opencode/gpt-4", name: "GPT-4" },
+      ],
+    };
+    expect(
+      resolveInitialConfig([option], {
+        model: { value: "opencode/gpt-4#high", name: "GPT-4 (high)" },
+      }),
+    ).toEqual({
+      model: { value: "opencode/gpt-4", name: "GPT-4" },
+    });
+  });
+
   it("omits options without choices", () => {
     expect(resolveInitialConfig([booleanOption], {})).toEqual({});
   });

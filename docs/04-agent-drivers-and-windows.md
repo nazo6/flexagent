@@ -92,8 +92,10 @@ Tier 3 (`impl AgentDriver`) を持ち、`opencode` は Tier 3
 - ネイティブドライバの認証は `BuiltinAgent::auth()` が terminal の
   login / logout コマンドを宣言し、`fxg agents login/logout` は ACP
   `initialize` の代わりにそれを使う。custom 定義は従来どおり ACP の
-  認証方法を使う。ACP の `effort` は native では `model` の `#variant` に
-  統合する。
+  認証方法を使う。ACP の `effort` は native では `thought_level` config
+  option として独立して公開し、適用時に OpenCode の model reference
+  (`provider/model#variant`) へ合成する。モデル選択肢は variant ごとに
+  複製せず、provider の表示名を選択肢の説明に付ける。
 - `UserMessage.agent_message_id` はネイティブドライバが発行するメッセージ ID
   で、`SessionControlAction::Revert` とメッセージ境界 fork の対象解決に使う。
 - `CapabilitiesUpdated.native_features` はドライバが実装する追加操作

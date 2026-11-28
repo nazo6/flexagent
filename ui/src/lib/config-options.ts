@@ -25,6 +25,17 @@ function providerFromValue(value: unknown): string | null {
 }
 
 /**
+ * Model value without a legacy `#variant` suffix.
+ *
+ * Older builds folded the OpenCode effort into the model value; matching the
+ * base keeps a remembered model selectable after effort became its own option.
+ */
+function modelBase(value: string): string {
+  const separator = value.indexOf("#");
+  return separator === -1 ? value : value.slice(0, separator);
+}
+
+/**
  * Stable identity of a config value.
  *
  * ACP reports select options as `{ value, name, description }`. Matching on
@@ -164,7 +175,13 @@ export function resolveInitialConfig(
     const savedChoice =
       savedValue === undefined
         ? undefined
-        : choices.find((choice) => configValueKey(choice.raw) === configValueKey(savedValue));
+        : (choices.find((choice) => configValueKey(choice.raw) === configValueKey(savedValue)) ??
+          (isModelOption(option)
+            ? choices.find(
+                (choice) =>
+                  modelBase(configValueKey(choice.raw)) === modelBase(configValueKey(savedValue)),
+              )
+            : undefined));
     result[option.key] = savedChoice?.raw ?? option.current_value;
   }
   return result;

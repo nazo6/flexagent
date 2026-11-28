@@ -147,8 +147,13 @@ impl OpenCodeClient {
             .to_owned())
     }
 
+    /// Reads one session (`data.model` carries the selected model and variant).
+    pub(super) async fn session(&self, session_id: &str) -> anyhow::Result<Value> {
+        self.get(&format!("/api/session/{session_id}")).await
+    }
+
     pub(super) async fn session_exists(&self, session_id: &str) -> anyhow::Result<bool> {
-        match self.get(&format!("/api/session/{session_id}")).await {
+        match self.session(session_id).await {
             Ok(_) => Ok(true),
             Err(err) if is_http_status(&err, 404) => Ok(false),
             Err(err) => Err(err),

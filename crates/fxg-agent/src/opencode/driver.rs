@@ -26,28 +26,21 @@ impl AgentDriver for OpenCodeNativeDriver {
         self.inner.active_ops.fetch_add(1, Ordering::SeqCst);
         let _op = ActiveOp(&self.inner.active_ops);
         let server = self.inner.ensure_server(launch, cwd).await?;
-        let Some((payload, _, _)) = wait_for_capabilities(&server.client, cwd, None).await else {
+        let initial_model = initial_model(initial_config);
+        let Some((payload, _, _)) =
+            wait_for_capabilities(&server.client, cwd, None, initial_model.as_deref()).await
+        else {
             return Ok(None);
         };
         let UnifiedEventPayload::CapabilitiesUpdated {
             current_mode,
             available_modes,
-            mut config_options,
+            config_options,
             ..
         } = payload
         else {
             return Ok(None);
         };
-        if let Some(model) = initial_model(initial_config)
-            && let Some(option) = config_options.iter_mut().find(|opt| opt.key == "model")
-            && let Some(choice) = option
-                .options
-                .iter()
-                .find(|choice| matches!(choice, ConfigOptionValue::Choice(c) if c.value == model))
-                .cloned()
-        {
-            option.current_value = choice;
-        }
         Ok(Some(AgentCapabilitiesPreview {
             current_mode,
             available_modes,
@@ -172,7 +165,7 @@ impl AgentDriver for OpenCodeNativeDriver {
             }
         }
 
-        match wait_for_capabilities(&client, &req.cwd, Some(&agent_session_id)).await {
+        match wait_for_capabilities(&client, &req.cwd, Some(&agent_session_id), None).await {
             Some((payload, commands, context_size)) => {
                 runtime.set_capabilities(payload, commands, context_size);
             }
@@ -402,17 +395,43 @@ impl ActiveSessionHandle for OpenCodeSessionHandle {
     }
 
     async fn set_config(&self, key: String, value: ConfigOptionValue) -> anyhow::Result<()> {
-        if key != "model" {
-            anyhow::bail!("OpenCode does not expose config option {key}");
-        }
         let Some(value) = value.select_value() else {
-            anyhow::bail!("model config value must be a select value");
+            anyhow::bail!("{key} config value must be a select value");
         };
-        let model =
-            parse_model_ref(value).ok_or_else(|| anyhow!("invalid model value: {value}"))?;
-        self.client
-            .switch_model(&self.agent_session_id, model)
-            .await
+        match key.as_str() {
+            "model" => {
+                let model = parse_model_ref(value)
+                    .ok_or_else(|| anyhow!("invalid model value: {value}"))?;
+                self.client
+                    .switch_model(&self.agent_session_id, model)
+                    .await
+            }
+            "thought_level" => {
+                // OpenCode applies the variant together with the model, so read
+                // the current model and re-send it with the selected effort.
+                let session = self.client.session(&self.agent_session_id).await?;
+                let model = session
+                    .pointer("/data/model")
+                    .filter(|model| !model.is_null())
+                    .ok_or_else(|| anyhow!("OpenCode session has no selected model"))?;
+                let provider_id = model
+                    .get("providerID")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("OpenCode session model has no provider"))?;
+                let id = model
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("OpenCode session model has no id"))?;
+                let mut model = json!({ "providerID": provider_id, "id": id });
+                if !value.is_empty() && value != "default" {
+                    model["variant"] = Value::String(value.to_owned());
+                }
+                self.client
+                    .switch_model(&self.agent_session_id, model)
+                    .await
+            }
+            _ => anyhow::bail!("OpenCode does not expose config option {key}"),
+        }
     }
 
     async fn revert_to_message(&self, agent_message_id: &str, files: bool) -> anyhow::Result<()> {
