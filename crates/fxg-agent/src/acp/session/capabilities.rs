@@ -97,7 +97,11 @@ pub(super) async fn apply_initial_mode(
     acquired_config_options: Option<&[SessionConfigOption]>,
     applied_config_options: &mut Option<Vec<SessionConfigOption>>,
 ) -> bool {
-    let mode_option = mode_config_option(acquired_config_options.unwrap_or_default());
+    // Prefer the option list refreshed by `apply_initial_config`: an agent may
+    // omit config options from the resume response yet still accept the mode
+    // through `set_config_option`.
+    let mode_option = mode_config_option(applied_config_options.as_deref().unwrap_or_default())
+        .or_else(|| mode_config_option(acquired_config_options.unwrap_or_default()));
     let Some(mode_id) = initial_mode else {
         return false;
     };

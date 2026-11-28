@@ -468,8 +468,10 @@ Web UI はプロジェクトとエージェントの組み合わせごとに最�
 `config_options_json` に投影され、全クライアントに即時反映されます。次回の
 レジュームでは、この投影を `initial_mode` / `initial_config` としてエージェントに
 再適用します (ネイティブ復元が失敗して履歴リプレイ用の新しいセッションを作る
-場合も同じです)。モードは `initial_mode` で適用するため、`initial_config` からは
-モード用の config option を除外します。
+場合も同じです)。モードは `initial_mode` (legacy session modes) と、モード用の
+config option の両方で渡します。ACP の `session/resume` / `session/load`
+レスポンスは config option 一覧を省略できるため、`initial_mode` だけに頼ると
+`session/set_mode` を拒否するエージェント (OpenCode など) で値が反映されません。
 
 ### 4.4 新規セッション前の能力プローブ
 

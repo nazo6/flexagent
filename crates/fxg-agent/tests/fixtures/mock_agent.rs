@@ -234,8 +234,22 @@ fn main() {
                 "id": id,
                 "result": {
                     "protocolVersion": 1,
-                    "agentCapabilities": {},
+                    "agentCapabilities": {
+                        "sessionCapabilities": {
+                            "resume": {}
+                        }
+                    },
                     "authMethods": []
+                }
+            }),
+            // A native resume may omit `configOptions` (ACP treats it as
+            // optional); the mode must still be applied through
+            // `session/set_config_option`.
+            ("modes-as-config", "session/resume") => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "sessionId": "mode-session"
                 }
             }),
             ("modes-as-config", "session/new") => json!({

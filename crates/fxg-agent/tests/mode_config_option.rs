@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use fxg_agent::{
     AcpDriver, AcpLaunchOptions, AgentDriver, AgentLaunchSpec, DriverEvent, LaunchBackend,
-    StartSessionRequest,
+    ResumeRequest, StartSessionRequest,
 };
+use fxg_protocol::common::{ConfigOptionChoice, ConfigOptionValue, InitialConfig};
 use fxg_protocol::events::UnifiedEventPayload;
 use tokio::sync::mpsc;
 
@@ -135,6 +136,60 @@ async fn modes_come_from_config_options_and_set_mode_uses_set_config() {
     let (current_mode, available_modes, _) = capabilities(&payload);
     assert_eq!(current_mode.as_deref(), Some("build"));
     assert_eq!(available_modes.len(), 2);
+
+    started.handle.dispose().await.expect("dispose");
+}
+
+#[tokio::test]
+async fn resume_applies_the_mode_when_the_response_omits_config_options() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let driver = AcpDriver::without_pool();
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let request = StartSessionRequest {
+        session_id: "s1".to_owned(),
+        title: None,
+        cwd: dir.path().to_path_buf(),
+        launch: AgentLaunchSpec {
+            agent_id: "mock".to_owned(),
+            display_name: "Mock".to_owned(),
+            backend: LaunchBackend::Acp(AcpLaunchOptions::default()),
+            program: Some(mock_agent_bin()),
+            args: vec!["--mode".to_owned(), "modes-as-config".to_owned()],
+            env: Vec::new(),
+        },
+        extra_args: Vec::new(),
+        // The node replays the persisted mode on every channel: legacy
+        // `initial_mode` and the mode config option.
+        initial_mode: Some("plan".to_owned()),
+        resume: Some(ResumeRequest {
+            agent_session_id: Some("mode-session".to_owned()),
+            allow_fresh: false,
+            capture_history: false,
+        }),
+        fork_from: None,
+        fork_before_message_id: None,
+        initial_config: vec![InitialConfig {
+            key: "mode".to_owned(),
+            value: ConfigOptionValue::Choice(ConfigOptionChoice::from_value("plan".to_owned())),
+        }],
+    };
+
+    let started = driver
+        .start_session(request, events)
+        .await
+        .expect("native resume");
+    let payload = next_capabilities(&mut rx).await;
+    let (current_mode, available_modes, _) = capabilities(&payload);
+    // The mock omits `configOptions` from `session/resume` and rejects
+    // `session/set_mode`, so only the config option channel can apply it.
+    assert_eq!(current_mode.as_deref(), Some("plan"));
+    assert_eq!(
+        available_modes
+            .iter()
+            .map(|mode| mode.mode_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["build", "plan"]
+    );
 
     started.handle.dispose().await.expect("dispose");
 }

@@ -894,12 +894,14 @@ async fn model_and_mode_changes_while_stopped_apply_on_resume() {
             .iter()
             .any(|config| config.key == "thought_level" && config.value == choice("low"))
     );
-    // The mode is applied through `initial_mode`, not twice as a config option.
+    // The mode is sent through both channels: `initial_mode` for agents with
+    // legacy session modes, and the mode config option for agents that apply
+    // modes through config options even when the resume response omits them.
     assert!(
-        !start
+        start
             .initial_config
             .iter()
-            .any(|config| config.key == "mode")
+            .any(|config| config.key == "mode" && config.value == choice("plan"))
     );
 }
 

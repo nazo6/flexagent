@@ -839,13 +839,11 @@ impl SessionManager {
             .await?
             .ok_or_else(|| NodeError::InvalidSession(session_id.to_owned()))?;
         let initial_mode = resume_config.current_mode;
-        let mut config_options: Vec<_> = resume_config
-            .config_options
-            .into_iter()
-            // The mode selector is applied through `initial_mode`; sending it
-            // as a config option would apply it twice.
-            .filter(|option| !is_mode_option(option))
-            .collect();
+        // Keep the mode selector in `initial_config` as well: agents that expose
+        // modes as config options apply it on that channel even when a native
+        // resume response omits the option list. `initial_mode` covers agents
+        // that only report legacy session modes.
+        let mut config_options: Vec<_> = resume_config.config_options;
         // Apply the model first: dependent options (effort levels, ...) are
         // validated against the selected model.
         config_options.sort_by_key(|option| !is_model_option(option));
