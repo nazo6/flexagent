@@ -612,6 +612,7 @@
   "session_details_working_dir": "Working directory",
   "session_details_worktree": "Worktree",
   "session_diff_panel_toggle_title": "Toggle the code diff panel on the right",
+  "session_dismiss_attention": "Dismiss attention",
   "session_fork_button_title": "Fork into a new session, carrying over this session's history",
   "session_fork_origin": "Forked from {title}",
   "session_jump_to_latest": "Jump to latest",

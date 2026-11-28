@@ -47,6 +47,7 @@
     canRevert = false,
     onrevert,
     onstopterminal,
+    attentionFromSeq = undefined,
   }: {
     sessionId: string;
     items: TimelineItem[];
@@ -81,6 +82,13 @@
      * when the request finished so the card re-enables the button on failure.
      */
     onstopterminal?: (terminalId: string) => Promise<void>;
+    /**
+     * `node_seq` that bounds attention markers (the latest user message of the
+     * enclosing timeline). Nested subagent timelines inherit it so an old
+     * subagent notice does not pin the rail after the parent moved on.
+     * `undefined` measures the sequence from this timeline.
+     */
+    attentionFromSeq?: number | null;
   } = $props();
 
   /** Terminals whose stop request is in flight (per card). */
@@ -127,6 +135,30 @@
         return false;
     }
   });
+
+  /** Sequence of this timeline's latest user message. */
+  const ownTurnStartSeq = $derived.by(() => {
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.kind === "user") return item.seq;
+    }
+    return null;
+  });
+
+  /**
+   * Sequence that bounds attention markers. Notices before it belong to a turn
+   * the reader has already left: they stay inline without marking the rail.
+   * A nested subagent timeline uses its parent's boundary.
+   */
+  const latestTurnStartSeq = $derived(
+    attentionFromSeq === undefined ? ownTurnStartSeq : attentionFromSeq,
+  );
+
+  /** Whether an error / warning notice still marks the rail and outline. */
+  function noticeNeedsAttention(seq: number, tone: "info" | "warning" | "error"): boolean {
+    if (tone === "info") return false;
+    return latestTurnStartSeq === null || seq >= latestTurnStartSeq;
+  }
 
   function planStatusClass(planStatus: string): string {
     switch (planStatus) {
@@ -358,6 +390,7 @@
         nested
         {onsubagent}
         {onstopterminal}
+        attentionFromSeq={latestTurnStartSeq}
         subagentTitle={group.subagent.title ?? group.subagent.description ?? null}
       />
     </SubagentGroup>
@@ -502,7 +535,7 @@
       </div>
     {:else if item.kind === "notice"}
       <div
-        data-attention={item.tone === "info" ? undefined : "warn"}
+        data-attention={noticeNeedsAttention(item.seq, item.tone) ? "warn" : undefined}
         class="flex items-start gap-2 rounded-lg border p-3 text-sm {item.tone === 'error'
           ? 'border-danger/30 bg-danger-soft/50 text-danger'
           : item.tone === 'warning'

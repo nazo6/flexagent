@@ -11,12 +11,19 @@ export function isWaitingSessionStatus(status: SessionStatus): boolean {
  * Whether a session should be surfaced in the "Needs attention" group / badges.
  *
  * Waiting sessions stay visible even when archived so a paused agent cannot be
- * hidden accidentally; error sessions are shown only while unarchived.
+ * hidden accidentally. An error is a terminal state the reader can acknowledge:
+ * it is surfaced only while unarchived and unseen on this device, so an
+ * unrecoverable error does not pin the sidebar forever. The error status itself
+ * stays visible on the session row and in the header.
  */
-export function sessionNeedsAttention(session: SessionSummary): boolean {
+export function sessionNeedsAttention(
+  session: SessionSummary,
+  /** Whether the session's latest event is still unseen on this device. */
+  unseen: boolean,
+): boolean {
   return (
     isWaitingSessionStatus(session.status) ||
-    (session.archived_at === null && session.status === "error")
+    (session.archived_at === null && session.status === "error" && unseen)
   );
 }
 

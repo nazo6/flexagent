@@ -238,7 +238,12 @@ export class SyncStore {
   #pendingCommands = new Map<string, PendingCommand>();
   #sessionsRefreshQueued = false;
   #projectsRefreshQueued = false;
-  #readSeqs: Map<string, number>;
+  /**
+   * Read watermark per session. A `SvelteMap` because attention derived from it
+   * (see `hasUnseenActivity`) must react when opening or dismissing a session
+   * advances it without touching the session list.
+   */
+  #readSeqs: SvelteMap<string, number>;
   #readStatePersistQueued = false;
   /** Whether the first session listing has initialized the read state. */
   #sessionsInitialized = false;
@@ -246,7 +251,7 @@ export class SyncStore {
   constructor(connection: ConnectionStore) {
     this.connection = connection;
     const readState = readReadState();
-    this.#readSeqs = readState.read;
+    this.#readSeqs = new SvelteMap(readState.read);
     for (const sessionId of readState.unread) this.unreadSessions.add(sessionId);
   }
 
@@ -522,10 +527,13 @@ export class SyncStore {
       }
       if (!this.#sessionsInitialized) {
         // Mark sessions that this device has never opened as read, so a first
-        // visit does not flag the entire history as unread.
+        // visit does not flag the entire history as unread. An unarchived error
+        // is a pending alert, so it stays unseen until the reader opens or
+        // dismisses it (attention never expires on its own).
         let changed = false;
         for (const session of this.sessions) {
           if (this.#readSeqs.has(session.session_id)) continue;
+          if (session.status === "error" && session.archived_at === null) continue;
           this.#readSeqs.set(session.session_id, session.last_node_seq);
           changed = true;
         }
@@ -676,13 +684,26 @@ export class SyncStore {
     return this.unreadSessions.has(sessionId);
   }
 
+  /**
+   * Whether this device has not read the session's latest event.
+   *
+   * Terminal errors use this as their "Needs attention" condition: opening the
+   * session (or dismissing it) advances the read watermark, while a newer error
+   * event makes the session unseen again.
+   */
+  hasUnseenActivity(sessionId: string): boolean {
+    const read = this.#readSeqs.get(sessionId);
+    return read === undefined || this.#latestSessionSeq(sessionId) > read;
+  }
+
   /** Mark a session as read up to its latest known event. */
   markSessionRead(sessionId: string): void {
     const latest = this.#latestSessionSeq(sessionId);
-    const previous = this.#readSeqs.get(sessionId) ?? 0;
-    if (latest > previous) this.#readSeqs.set(sessionId, latest);
+    const previous = this.#readSeqs.get(sessionId);
+    const advanced = previous === undefined || latest > previous;
+    if (advanced) this.#readSeqs.set(sessionId, latest);
     const removed = this.unreadSessions.delete(sessionId);
-    if (latest > previous || removed) this.#queueReadStatePersist();
+    if (advanced || removed) this.#queueReadStatePersist();
   }
 
   /** Highest `node_seq` known for a session (summary or local timeline). */

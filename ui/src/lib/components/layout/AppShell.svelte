@@ -21,7 +21,11 @@
   const mainScrolls = $derived(!SELF_SCROLLING_ROUTES.has(page.route.id ?? ""));
   /** Session pages render their own top chrome so mobile has a single header. */
   const isSessionRoute = $derived(page.route.id === "/sessions/[id]");
-  const attentionCount = $derived(sync.sessions.filter(sessionNeedsAttention).length);
+  const attentionCount = $derived(
+    sync.sessions.filter((session) =>
+      sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
+    ).length,
+  );
   const drawerOpen = $derived(uiTraits.overlayNav && layoutState.mobileDrawerOpen);
 
   // The drawer is only meaningful in the overlay shell. Drop the flag when the

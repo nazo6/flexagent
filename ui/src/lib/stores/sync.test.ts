@@ -330,6 +330,51 @@ describe("SyncStore unread tracking", () => {
   });
 });
 
+describe("SyncStore attention read state", () => {
+  const originalWebSocket = globalThis.WebSocket;
+
+  beforeEach(() => {
+    localStorage.clear();
+    MockWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", MockWebSocket);
+  });
+
+  afterEach(() => {
+    vi.stubGlobal("WebSocket", originalWebSocket);
+  });
+
+  it("keeps an unarchived error unseen until the reader acknowledges it", async () => {
+    const { store, setSessions } = createStore();
+    const errorSession: SessionSummary = {
+      ...makeSessionSummary("sess-error", 3),
+      status: "error",
+    };
+    setSessions([errorSession]);
+    store.start();
+    await vi.waitFor(() => expect(store.sessions.length).toBe(1));
+
+    // A fresh device surfaces the error until it is opened or dismissed.
+    expect(store.hasUnseenActivity("sess-error")).toBe(true);
+    store.markSessionRead("sess-error");
+    expect(store.hasUnseenActivity("sess-error")).toBe(false);
+
+    // A newer error event makes the session unseen again.
+    store.sessions = [{ ...errorSession, last_node_seq: 4 }];
+    expect(store.hasUnseenActivity("sess-error")).toBe(true);
+    store.stop();
+  });
+
+  it("marks normal sessions as read on the first listing", async () => {
+    const { store, setSessions } = createStore();
+    setSessions([makeSessionSummary("sess-1", 3)]);
+    store.start();
+    await vi.waitFor(() => expect(store.sessions.length).toBe(1));
+
+    expect(store.hasUnseenActivity("sess-1")).toBe(false);
+    store.stop();
+  });
+});
+
 describe("SyncStore session list pagination", () => {
   const originalWebSocket = globalThis.WebSocket;
 

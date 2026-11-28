@@ -115,4 +115,15 @@ describe("buildChatTurns", () => {
     expect(turns[0]?.attention.approval).toBe(true);
     expect(turns[1]?.attention.approval).toBe(false);
   });
+
+  it("clears an earlier turn's error once a new turn starts", () => {
+    const turns = buildChatTurns([user("a"), notice("error"), user("b")]);
+    expect(turns[0]?.attention.error).toBe(false);
+    expect(turns[1]?.attention.error).toBe(false);
+  });
+
+  it("keeps an error in the latest turn", () => {
+    const turns = buildChatTurns([user("a"), notice("warning")]);
+    expect(turns[0]?.attention.error).toBe(true);
+  });
 });

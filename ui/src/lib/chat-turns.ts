@@ -8,7 +8,10 @@ export interface TurnAttention {
   approval: boolean;
   /** An elicitation (question) is still waiting for an answer. */
   question: boolean;
-  /** The turn contains an error or warning notice. */
+  /**
+   * The latest turn contains an error or warning notice. Earlier turns keep
+   * their notice in the transcript but no longer need attention.
+   */
   error: boolean;
 }
 
@@ -51,6 +54,9 @@ export function buildChatTurns(items: readonly TimelineItem[]): ChatTurn[] {
 
   for (const item of items) {
     if (item.kind === "user") {
+      // A new prompt supersedes the previous turn's failure: the notice stays
+      // in the transcript, but it no longer needs the reader's attention.
+      if (current !== null) current.attention.error = false;
       current = {
         seq: item.seq,
         title: firstLine(item.text),

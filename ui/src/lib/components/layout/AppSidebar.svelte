@@ -141,10 +141,13 @@
       .toSorted((a, b) => (b.archived_at ?? 0) - (a.archived_at ?? 0)),
   );
 
-  // Sessions needing attention across all projects (waiting sessions stay visible even when archived)
+  // Sessions needing attention across all projects (waiting sessions stay
+  // visible even when archived; errors drop out once this device has seen them).
   const needsAttentionSessions = $derived(
     sync.sessions
-      .filter((session) => sessionNeedsAttention(session))
+      .filter((session) =>
+        sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
+      )
       .toSorted((a, b) => b.updated_at - a.updated_at),
   );
 
@@ -613,8 +616,9 @@
   {@const isActive = activeSessionId === session.session_id}
   {@const isArchived = session.archived_at !== null}
   {@const isWaiting = isWaitingSessionStatus(session.status)}
-  {@const isAttention = sessionNeedsAttention(session)}
-  {@const attentionLabel = isAttention ? sessionAttentionBadgeLabel(session.status) : null}
+  {@const isError = session.archived_at === null && session.status === "error"}
+  {@const isAttention = sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id))}
+  {@const attentionLabel = isWaiting || isError ? sessionAttentionBadgeLabel(session.status) : null}
   {@const node = getNode(session.node_id)}
   {@const nodeAvail = getNodeAvailability(node, sync.wsConnected, sync.wsReconnecting)}
   {@const isPinned = pinned.isPinned(session.session_id)}
@@ -668,12 +672,13 @@
               </span>
             {/if}
 
-            {#if isAttention}
-              {#if isWaiting}
-                <TriangleAlertIcon class="text-warn size-3.5 shrink-0" aria-hidden="true" />
-              {:else}
-                <AlertCircleIcon class="text-danger size-3.5 shrink-0" aria-hidden="true" />
-              {/if}
+            {#if isWaiting}
+              <TriangleAlertIcon class="text-warn size-3.5 shrink-0" aria-hidden="true" />
+            {:else if isError}
+              <AlertCircleIcon
+                class={cn("size-3.5 shrink-0", isAttention ? "text-danger" : "text-danger/60")}
+                aria-hidden="true"
+              />
             {/if}
 
             <!-- Title -->
@@ -683,7 +688,11 @@
               <span
                 class={cn(
                   "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none",
-                  isWaiting ? "bg-warn/15 text-warn" : "bg-danger/15 text-danger",
+                  isWaiting
+                    ? "bg-warn/15 text-warn"
+                    : isAttention
+                      ? "bg-danger/15 text-danger"
+                      : "bg-danger-soft/50 text-danger/70",
                 )}
               >
                 {attentionLabel}

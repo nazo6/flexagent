@@ -13,6 +13,7 @@
   import { toast } from "svelte-sonner";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
+  import BellOffIcon from "@lucide/svelte/icons/bell-off";
   import MoreHorizontalIcon from "@lucide/svelte/icons/more-horizontal";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlayIcon from "@lucide/svelte/icons/play";
@@ -53,6 +54,12 @@
   }: Props = $props();
 
   const archived = $derived(session.archived_at !== null);
+  /** An unarchived error this device has not acknowledged yet. */
+  const attentionUnseen = $derived(
+    session.status === "error" &&
+      session.archived_at === null &&
+      sync.hasUnseenActivity(session.session_id),
+  );
   let confirmOpen = $state(false);
   let busy = $state(false);
   let menuOpen = $state(false);
@@ -171,6 +178,16 @@
             {m.session_force_stop()}
           </DropdownMenu.Item>
         {/if}
+        <DropdownMenu.Separator />
+      {/if}
+      {#if attentionUnseen}
+        <DropdownMenu.Item
+          disabled={busy || renaming}
+          onSelect={() => sync.markSessionRead(session.session_id)}
+        >
+          <BellOffIcon />
+          {m.session_dismiss_attention()}
+        </DropdownMenu.Item>
         <DropdownMenu.Separator />
       {/if}
       <DropdownMenu.Item disabled={busy || renaming} onSelect={openRename}>

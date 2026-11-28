@@ -28,20 +28,27 @@ function makeSession(overrides: Partial<SessionSummary> = {}): SessionSummary {
 
 describe("session-status helpers", () => {
   it("keeps waiting sessions needing attention even when archived", () => {
-    expect(sessionNeedsAttention(makeSession({ status: "waiting_permission" }))).toBe(true);
+    expect(sessionNeedsAttention(makeSession({ status: "waiting_permission" }), false)).toBe(true);
     expect(
-      sessionNeedsAttention(makeSession({ status: "waiting_permission", archived_at: 200 })),
+      sessionNeedsAttention(makeSession({ status: "waiting_permission", archived_at: 200 }), false),
     ).toBe(true);
-    expect(sessionNeedsAttention(makeSession({ status: "waiting_input", archived_at: 200 }))).toBe(
-      true,
-    );
+    expect(
+      sessionNeedsAttention(makeSession({ status: "waiting_input", archived_at: 200 }), false),
+    ).toBe(true);
   });
 
-  it("surfaces error sessions only while unarchived", () => {
-    expect(sessionNeedsAttention(makeSession({ status: "error", archived_at: null }))).toBe(true);
-    expect(sessionNeedsAttention(makeSession({ status: "error", archived_at: 200 }))).toBe(false);
-    expect(sessionNeedsAttention(makeSession({ status: "running" }))).toBe(false);
-    expect(sessionNeedsAttention(makeSession({ status: "idle" }))).toBe(false);
-    expect(sessionNeedsAttention(makeSession({ status: "stopped" }))).toBe(false);
+  it("surfaces errors only while unarchived and unseen", () => {
+    expect(sessionNeedsAttention(makeSession({ status: "error", archived_at: null }), true)).toBe(
+      true,
+    );
+    expect(sessionNeedsAttention(makeSession({ status: "error", archived_at: null }), false)).toBe(
+      false,
+    );
+    expect(sessionNeedsAttention(makeSession({ status: "error", archived_at: 200 }), true)).toBe(
+      false,
+    );
+    expect(sessionNeedsAttention(makeSession({ status: "running" }), true)).toBe(false);
+    expect(sessionNeedsAttention(makeSession({ status: "idle" }), true)).toBe(false);
+    expect(sessionNeedsAttention(makeSession({ status: "stopped" }), true)).toBe(false);
   });
 });

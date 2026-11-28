@@ -74,8 +74,11 @@
   const actionsHidden = $derived(actionsCollapsed && problems.problems.length === 0);
 
   const otherAttentionCount = $derived(
-    sync.sessions.filter((s) => s.session_id !== session?.session_id && sessionNeedsAttention(s))
-      .length,
+    sync.sessions.filter(
+      (s) =>
+        s.session_id !== session?.session_id &&
+        sessionNeedsAttention(s, sync.hasUnseenActivity(s.session_id)),
+    ).length,
   );
 
   // The quota control is a single instance: in the top bar when the header has
