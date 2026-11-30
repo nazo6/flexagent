@@ -8,7 +8,9 @@
 //!
 //! The CLI covers process lifecycle only: the local node (`fxg node ...`), the
 //! hub (`fxg hub ...`), the OS autostart service (`fxg service ...`), the
-//! support utilities (`logs` / `doctor`) and the hidden `internal` namespace.
+//! support utilities (`logs` / `doctor`), `agents login` (agent-managed
+//! authentication that may need an interactive terminal) and the hidden
+//! `internal` namespace.
 //! Session, agent and worktree operations live in the hub Web UI (design:
 //! `docs/proposals/2026-11-30-hub-only-client-surface.md` §7).
 
@@ -56,6 +58,8 @@ struct Fxg {
 #[derive(Debug, Subcommands)]
 #[usage(run_async)]
 enum Commands {
+    /// Agent authentication (login / logout)
+    Agents(commands::AgentsArgs),
     /// Show local logs (node / hub / per-agent stderr)
     Logs(commands::LogsArgs),
     /// Check the local configuration, database, logs and toolchain

@@ -209,15 +209,16 @@ Phase 1 の実装対象は DB・プロトコル・ハブ API・UI に絞られ�
 | `fxg node start` / `stop` / `restart` / `status` / `pair` / `unpair` | ノードの起動と参加（制御 API 経由）          |
 | `fxg service install` / `uninstall`                                  | OS ログイン時の常駐                          |
 | `fxg logs` / `fxg doctor`                                            | DB・ファイル直読みの診断。ハブ停止時にも動く |
+| `fxg agents login` / `logout`                                        | `terminal` 方式の認証は端末対話が必要        |
 | `fxg internal stdio`                                                 | プロビジョナの契約（変更しない）             |
 
-| 落とす                  | 代替                              |
-| :---------------------- | :-------------------------------- |
-| `fxg session ...`       | ハブ Web UI                       |
-| `fxg agents ...`        | ハブ Web UI                       |
-| `fxg node web`          | ブラウザでハブの URL を開く       |
-| `fxg node access-token` | 不要（制御 API は loopback 限定） |
-| `tray`                  | 不要（常駐は `fxg service`）      |
+| 落とす                       | 代替                              |
+| :--------------------------- | :-------------------------------- |
+| `fxg session ...`            | ハブ Web UI                       |
+| `fxg agents` の `agent` 方式 | ハブ Web UI の認証ダイアログ      |
+| `fxg node web`               | ブラウザでハブの URL を開く       |
+| `fxg node access-token`      | 不要（制御 API は loopback 限定） |
+| `tray`                       | 不要（常駐は `fxg service`）      |
 
 ターミナルからのセッション起動が無くなるため、`fxg hub start` の URL 表示と
 ブラウザのブックマーク / PWA インストールを導線として `docs/05` に明記する。
