@@ -2,18 +2,16 @@
 
 - **日付**: 2026-11-28
 - **状態**: Draft
-- **対象パッケージ**: `fxg-protocol`, `fxg-db`, `fxg-api`, `fxg-hub`, `fxg-node`, `fxg-cli`, `ui`
+- **対象パッケージ**: `fxg-protocol`, `fxg-db`, `fxg-api`, `fxg-hub`, `ui`
 - **対象スクリプト / 設定**: `crates/fxg-db/migrations/0007_session_organization.sql`（新規）,
   `ui/src/lib/generated/bindings.ts`（生成物）,
   `ui/src/lib/components/layout/AppSidebar.svelte`,
   `ui/src/lib/stores/sync.svelte.ts`,
   `docs/01`, `docs/02`, `docs/03`, `docs/05`, `docs/07`
 
-> **依存する提案**:
-> [クライアント面のハブ一本化](./2026-11-30-hub-only-client-surface.md) が先行すると、
-> 本提案の「Hub → Node 片方向ミラー」「`ErrorCode::HubManaged`」「ペアリング済み
-> ノードの読み取り専用 UI」は不要になり、単一権威は「ハブのみが書く」で完結する。
-> 実装順は クライアント面の一本化 → 本提案 を推奨する（§3.2 / §5.1 / §6.3 / §7.4 が縮小される）。
+> **前提**: [クライアント面のハブ一本化](./2026-11-30-hub-only-client-surface.md) により、
+> クライアント面はハブのみになる。本提案はその前提で確定しており、整理メタデータは
+> `hub.db` に閉じる（ノードは保持しない）。ノードの製品 API 撤去後に実装する。
 
 ---
 
@@ -34,18 +32,18 @@
 
 ### 1.1 決定事項（サマリ）
 
-| 項目                       | 決定                                                                                                                                                                                     |
-| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 状態モデル                 | 2 状態（`Active` / `Archived`）の明示的ワークフロー。`Done` などの中間状態は増やさない                                                                                                   |
-| 自動アーカイブ             | 導入しない（意図しない移動を避け、手動のワンクリック Archive ＋ Undo トーストで片付ける）                                                                                                |
-| 一括操作                   | 導入しない（選択モードや条件一括アーカイブは作らず、行のワンクリック Archive に絞る）                                                                                                    |
-| 境界ルール                 | Archived セッションへの再送信（`UserMessage`）で自動 Unarchive。Archive 時に自動 Unpin。Needs Attention の承認/質問待ちは現行どおり維持                                                  |
-| サイドバー構成             | 専用 `/sessions` ページは作らず、サイドバー内を **`Active` / `Archived` / `All`** の 3 タブで切り替える                                                                                  |
-| 表示形式とビュー切替       | 全タブ共通で既定は **Project 別**。ビュー切替で **`Project` / `Worktree` / `Time`** および **Fork 親子ネスト（ON/OFF）** を選択可能                                                      |
-| ページングと表示上限       | `Active` タブは全件展開。`Archived` / `All` タブは Project 表示時に各プロジェクト初期 **5 件 ＋「もっと見る」**（Time 表示時は追加読込）                                                 |
-| Pin の配置                 | 各グループ（Project / Worktree / Time）の先頭に固定する現行ルールを維持（サーバー側ソートにも対応）                                                                                      |
-| 検索・フィルタ             | 選択中タブ内をサーバー側 API でメタデータ検索（`q`）。補助フィルタ（`Node` / `Agent` / `Status`）はポップオーバーに収める                                                                |
-| 整理メタデータの権威と同期 | `session_events` から分離し専用テーブルで管理。**ハブ運用時は `hub.db` が単一権威**（ペアリング済みノードは読み取り専用＋片方向キャッシュ同期）。スタンドアロン時は `node.db` が単一権威 |
+| 項目                       | 決定                                                                                                                                               |
+| :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 状態モデル                 | 2 状態（`Active` / `Archived`）の明示的ワークフロー。`Done` などの中間状態は増やさない                                                             |
+| 自動アーカイブ             | 導入しない（意図しない移動を避け、手動のワンクリック Archive ＋ Undo トーストで片付ける）                                                          |
+| 一括操作                   | 導入しない（選択モードや条件一括アーカイブは作らず、行のワンクリック Archive に絞る）                                                              |
+| 境界ルール                 | Archived セッションへの再送信（`UserMessage`）で自動 Unarchive。Archive 時に自動 Unpin。Needs Attention の承認/質問待ちは現行どおり維持            |
+| サイドバー構成             | 専用 `/sessions` ページは作らず、サイドバー内を **`Active` / `Archived` / `All`** の 3 タブで切り替える                                            |
+| 表示形式とビュー切替       | 全タブ共通で既定は **Project 別**。ビュー切替で **`Project` / `Worktree` / `Time`** および **Fork 親子ネスト（ON/OFF）** を選択可能                |
+| ページングと表示上限       | `Active` タブは全件展開。`Archived` / `All` タブは Project 表示時に各プロジェクト初期 **5 件 ＋「もっと見る」**（Time 表示時は追加読込）           |
+| Pin の配置                 | 各グループ（Project / Worktree / Time）の先頭に固定する現行ルールを維持（サーバー側ソートにも対応）                                                |
+| 検索・フィルタ             | 選択中タブ内をサーバー側 API でメタデータ検索（`q`）。補助フィルタ（`Node` / `Agent` / `Status`）はポップオーバーに収める                          |
+| 整理メタデータの権威と同期 | `session_events` から分離し専用テーブルで管理。**`hub.db` が唯一の書き手**。ノードはテーブルを持つが読み書きしない（ミラー・双方向同期は持たない） |
 
 ### 1.2 非目標
 
@@ -55,7 +53,7 @@
 - 専用の全画面 `/sessions` ページ
 - サイドバー検索での会話本文 FTS5 全文検索（本文検索は既存の `/search` が担う）
 - 未読 / 既読状態のサーバー同期（現行どおり端末ローカル `localStorage` に留める）
-- `node ⇔ hub` 間の双方向マージ同期（単一権威＋片方向キャッシュで競合自体を発生させない）
+- `node ⇔ hub` 間の同期（整理メタデータはハブに閉じる。ノードは持たない）
 
 ---
 
@@ -68,7 +66,7 @@
 | `crates/fxg-api/src/handlers/sessions.rs` (`list_sessions`) | `project_id` / `node_id` / `status` / `include_archived` / `limit` / `cursor` のみ。`q` や `archived_only` なし |
 | `ui/src/lib/stores/pinned.svelte.ts`                        | `localStorage["fxg:pinned_sessions"]` のみ。端末間同期なし・サーバー側ソートなし                                |
 | `ui/src/lib/components/layout/AppSidebar.svelte`            | 未アーカイブ全件をプロジェクト別展開、下部に `Archived` 折りたたみ枠。検索は読み込み済み 100 件のみ             |
-| `crates/fxg-cli/src/commands/session.rs`                    | `fxg session list --archived` / `archive` / `unarchive` をローカルノード API (`node.addr`) 経由で実行           |
+| `crates/fxg-cli/src/commands/session.rs`                    | `fxg session` はハブ経由で整理操作を実行。クライアント面のハブ一本化に伴い廃止予定                              |
 
 関連する既存原則:
 
@@ -93,30 +91,27 @@
 - `UnifiedEventPayload::SessionArchived`、`EventType::SessionArchived`、`NodeRpcRequest::ArchiveSession`、`NodeRpcResponse::Archive` は廃止する
 - `sessions.archived_at` カラムを廃止し、`sessions` テーブルは純粋に「`session_events` の投影（＋ `synced_up_to_node_seq`）」という不変条件を維持する
 
-### 3.2 単一権威と Hub → Node 片方向キャッシュ同期
+### 3.2 単一権威（ハブのみが書く）
 
 双方向マージや LWW 競合解決を持ち込まず、**書き込み権威を常に 1 つに固定**する。
 
 ```text
-[スタンドアロン運用（未ペアリング）]
-  Local UI / CLI ──REST/WS──> Node (node.db: 権威)
-
-[ハブ運用（ペアリング済み）]
-  Web UI / PWA ───REST/WS──> Hub (hub.db: 権威)
+  Web UI / PWA ───REST/WS──> Hub (hub.db: 唯一の権威)
                                 │
-                                │ 片方向ミラー (SyncSessionOrganization)
+                                │ イベント同期（従来どおり node → hub）
                                 v
-  Local UI / CLI ─READ ONLY─> Node (node.db: 読み取り専用キャッシュ)
+                            Node (node.db: セッションとイベントの権威。
+                                  session_organization は未使用)
 ```
 
-- **ハブ運用時（ペアリング済み）**:
-  - `hub.db` が唯一の書き込み権威。ハブは `node_rpc` を呼ばずに `hub.db` の `session_organization` を直接更新する。これにより、オフラインノードや破棄済み一時 VM のセッションも即座に Archive / Pin できる。
-  - 更新後、ハブは接続中の全クライアントへ Client WS で変更通知を配信し、対象セッションの所有ノード（常駐ノード）が接続中であれば `HubToNodeMsg::SyncSessionOrganization` で差分を片方向プッシュする。
-  - 常駐ノードの再接続時（`NodeHello` 応答時）に、ハブはそのノード配下の整理メタデータをスナップショットとして片方向同期し、`node.db` の読み取りキャッシュを最新化する。
-  - ペアリング済みノードのローカル API（`localhost:7860` / CLI）からの整理変更リクエストは **読み取り専用として拒否**（`ErrorCode::HubManaged`）する。これにより、ノード側に未同期のローカル整理変更が生まれず、マージ競合が構造的に発生しない。
-- **スタンドアロン運用時（未ペアリング）**:
-  - `node.db` が唯一の書き込み権威となり、ローカル Web UI / CLI から読み書きできる。
-  - ペアリング解除（`ClearPairing`）時は、`node.db` にミラーされていた整理キャッシュをそのままスタンドアロン権威として引き継ぐ。
+- `hub.db` が唯一の書き込み権威。ハブは `node_rpc` を呼ばずに `hub.db` の
+  `session_organization` を直接更新する。これにより、オフラインノードや
+  破棄済み一時 VM のセッションも即座に Archive / Pin できる。
+- 更新後、ハブは接続中の全クライアントへ Client WS で変更通知を配信する（§5.2）。
+- **ノードへは何も送らない。** ノードはクライアント面を持たず（[クライアント面の
+  ハブ一本化](./2026-11-30-hub-only-client-surface.md)）、整理メタデータを読む
+  主体が存在しないため、ミラーを持つ理由が無い。
+- スタンドアロン運用は廃止されるため、「ノードが権威になる場合」の分岐は持たない。
 
 ### 3.3 自動 Unarchive・自動 Unpin・Needs Attention の不変条件
 
@@ -125,11 +120,9 @@
 2. **Pin 時の整合**:
    アーカイブ済みセッションへの `pinned = true` は拒否（`ErrorCode::InvalidState`）するか、UI 上は Archived タブでは Pin ボタンを出さない。
 3. **再送信時の自動 Unarchive**:
-   アーカイブ済みセッションに対してプロンプトが送信されたら自動で `Active`（`archived_at = NULL`）に戻す。
-   - スタンドアロンノード: `SendPrompt` 処理時に `node.db` の `archived_at` を解除し、Client WS で通知する。
-   - ハブ運用時:
-     - ハブ経由の `SendPrompt`: ハブがコマンド転送と同時に `hub.db` の `archived_at` を解除し、Client WS 通知＋ノードへ片方向ミラーする。
-     - ペアリング済みノード直結（CLI / `localhost:7860`）からの `SendPrompt`: ノードは `UserMessage` イベントを発行して Outbox へ流す。ハブが `EventBatchPush` で `UserMessage` を取り込んだ際、**`event.created_at > session_organization.archived_at`** を満たす場合だけハブ側で `archived_at = NULL` を適用し、Client WS 通知＋ノードへ片方向ミラーする。
+   アーカイブ済みセッションに対してプロンプトが送信されたら自動で `Active`（`archived_at = NULL`）に戻す。クライアントは常にハブへ接続するため、経路は次の 2 つだけになる。
+   - **ハブ経由の `SendPrompt`**: ハブがコマンド転送と同時に `hub.db` の `archived_at` を解除し、Client WS で通知する。
+   - **`UserMessage` の取り込み**: ノードが発行した `UserMessage` をハブが `EventBatchPush` で取り込んだ際、**`event.created_at > session_organization.archived_at`** を満たす場合だけ `archived_at = NULL` を適用し、Client WS で通知する。
    - `event.created_at > archived_at` の条件により、`ResyncRequest` で過去の `UserMessage` が再送されてもアーカイブ済みセッションが誤って復帰することはない。
 4. **Needs Attention の維持**:
    `waiting_permission` / `waiting_input` のセッションはアーカイブ中でも Needs Attention の対象に残す（現行仕様を維持）。`Active` タブ表示中であってもアーカイブ済みの承認/質問待ちを取りこぼさないよう、クライアントは要対応セッションを独立して追跡する（§7.5）。
@@ -138,7 +131,7 @@
 
 ## 4. データモデル
 
-`crates/fxg-db/migrations/0007_session_organization.sql` で `session_organization` テーブルを `node.db` / `hub.db` の両方に追加する（単一スキーマ原則）。
+`crates/fxg-db/migrations/0007_session_organization.sql` で `session_organization` テーブルを `node.db` / `hub.db` の両方に追加する（単一スキーマ原則）。**書き込みと読み取りはハブのみ**で、ノード側のテーブルは未使用になる。
 
 ### 4.1 テーブル構成
 
@@ -171,24 +164,17 @@
 
 ---
 
-## 5. 同期プロトコル（Hub → Node 片方向キャッシュ & Client WS）
+## 5. 同期プロトコル（Client WS）
 
 ### 5.1 Node ⇔ Hub（`crates/fxg-protocol/src/node_hub.rs`）
 
-`HubToNodeMsg` に片方向同期メッセージを追加し、`NodeRpcRequest::ArchiveSession` / `NodeRpcResponse::Archive` を削除する。
+**本機能は Node ⇔ Hub プロトコルを変更しない。** 整理メタデータはハブに閉じるため、
+ノードへ送るメッセージも、ノードから受けるメッセージも追加しない。
 
-```text
-HubToNodeMsg::SyncSessionOrganization {
-    entries: Vec<SessionOrganizationEntry>, // { session_id, archived_at, pinned_at, updated_at }
-    full_snapshot: bool,
-}
-```
-
-- **`full_snapshot = false`（増分プッシュ）**:
-  ハブ上で整理メタデータが変更された直後、対象セッションの所有ノードがオンラインなら 1 件だけ送る。ノードは `archived_at` / `pinned_at` が両方 `None` なら該当行を削除、それ以外は upsert する。
-- **`full_snapshot = true`（再接続スナップショット）**:
-  `NodeHello` 受信時、ハブはその `node_id` に属する非空の `session_organization` 行を一覧にして送信する。ノードは 1 トランザクションでローカルの `session_organization` をスナップショットで置換する（`node.db` にまだ存在しない `session_id` は無視し、未知セッションによる FK エラーを起こさない）。
-- 一時 VM ノード（`is_ephemeral = true`）は使い捨てでありローカル一覧 UI を持たないため、ハブから `SyncSessionOrganization` を送る必要はない。
+- `NodeRpcRequest::ArchiveSession` / `NodeRpcResponse::Archive` は廃止する
+  （ノードはもともとクライアント面を持たなくなるため、代替も不要）。
+- `UnifiedEventPayload::SessionArchived` / `EventType::SessionArchived` も廃止し、
+  `session_events` には整理操作を載せない。
 
 ### 5.2 Client WS（`crates/fxg-protocol/src/client_api.rs`）
 
@@ -203,7 +189,6 @@ ServerWsMessage::SessionOrganizationChanged {
 ```
 
 - ハブ上で整理状態が変わったとき（手動操作・自動 Unarchive）、ハブは接続中の全 Client WS へブロードキャストする。
-- ノード上で整理状態が変わったとき（スタンドアロンでの操作、またはハブからの `SyncSessionOrganization` 反映時）、ノードはローカル接続中の Client WS へブロードキャストする。
 - クライアントは受信した `archived_at` / `pinned_at` を即座にローカル一覧へ反映し、タブを跨ぐ移動や Pin ソート順の更新をリロードなしで追従させる。
 
 ---
@@ -256,16 +241,13 @@ ServerWsMessage::SessionOrganizationChanged {
     - `archived: Some(true)` かつ `pinned: Some(true)` は `400 Bad Request`
     - `archived: Some(true)` は自動的に `pinned_at = None` とする
     - すでにアーカイブ済みのセッションに対する `pinned: Some(true)`（`archived: Some(false)` を伴わない場合）は `ErrorCode::InvalidState`
-    - ペアリング済みノードのローカル API で呼ばれた場合は `403 Forbidden` + **`ErrorCode::HubManaged`**（新設、`ui/messages/en.json` にエラー文言を追加）
+  - ハブのみが実装する。ノードにはこのエンドポイントも `session_organization` の書き込み経路も存在しない
   - 監査ログ: `session_organization_update`（対象 `session_id` と変更後の `archived` / `pinned` を記録）
 
-### 6.4 CLI（`crates/fxg-cli/`）
+### 6.4 CLI（対象外）
 
-- `fxg session list`:
-  - `--archived`（アーカイブ済みのみ）と `--all`（両方）を `archive_state` に対応させ、`--query` / `--agent` を必要に応じて利用可能にする。一覧出力に Pin マークを表示する。
-- `fxg session archive` / `unarchive` / `pin` / `unpin`:
-  - 新エンドポイント `PATCH /api/v1/sessions/:id/organization` を呼び出す。
-  - ノードがハブとペアリング済みの場合、サーバーが返す `ErrorCode::HubManaged` を受け取り、「このノードはハブとペアリングされているため、アーカイブ・ピン操作はハブから実行してください」と英語メッセージで明示する。
+CLI のセッション操作は[クライアント面のハブ一本化](./2026-11-30-hub-only-client-surface.md)
+で廃止されるため、本提案は CLI を変更しない。整理操作はハブ Web UI のみが提供する。
 
 ---
 
@@ -319,8 +301,9 @@ Desk デザインシステムとレスポンシブ原則（`docs/07-web-ui-and-p
 - **サーバー同期 Pin**:
   - `ui/src/lib/stores/pinned.svelte.ts`（`localStorage`）を廃止し、`SessionSummary.pinned_at !== null` を正とする。
   - Pin の配置は現行どおり各グループ（Project / Worktree / Time）の先頭固定を維持する。
-- **ペアリング済みローカルノードでの読み取り専用表示**:
-  - `connection.role === "local_node"` かつ `sync.hubLink !== "standalone"` のとき、サイドバーおよび `SessionActionsMenu` の Archive / Pin 操作は非活性（またはツールチップ付きで「Managed on Hub」と明示）にし、誤操作を防ぐ。
+- **接続は常にハブ**:
+  - クライアント面はハブのみになるため、ノード直結の分岐（`connection.role` / `sync.hubLink`）による
+    読み取り専用表示は持たない。Archive / Pin は常に有効である。
 
 ### 7.5 サーバー側検索・フィルタと Needs Attention
 
@@ -340,18 +323,17 @@ Desk デザインシステムとレスポンシブ原則（`docs/07-web-ui-and-p
 
 1. `crates/fxg-db/migrations/0007_session_organization.sql` を追加（`session_organization` 作成・データ移行・`sessions.archived_at` 削除）
 2. `crates/fxg-protocol`:
-   - `SessionSummary.pinned_at`、`ProjectSummary` の件数フィールド、`ArchiveState`、`UpdateSessionOrganizationRequest/Response`、`ServerWsMessage::SessionOrganizationChanged`、`HubToNodeMsg::SyncSessionOrganization`、`ErrorCode::HubManaged` を追加
+   - `SessionSummary.pinned_at`、`ProjectSummary` の件数フィールド、`ArchiveState`、`UpdateSessionOrganizationRequest/Response`、`ServerWsMessage::SessionOrganizationChanged` を追加
    - `UnifiedEventPayload::SessionArchived`、`EventType::SessionArchived`、`NodeRpcRequest::ArchiveSession`、`NodeRpcResponse::Archive`、`SessionArchiveRequest/Response` を削除
 3. `crates/fxg-db`:
-   - `session_organization` の CRUD とスナップショット置換クエリを実装
+   - `session_organization` の CRUD を実装（ハブ側のみが呼ぶ）
    - `SessionFilter` / `list_session_page` を `archive_state` / `q` / `agent_id` / 複数 `status` / `per_project_limit` / `pinned` 優先キーセット対応へ拡張
    - `list_projects` に `active_session_count` / `archived_session_count` を追加
-4. `fxg-api` / `fxg-hub` / `fxg-node`:
-   - `PATCH /api/v1/sessions/:id/organization` を実装（ハブ単一権威、ペアリング済みノードの `HubManaged` 拒否、スタンドアロン書き込み許可）
-   - ハブからの片方向同期（変更時の増分プッシュ＋`NodeHello` 時のフルスナップショット）と Client WS ブロードキャストを実装
+4. `fxg-hub`（`fxg-api` のハンドラを含む）:
+   - `PATCH /api/v1/sessions/:id/organization` を実装（ハブのみ。ノードには実装しない）
+   - 変更の Client WS ブロードキャストを実装
    - `SendPrompt` / `UserMessage` 取り込み時の自動 Unarchive を実装
-5. `fxg-cli`: 新 API・エラーコード対応（`session list` / `archive` / `unarchive` / `pin` / `unpin`）
-6. `mise run types` で `ui/src/lib/generated/bindings.ts` を更新し、`ui/messages/en.json` に `ErrorCode::HubManaged` 文言を追加
+5. `mise run types` で `ui/src/lib/generated/bindings.ts` を更新する
 
 ### Phase 2: サイドバー 3 タブ・サーバー側検索・ワンクリック Archive・Pin 同期
 
@@ -361,7 +343,6 @@ Desk デザインシステムとレスポンシブ原則（`docs/07-web-ui-and-p
    - 3 タブ（`Active` / `Archived` / `All`）導入、下部 `Archived` 枠を廃止
    - 行のワンクリック Archive / Unarchive（Undo トースト付き）
    - フィルタポップオーバー（`Node` / `Agent` / `Status`）
-   - ペアリング済みローカルノード時の読み取り専用 UI
 
 ### Phase 3: ビュー切替（Worktree / Time / Fork ネスト）とドキュメント昇格
 
@@ -380,7 +361,8 @@ Desk デザインシステムとレスポンシブ原則（`docs/07-web-ui-and-p
 | 時間経過・Worktree 削除による自動アーカイブ                      | ユーザーの知らないうちにセッションが移動すると予測可能性が下がる。明示操作＋Undo を優先           |
 | 手動フォルダ / タスク / タグの導入                               | 作成・分類の維持コストが高い。既存の Project / Worktree / Fork 構造で十分に整理できる             |
 | `SessionArchived` イベントを維持しオフライン時だけフォールバック | 書き込み権威が 2 つに分裂し、再接続時の整合・イベント再構築が複雑化する                           |
-| 整理メタデータを LWW で `node ⇔ hub` 双方向同期                  | 単一ユーザー運用ではハブ単一権威＋片方向キャッシュで十分であり、競合解決の複雑さを排除できる      |
+| 整理メタデータを LWW で `node ⇔ hub` 同期                        | 双方向の競合解決が不要なうえ、ノードに読む主体が無い。ハブ単一権威で足りる                        |
+| ノードに読み取り専用ミラーを持つ                                 | ノードはクライアント面を持たないため、ミラーを読むUI・API が存在しない。同期経路だけが残る        |
 
 ---
 
@@ -392,19 +374,17 @@ Desk デザインシステムとレスポンシブ原則（`docs/07-web-ui-and-p
   - `archive_state`（`active` / `archived` / `all`）、`q`、`agent_id`、複数 `status`、`per_project_limit`＋`project_cursors`、`pinned` 優先キーセットページングの正確性
   - `session_events` からの全量再構築が `session_organization` を破壊しないこと
 - **`fxg-protocol`**:
-  - `specta` バインディング生成と新規型・`SessionOrganizationChanged`・`SyncSessionOrganization` の JSON 往復
+  - `specta` バインディング生成と新規型・`SessionOrganizationChanged` の JSON 往復
   - `ErrorCode::ALL` と `ui/messages/en.json` の契約テスト
-- **`fxg-hub` / `fxg-node` / `fxg-api`**:
+- **`fxg-hub` / `fxg-api`**:
   - ハブでオフラインノードおよび終了済み一時 VM のセッションを即座に Archive / Pin できること
-  - ペアリング済みノードのローカル API が `ErrorCode::HubManaged` を返し、スタンドアロンノードでは書き込めること
-  - ハブでの変更がオンラインノードへ増分同期され、オフラインだったノードの再接続時（`NodeHello`）にフルスナップショットで一致すること
-  - ハブ経由およびペアリング済みノード直結からの `SendPrompt`（`UserMessage` 受信）で自動 Unarchive され、過去イベントの `ResyncRequest` では誤って Unarchive されないこと
+  - ハブ経由の `SendPrompt` と `UserMessage` 取り込みで自動 Unarchive され、過去イベントの `ResyncRequest` では誤って Unarchive されないこと
   - Client WS の `SessionOrganizationChanged` が同一ストアの全接続クライアントへ届くこと
+  - ノードの制御 API に整理メタデータの読み書き経路が存在しないこと
 - **`ui`**:
   - `AppSidebar` の 3 タブ切替、`Archived` / `All` の初期 5 件＋「もっと見る」、サーバー側検索デバウンス、フィルタポップオーバー
   - ワンクリック Archive と Undo トースト（Pin 復元を含む）
   - ビュー切替（`Project` / `Worktree` / `Time`）および Fork 親子ネスト描画
-  - ペアリング済みローカルノード接続時の読み取り専用表示
   - `Active` タブ表示中でもアーカイブ済みの `waiting_permission` が Needs Attention に表示されること
 
 ---
@@ -422,10 +402,10 @@ Desk デザインシステムとレスポンシブ原則（`docs/07-web-ui-and-p
 
 実装完了時に以下を更新し、本 Proposal を `Implemented` へ昇格する。
 
-- `docs/01-architecture-and-sync.md` §2: 整理メタデータの単一権威と Hub → Node 片方向キャッシュ同期
-- `docs/02-database-schema.md`: `session_organization` テーブルの責務、ロール差分、`sessions.archived_at` 廃止
-- `docs/03-protocol-and-api.md` §1.3 / §2.2 / §3.1 / §3.2: `SessionArchived` 廃止、`SyncSessionOrganization`、`GET /api/v1/sessions` 拡張、`PATCH /api/v1/sessions/:id/organization`、`SessionOrganizationChanged`
-- `docs/05-cli-and-config.md`: `fxg session` の整理コマンドとペアリング時の読み取り専用境界
+- `docs/01-architecture-and-sync.md` §2: 整理メタデータはハブ単一権威（ノードにミラーを持たない）
+- `docs/02-database-schema.md`: `session_organization` テーブルの責務、ロール差分（ハブのみ書き込み）、`sessions.archived_at` 廃止
+- `docs/03-protocol-and-api.md` §1.3 / §2.2 / §3.1 / §3.2: `SessionArchived` 廃止、`GET /api/v1/sessions` 拡張、`PATCH /api/v1/sessions/:id/organization`、`SessionOrganizationChanged`
+- `docs/05-cli-and-config.md`: ハブ Web UI が整理操作の唯一の入口であること
 - `docs/07-web-ui-and-pwa.md` §3.2: サイドバーの 3 タブ・ビュー切替・サーバー側検索・ワンクリック Archive・Pin 同期
 - `docs/proposals/README.md`: ステータス更新
 - `docs/changelog/`: DB マイグレーション・プロトコル変更・複数クレート構造変更のため完了時に 1 件作成
