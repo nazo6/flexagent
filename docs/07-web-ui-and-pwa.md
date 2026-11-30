@@ -13,7 +13,7 @@ PC ブラウザ、ローカル直結 (`node.addr`、既定 `localhost:7860`)、�
 - **型安全性**: Rust の `fxg-protocol` から `specta` で自動生成された型定義 (`ui/src/lib/generated/bindings.ts`) をインポートする。
 - **状態管理 & 同期**:
   - Svelte 5 Runes (`$state`, `$derived`) を用いた `*.svelte.ts` クラスベースの WebSocket 差分同期ストア。
-  - 接続先ストア（ハブ / ローカルノード）の `cursor` を保存し、再接続時に `Subscribe { since_cursor }` で差分再開する。DB 再作成・リセット時はカーソルの巻き戻りを検知してタイムラインを破棄し、0 から全量を再同期する。
+  - ハブの `cursor` を保存し、再接続時に `Subscribe { since_cursor }` で差分再開する。DB 再作成・リセット時はカーソルの巻き戻りを検知してタイムラインを破棄し、0 から全量を再同期する。
   - イベントは `event_id` / `(session_id, node_seq)` で upsert し、`LiveStreamDelta` と永続イベントを `message_id` でマージする。
 - **Runes のリアクティブ境界 (`Map` / `Set`)**:
   - `$state` が深く Proxy 化するのは plain object と配列だけのため、時間とともに書き換わるコレクション（`messageDeltas` / `thoughtDeltas` / `toolProgress` / `terminalDeltas` / `pendingPrompts` / `provisioningLogs` 等）は `svelte/reactivity` の `SvelteMap` / `SvelteSet` を使うか、更新のたびに値ごと再代入する（`ui/src/lib/sync/timeline-reactivity.test.svelte.ts` で回帰防止）。
@@ -104,7 +104,7 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 3. **統一コンポーザー**:
    - 新規セッション画面とセッション詳細画面で同一コンポーザーを使用。「文脈行（新規のみ）→ 入力 → セレクタ行（Agent / Mode / Model / その他）→ アクション行（添付 / 自動承認 / その他 / 中断 / 送信）」の順を固定し、未存在項目は非表示にするだけで位置を動かさない。添付チップの一覧と画像添付ボタンは `ComposerAttachments` / `ComposerAttachImageButton` を共有し、2 画面で同じ見た目・削除・再選択の挙動にする。
    - セッション詳細の入力欄は既定 2 行（内容に応じて自動伸長、上限あり）とし、会話タイムラインへ縦スペースを優先配分する。
-   - 入力途中のプロンプトは複数の下書きとして接続先ストア（ハブは `hub.db`、ノード直結は `node.db`）に保存し、そのストアに接続する端末間で共有する。下書きは本文を初めて入力した時点で作成し、空のコンポーザーは保存しない。コンポーザーの Drafts メニューから切替・新規作成・リネーム・削除ができ、本文はデバウンス付きで自動保存する。保存中 / 未保存の状態を表示し、失敗時はその場で再試行できる。選択中の下書きは端末ローカルの `localStorage` に保持し、内容は同期しない。添付はメモリ内に保持し、v1 では内容を同期しない。送信に成功した下書きは破棄する（空の下書きは用意しない）。セッションなし下書きの一覧・切替もこのメニューで行い、専用の一覧画面は持たない。編集が競合した場合はサーバー側の内容を採用し、手元の本文は複製として残す。他端末の更新は Client WS の `DraftChanged` で反映し、編集中の端末は未保存の変更を優先する。
+   - 入力途中のプロンプトは複数の下書きとしてハブの `hub.db` に保存し、そのストアに接続する端末間で共有する。下書きは本文を初めて入力した時点で作成し、空のコンポーザーは保存しない。コンポーザーの Drafts メニューから切替・新規作成・リネーム・削除ができ、本文はデバウンス付きで自動保存する。保存中 / 未保存の状態を表示し、失敗時はその場で再試行できる。選択中の下書きは端末ローカルの `localStorage` に保持し、内容は同期しない。添付はメモリ内に保持し、v1 では内容を同期しない。送信に成功した下書きは破棄する（空の下書きは用意しない）。セッションなし下書きの一覧・切替もこのメニューで行い、専用の一覧画面は持たない。編集が競合した場合はサーバー側の内容を採用し、手元の本文は複製として残す。他端末の更新は Client WS の `DraftChanged` で反映し、編集中の端末は未保存の変更を優先する。
    - 送信時、ネイティブ復元対応エージェントであれば停止済みセッションでも自動再開（Auto Resume on Send）して送信する（非対応時はメニューの Resume から履歴 Replay）。
 4. **Problem center & 接続スイッチャー**:
    - ブラウザで収集したエラー / 警告はサイドバー下部・モバイルヘッダーの件数バッジから開く **Problem center** シートに集約し、レイアウトを押し下げない。
@@ -157,7 +157,7 @@ Web ターミナルは `ghostty-web`（WASM 版 `libghostty-vt` + Canvas 2D）�
 - **Window Controls Overlay (WCO)**: インストール済みデスクトップ Chromium では `env(titlebar-area-*)` と `.wco-*` クラス（`ui/src/app.css`）により OS タイトルバーとアプリトップバーを統合する。
 - **Service Worker (`ui/src/service-worker/index.ts`)**:
   - `$app/manifest` と `$app/env` を用いた App Shell キャッシュ（`/api/**` は常にネットワーク素通し）。
-  - **Web Push (VAPID)**: ハブ（`<data>/hub/vapid.json` / `hub.db`）とノード単体（`<data>/node/vapid.json` / `node.db`）がそれぞれ独立して `push_subscriptions` を管理する（RFC 8291 / 8292）。
+  - **Web Push (VAPID)**: ハブ（`<data>/hub/vapid.json` / `hub.db`）だけが `push_subscriptions` を管理する（RFC 8291 / 8292）。ノードは Web Push を送らない。
   - **通知種別**:
     - 承認リクエスト: `[Approve]` / `[Reject]` アクションボタン付き（Service Worker からバックグラウンドで `POST /api/v1/sessions/:id/permissions/:req_id/respond` を実行。`ALREADY_RESOLVED` は正常終了扱い）。
     - 質問 (`elicitation`): ボタンなし、タップでセッションを開く。

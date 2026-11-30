@@ -635,42 +635,8 @@ Linux / macOS は登録時に起動し、Windows は次回ログオン時に起�
 ハブを常駐させる場合は `fxg service install hub` を使います（unit 名は
 `fxg-hub` / `dev.flexagent.hub`）。`fxg service uninstall [node|hub]` で停止・解除します。
 
-### 5.5 タスクトレイ常駐 (`fxg node start --tray`)
-
-`fxg node start --tray` で起動すると、ノードはタスクトレイに常駐し、メニューから
-状態確認と操作ができます（既定は無効）。常時有効化はノードの Web UI
-（設定 > ノード > 一般の Tray）または Client API で `node.db` の
-`node_settings.tray` を `true` にするか、`fxg node start --tray` を使います。
-`--no-tray` は起動時の一時的な無効化です。`fxg internal stdio`
-（一時VM・プロビジョナー）では常に無効です。
-
-- **メニュー**:
-  - ステータス表示: ハブ接続状態（●接続中 / ○スタンドアロン）、
-    未同期 Outbox 件数、稼働中セッション数（3秒間隔で更新）
-  - 「ログイン時に自動起動」: `fxg service install` / `uninstall` と同一実装の
-    チェック項目（登録後は実状態を再確認して表示を同期）
-  - 「Web UI を開く」: `fxg node web` と同じトークン付き URL を既定ブラウザで開く
-  - 「終了」: ノードの graceful shutdown（エージェント/PTY 停止 →
-    `nodes.is_online = 0` 記録）を実行して終了
-- **アイコン**: `ui/static/icon-192.png` を 32×32 へ縮小し、右下に接続状態ドット
-  （緑=ハブ接続中 / グレー=スタンドアロン）を合成する。
-- **状態の取得元**: プロセス内のノード状態（`node.db` / 同期ワーカー）を直接
-  参照する（HTTP を経由しない）。
-- **OS 別実装**（`tray-icon` はイベントループを自前で持たないため）:
-  - **Windows** (`crates/fxg-cli/src/tray/windows.rs`): 専用スレッドで Win32
-    メッセージループ（`GetMessageW`）を回し、状態更新は `PostThreadMessageW`
-    で起床する。
-  - **Linux** (`tray/linux.rs`): 純 Rust の D-Bus
-    バックエンド（`ksni`）を使うため
-    イベントループ不要。専用スレッド + チャネル駆動でメニューを操作する
-    （GTK 依存なし。GNOME では AppIndicator 拡張が必要。D-Bus セッションが
-    無い環境ではトレイなしで稼働）。
-  - **macOS** (`tray/macos.rs`): `NSStatusItem`
-    はメインスレッドのイベントループ上で
-    作成・操作する必要があるため、`main.rs` の早期分岐でメインスレッドを tao
-    ループに明け渡し、ノード本体（tokio
-    ランタイム）をワーカースレッドで起動する。
-- **スレッド安全性**: `muda` のメニュー項目は `!Send` のため、メニューの操作は
-  すべてトレイを作成したスレッド上で行う（ノードとはチャネルで連携）。
-- **フェイルセーフ**: トレイを作成できない環境では警告のみでノードは稼働を
-  継続する（起動の成否はノード本体と独立）。
+タスクトレイ常駐は廃止しました。単一マシンでは hub と node の両方を
+`fxg service install` で登録し、状態は `fxg node status` / `fxg hub status` と
+ハブの Web UI で確認します（設計:
+[`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §7）。
+`node_settings.tray` は互換のため残しますが読みません。

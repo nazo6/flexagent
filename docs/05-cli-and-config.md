@@ -12,10 +12,12 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 
 - **用語**: ローカルプロセスは `node`、中央プロセスは `hub`。コマンド名・設定名に
   `daemon` / `server` / `central server` は使わない。
-- **セッション**: 作成・一覧・操作はすべて `fxg session ...`。
+- **責務**: CLI はプロセスのライフサイクルだけを扱う。セッション作成・一覧・
+  整理・承認・エージェント管理はハブ Web UI で行う（設計:
+  [`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §7）。
 - **プロセス**: `fxg node start|stop|restart|status` と
   `fxg hub start|stop|restart|status`。前景起動が既定で、`--detach` で
-  バックグラウンド起動。
+  バックグラウンド起動。単一マシンでも hub と node の 2 プロセスを起動する。
 - **常駐**: `fxg service install [node|hub]` は OS ログイン時の登録を行う。
   Linux / macOS は登録時に即時起動し、Windows は次回ログオン時に起動する。
   unit が登録済みなら `node` / `hub` の `start` / `stop` / `restart` が
@@ -24,32 +26,29 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
   `fxg service install hub`）。
 - **緊急停止**: 全ノード一斉の kill switch はハブの Web UI /
   `POST /api/v1/system/kill-switch` に置く。ローカルのノードは
-  `fxg node stop` で停止する。
+  `fxg node stop`（制御 API の `POST /api/v1/control/shutdown`）で停止する。
 
 ### 1.2 コマンド群
 
 - `fxg`: サブコマンドを指定せずに実行するとヘルプを表示する（プロセスは起動しない）。
-- `fxg node web` / `fxg hub web`: トークン付き URL を表示し、既定ブラウザで
-  それぞれの Web UI を開く。`fxg hub web` はその PC のハブだけを開く。
-- `fxg session ...`: セッションの作成・一覧・表示・プロンプト・停止・再開・
-  Fork・Import・Archive・Delete。
-- `fxg node ...`: ローカルノードの起動・停止・状態・ペアリング・Web
-  アクセストークン。ノードの接続先は `<state>/node/node.addr` だけで解決し、
-  設定ファイルのアドレスは停止時の表示にだけ使う。
+- `fxg hub web`: ハブのトークン付き URL を表示し、既定ブラウザで開く。
+- `fxg node ...`: ローカルノードの起動・停止・状態・ペアリング・解除。
+  ノードの接続先は `<state>/node/node.addr` だけで解決し、設定ファイルの
+  アドレスは停止時の表示にだけ使う。
 - `fxg hub ...`: ハブの起動・停止・状態・Web アクセストークン・
   ノードペアリングトークン。
-  これらは**その PC のハブプロセスだけ**を対象にし、ノードがペアリングして
-  いるハブ（リモートを含む）は操作しない。接続先ハブの解決は
-  `fxg session new --provisioner` などハブへ直接接続する操作に限る。
+  これらは**その PC のハブプロセスだけ**を対象にし、リモートのハブは
+  操作しない。
 - `fxg service ...`: OS ログイン時の自動起動登録。
 - `fxg logs` / `fxg doctor`: ログ・自己診断。
-- `fxg agents login|logout`: ACP エージェントの認証。
 - `fxg internal ...`: システム連携用の隠しコマンド。
 
-`fxg session ...` などのローカル API を使うコマンドは、ノードが起動していない
-場合に自動起動せず、`fxg node start --detach` を案内するエラーで終了します。
+ノードを使うコマンドは、ノードが起動していない場合に自動起動せず、
+`fxg node start --detach` を案内するエラーで終了します。
 暗黙にバックグラウンドプロセスを増やさないため、`fxg node start` または
-`fxg service install node` で明示的に起動してください。
+`fxg service install node` で明示的に起動してください。セッションを操作する
+UI はハブにしかないため、ハブが停止している間は承認・送信などの操作ができません
+（実行中のターンは継続します）。
 
 ### 1.3 出力の規約
 
@@ -146,11 +145,11 @@ Linux では XDG にログ用のクラスがないため、`<logs>` は `<state>
 | `node.toml` / `hub.toml`              | 待受アドレス、ログ、`allowed_hosts` など起動時だけ必要な設定                   | 手動編集 + 再起動                                                                                 |
 | `<data>/<role>/auth_token`            | Web UI / CLI が **そのロールの** API にログインするための Web アクセストークン | 初回起動時に自動生成。`fxg node access-token show`（ノード）/ `fxg hub access-token show`（ハブ） |
 | `<data>/node/node_token`              | ノードが hub に接続するための **ノードペアリングトークン**                     | `fxg hub pairing-token issue` → Web UI / `fxg node pair`                                          |
-| `<data>/<role>/<role>.db`             | 実行時設定、セッション、監査ログ、プロジェクト投影                             | Client API / Web UI                                                                               |
+| `<data>/<role>/<role>.db`             | 実行時設定、セッション、監査ログ、プロジェクト投影                             | ハブの Client API / Web UI（ノードは RPC 経由）                                                   |
 | `<state>/<role>/<role>.addr`          | 起動中プロセスの実際の待受アドレス                                             | 実行時のみ。削除しても再生成される                                                                |
-| `<data>/<role>/vapid.json`            | Web Push の VAPID 鍵ペア                                                       | 各ロールが初回起動時に生成                                                                        |
+| `<data>/hub/vapid.json`               | Web Push の VAPID 鍵ペア                                                       | ハブが初回起動時に生成（ノードは持たない）                                                        |
 | `<data>/<role>/secrets/<id>`          | エージェント・Git などの秘密値（書き込み専用、`0600`）                         | Secret API                                                                                        |
-| `<data>/node/worktrees/`              | fxg が作成した Git Worktree                                                    | `fxg session new -w` / `fork -w`                                                                  |
+| `<data>/node/worktrees/`              | fxg が作成した Git Worktree                                                    | Web UI の Worktree 付きセッション作成                                                             |
 | `<cache>/node/`                       | ACP Registry のキャッシュ                                                      | 自動                                                                                              |
 | `<logs>/<role>/<role>.log.YYYY-MM-DD` | プロセスのログ（日次ローテーション、7世代保持）                                | 自動                                                                                              |
 
@@ -225,16 +224,16 @@ WebSocket の `Origin` 検証（CSWSH 対策）の許可リストです（ハブ
 
 `node.toml` の `listen_addr` の既定は `127.0.0.1:7860` です。7860 が使用中で
 明示指定がない場合は ephemeral port にフォールバックし、実際のアドレスは
-`<state>/node/node.addr` に記録されます。CLI・`fxg node web`・
-ブラウザのローカル直結はこのファイルを優先します。ワイルドカード
-（`0.0.0.0` / `[::]`）で bind した場合、CLI と `fxg node web` は `127.0.0.1` に
-読み替えて接続します。
+`<state>/node/node.addr` に記録されます。CLI（`fxg node status|pair|unpair|stop`）
+はこのファイルを優先します。ワイルドカード（`0.0.0.0` / `[::]`）で bind した
+場合、CLI は `127.0.0.1` に読み替えて接続します。このリスナーは制御 API
+（`healthz` / `info` / `pairing` / `shutdown`）専用で、Web UI やセッション API は
+提供しません。
 
 ### 2.3 Worktree と 一時VM環境
 
 - Worktree の作成先は `<data>/node/worktrees/{project}/{branch}` に固定です。
-  Worktree の作成は Web UI、または `fxg session new <agent> -w <branch> [--base <branch>]`
-  / `fxg session fork <id> -w <branch>` から行います。
+  Worktree の作成・削除・prune はハブ Web UI から行います。
 - 一時VMの環境構築・ツールセットアップは、コンテナイメージやVMテンプレート、またはプロビジョナーのコマンド定義で外部管理されます。`fxg` 自身はスクリプト合成やツール自動検出を行わず、`fxg internal stdio` は与えられたワークスペース上でプロトコル通信に専念します。
 
 ### 2.4 環境変数を使ってよい範囲

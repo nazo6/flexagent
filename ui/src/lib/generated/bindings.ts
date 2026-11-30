@@ -1291,6 +1291,41 @@ export type NodeBootstrapView = {
 	log_no_color: SourcedValue<boolean>,
 };
 
+/**
+ *  `GET /api/v1/control/info` response of a node's loopback control API.
+ *
+ *  The node serves no product API (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`
+ *  §4). The control API only covers lifecycle concerns: liveness, version, the
+ *  hub link state, the Outbox backlog and pairing. `fxg node status` and
+ *  `fxg node pair` read it.
+ */
+export type NodeControlInfo = {
+	/**  Node ID (as registered in `node.db`) */
+	node_id: NodeId,
+	/**  fxg version */
+	version: string,
+	/**  Node ⇔ hub link state */
+	hub_link: HubLinkStatus,
+	/**  Number of Outbox events not yet acknowledged by the hub */
+	unsynced_event_count: number,
+	/**  Last successful synchronization time (Unix epoch ms) */
+	last_synced_at: number | null,
+	/**  Number of sessions stored on this node */
+	session_count: number,
+};
+
+/**  `GET /api/v1/control/pairing` response (and the result of updating it). */
+export type NodeControlPairing = {
+	/**  Hub address (HTTP origin) when a pairing exists */
+	hub_url: string | null,
+	/**  Whether a pairing token is stored on this node */
+	token_configured: boolean,
+	/**  Pairing revision (optimistic lock) */
+	revision: number,
+	/**  Current link state */
+	connection: HubLinkStatus,
+};
+
 /**  ID of a node (resident daemon or ephemeral VM). */
 export type NodeId = string;
 

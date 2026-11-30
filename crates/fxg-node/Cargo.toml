@@ -19,6 +19,7 @@ fxg-api = { workspace = true }
 fxg-db = { workspace = true }
 fxg-protocol = { workspace = true }
 fxg-pty = { workspace = true }
+fs4 = { workspace = true }
 gix-quote = "0.10.2"
 mime_guess = { workspace = true }
 rand = { workspace = true }

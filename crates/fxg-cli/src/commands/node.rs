@@ -20,7 +20,7 @@ pub struct NodeArgs {
     pub(crate) command: NodeCommands,
 }
 
-/// Local node process, pairing and Web access token commands.
+/// Local node process and pairing commands.
 #[derive(Debug, Subcommands)]
 #[usage(run_async)]
 pub enum NodeCommands {
@@ -32,14 +32,10 @@ pub enum NodeCommands {
     Restart(NodeRestartArgs),
     /// Show the local node status
     Status(NodeStatusArgs),
-    /// Open this node's Web UI in the default browser
-    Web(NodeWebArgs),
     /// Pair this node with a hub (stored in node.db and the token file)
     Pair(NodePairArgs),
     /// Remove the hub pairing (keeps the outbox)
     Unpair(NodeUnpairArgs),
-    /// Web access token for browsers and CLI clients
-    AccessToken(NodeAccessTokenArgs),
 }
 
 // ----------------------------------------------------------------------
@@ -52,18 +48,12 @@ pub struct NodeStartArgs {
     /// Run in the background (detached)
     #[usage(long)]
     detach: bool,
-    /// Bind address of the local HTTP/WS server (default: 127.0.0.1:7860)
+    /// Bind address of the node control API (default: 127.0.0.1:7860)
     #[usage(long)]
     listen: Option<String>,
     /// Port override (takes precedence over --listen)
     #[usage(long)]
     port: Option<u16>,
-    /// Reside in the task tray (status / auto-start / Web UI / quit)
-    #[usage(long)]
-    tray: bool,
-    /// Disable the tray residency enabled by node settings
-    #[usage(long)]
-    no_tray: bool,
     /// Log level (trace | debug | info | warn | error)
     #[usage(long)]
     pub(crate) log_level: Option<String>,
@@ -148,11 +138,6 @@ impl NodeStartArgs {
         log.no_color = self.no_color || config_file.log.no_color;
         log
     }
-
-    /// Whether tray residency is requested.
-    pub(crate) fn tray_requested(&self, configured: Option<bool>) -> bool {
-        crate::tray::resolve_enabled(self.tray, self.no_tray, configured)
-    }
 }
 
 impl usage::RunAsync for NodeStartArgs {
@@ -184,12 +169,6 @@ impl usage::RunAsync for NodeStartArgs {
                 args.push("--port".to_owned());
                 args.push(port.to_string());
             }
-            if self.tray {
-                args.push("--tray".to_owned());
-            }
-            if self.no_tray {
-                args.push("--no-tray".to_owned());
-            }
             push_log_args(
                 &mut args,
                 self.log_level.as_deref(),
@@ -216,8 +195,6 @@ impl usage::RunAsync for NodeStartArgs {
             return Ok(());
         }
 
-        let tray_configured = load_tray_setting(&env).await;
-        let tray_enabled = self.tray_requested(tray_configured);
         let config = self.node_config_from(&config_file);
         let node = fxg_node::daemon::NodeDaemon::start(config)
             .await
@@ -241,22 +218,7 @@ impl usage::RunAsync for NodeStartArgs {
             auth_token.as_deref(),
         );
 
-        // Tray residency (on macOS it is handled on the main thread by the early
-        // branch in main.rs)
-        #[cfg(not(target_os = "macos"))]
-        let tray = if tray_enabled {
-            start_tray(&node)
-        } else {
-            None
-        };
-        #[cfg(target_os = "macos")]
-        let _ = tray_enabled;
-
         node.wait().await;
-        #[cfg(not(target_os = "macos"))]
-        if let Some(tray) = tray {
-            tray.close();
-        }
         Ok(())
     }
 }
@@ -294,7 +256,7 @@ impl usage::RunAsync for NodeStopArgs {
             return Ok(());
         }
         match NodeClient::connect().await {
-            Ok(mut client) => {
+            Ok(client) => {
                 client.shutdown().await?;
                 println!("node stopped");
             }
@@ -317,7 +279,7 @@ impl usage::RunAsync for NodeRestartArgs {
             println!("node restarted (service)");
             return Ok(());
         }
-        if let Ok(mut client) = NodeClient::connect().await {
+        if let Ok(client) = NodeClient::connect().await {
             client.shutdown().await?;
         }
         crate::spawn::spawn_background(
@@ -356,7 +318,7 @@ impl usage::RunAsync for NodeStatusArgs {
         let env = fxg_protocol::config::process_env;
         let service_installed = crate::service::is_installed(ServiceTarget::Node);
         let running = match NodeClient::connect().await {
-            Ok(mut client) => {
+            Ok(client) => {
                 let address = client.base().to_owned();
                 Some((address, client.local_status().await?))
             }
@@ -401,7 +363,7 @@ impl usage::RunAsync for NodeStatusArgs {
         }
         if let Some((_, status)) = running {
             let state = match status.hub_link.state {
-                HubLinkState::Standalone => "standalone",
+                HubLinkState::Standalone => "not paired",
                 HubLinkState::Connecting => "connecting",
                 HubLinkState::Connected => "connected",
                 HubLinkState::Unauthorized => "unauthorized",
@@ -416,7 +378,7 @@ impl usage::RunAsync for NodeStatusArgs {
             }
             list = list
                 .field("outbox:", status.unsynced_event_count.to_string())
-                .field("sessions:", status.sessions.len().to_string());
+                .field("sessions:", status.session_count.to_string());
             if let Some(last) = status.last_synced_at {
                 list = list.field("synced:", crate::client::format_unix_ms_utc(last));
             }
@@ -454,8 +416,8 @@ impl usage::RunAsync for NodePairArgs {
             token: Some(token.to_owned()),
             expected_revision: 0,
         };
-        let mut client = NodeClient::connect().await?;
-        let revision = client.node_settings().await?.pairing.revision;
+        let client = NodeClient::connect().await?;
+        let revision = client.pairing().await?.revision;
         let snapshot = client
             .update_pairing(&fxg_protocol::settings::UpdatePairingRequest {
                 expected_revision: revision,
@@ -463,7 +425,7 @@ impl usage::RunAsync for NodePairArgs {
             })
             .await?;
 
-        let hub_url = snapshot.pairing.hub_url.unwrap_or_else(|| self.hub.clone());
+        let hub_url = snapshot.hub_url.unwrap_or_else(|| self.hub.clone());
         println!("paired with {hub_url}");
         println!("the node reconnects immediately (no restart needed)");
         Ok(())
@@ -478,148 +440,12 @@ impl usage::RunAsync for NodeUnpairArgs {
     type Output = Result<()>;
 
     async fn run_async(self) -> Self::Output {
-        let mut client = NodeClient::connect().await?;
-        let revision = client.node_settings().await?.pairing.revision;
+        let client = NodeClient::connect().await?;
+        let revision = client.pairing().await?.revision;
         client.clear_pairing(revision).await?;
-        println!("unpaired; the node runs standalone (the outbox is kept)");
-        Ok(())
-    }
-}
-
-// ----------------------------------------------------------------------
-// fxg node access-token
-// ----------------------------------------------------------------------
-
-/// `fxg node access-token <command>`
-#[derive(Debug, Args)]
-#[usage(run_async, arg_required_else_help)]
-pub struct NodeAccessTokenArgs {
-    #[usage(subcommand)]
-    command: NodeAccessTokenCommands,
-}
-
-/// Web access token operations (for browsers and CLI clients).
-#[derive(Debug, Subcommands)]
-#[usage(run_async)]
-pub enum NodeAccessTokenCommands {
-    /// Show the Web access token
-    Show(NodeAccessTokenShowArgs),
-    /// Regenerate the Web access token
-    Rotate(NodeAccessTokenRotateArgs),
-}
-
-/// `fxg node access-token show`
-#[derive(Debug, Args)]
-pub struct NodeAccessTokenShowArgs {}
-
-impl usage::RunAsync for NodeAccessTokenShowArgs {
-    type Output = Result<()>;
-
-    async fn run_async(self) -> Self::Output {
-        let mut client = NodeClient::connect().await?;
-        println!("{}", client.auth_token(false).await?);
-        Ok(())
-    }
-}
-
-/// `fxg node access-token rotate`
-#[derive(Debug, Args)]
-pub struct NodeAccessTokenRotateArgs {}
-
-impl usage::RunAsync for NodeAccessTokenRotateArgs {
-    type Output = Result<()>;
-
-    async fn run_async(self) -> Self::Output {
-        let mut client = NodeClient::connect().await?;
-        let token = client.auth_token(true).await?;
-        println!("{token}");
-        eprintln!(
-            "regenerated the Web access token (browsers and other clients must enter it again)"
+        println!(
+            "unpaired; the inventory is unavailable until a hub is paired (the outbox is kept)"
         );
         Ok(())
     }
-}
-
-// ----------------------------------------------------------------------
-// Tray helpers
-// ----------------------------------------------------------------------
-
-/// Reads the `tray` setting from `node.db` (returns `None` if unset or on error).
-pub(crate) async fn load_tray_setting(env: fxg_protocol::config::EnvLookup<'_>) -> Option<bool> {
-    match node_db(env).await {
-        Ok(db) => match db.node_settings().await {
-            Ok(settings) => settings.and_then(|settings| settings.tray),
-            Err(err) => {
-                tracing::debug!("failed to read node settings for the tray: {err}");
-                None
-            }
-        },
-        Err(err) => {
-            tracing::debug!("failed to open node.db for the tray setting: {err}");
-            None
-        }
-    }
-}
-
-/// Start the tray residency (failures only warn; the node keeps running).
-#[cfg(not(target_os = "macos"))]
-fn start_tray(daemon: &fxg_node::daemon::NodeDaemon) -> Option<crate::tray::TrayHandle> {
-    let ctx = crate::tray::TrayContext {
-        state: daemon.state().clone(),
-        shutdown: daemon.shutdown_handle(),
-    };
-    match crate::tray::spawn(&tokio::runtime::Handle::current(), ctx) {
-        Ok(tray) => {
-            tracing::info!("tray icon started");
-            Some(tray)
-        }
-        Err(err) => {
-            tracing::warn!("failed to start the tray (continuing without it): {err:#}");
-            None
-        }
-    }
-}
-
-// ----------------------------------------------------------------------
-// Web UI URL helpers
-// ----------------------------------------------------------------------
-
-/// Build the tokenized URL of the local Web UI (shared by `fxg node web` and the
-/// tray). A wildcard bind address is replaced with loopback so the browser opens
-/// the local process rather than `0.0.0.0`.
-pub(crate) fn local_web_url(listen_addr: &str, token: &str) -> String {
-    format!(
-        "http://{}/?token={token}",
-        crate::hub_api::normalize_listen(listen_addr)
-    )
-}
-
-/// Build the tokenized Web UI URL for a specific session.
-pub(crate) fn local_session_web_url(session_id: &str) -> Result<String> {
-    let env = fxg_protocol::config::process_env;
-    let token = fxg_api::auth::load_or_create_token(
-        &fxg_protocol::paths::Paths::resolve(&env, fxg_protocol::paths::Role::Node)
-            .auth_token_path(),
-    )
-    .context("failed to load the node's auth_token")?;
-    let base = crate::client::local_node_base(&env)?;
-    Ok(format!("{base}/sessions/{session_id}?token={token}"))
-}
-
-/// Print the session ID and Web UI URL, and open it in a browser unless
-/// disabled.
-pub(crate) fn open_session_url(session_id: &str, no_open: bool) -> Result<()> {
-    match local_session_web_url(session_id) {
-        Ok(url) => {
-            println!("Session: {session_id}");
-            println!("Web UI:  {url}");
-            if !no_open && let Err(err) = opener::open_browser(&url) {
-                tracing::warn!("failed to open the Web UI in a browser: {err}");
-            }
-        }
-        Err(_) => {
-            println!("{session_id}");
-        }
-    }
-    Ok(())
 }

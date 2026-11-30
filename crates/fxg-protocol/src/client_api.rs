@@ -84,6 +84,43 @@ impl HubLinkStatus {
     }
 }
 
+/// `GET /api/v1/control/info` response of a node's loopback control API.
+///
+/// The node serves no product API (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`
+/// §4). The control API only covers lifecycle concerns: liveness, version, the
+/// hub link state, the Outbox backlog and pairing. `fxg node status` and
+/// `fxg node pair` read it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct NodeControlInfo {
+    /// Node ID (as registered in `node.db`)
+    pub node_id: NodeId,
+    /// fxg version
+    pub version: String,
+    /// Node ⇔ hub link state
+    pub hub_link: HubLinkStatus,
+    /// Number of Outbox events not yet acknowledged by the hub
+    pub unsynced_event_count: u64,
+    /// Last successful synchronization time (Unix epoch ms)
+    pub last_synced_at: Option<i64>,
+    /// Number of sessions stored on this node
+    pub session_count: u64,
+}
+
+/// `GET /api/v1/control/pairing` response (and the result of updating it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct NodeControlPairing {
+    /// Hub address (HTTP origin) when a pairing exists
+    pub hub_url: Option<String>,
+    /// Whether a pairing token is stored on this node
+    pub token_configured: bool,
+    /// Pairing revision (optimistic lock)
+    pub revision: u64,
+    /// Current link state
+    pub connection: HubLinkStatus,
+}
+
 /// `GET /api/v1/system/info` response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
