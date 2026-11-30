@@ -72,7 +72,7 @@ fn audit_actions() -> Vec<AuditAction> {
     vec![
         AuditAction::SessionStart,
         AuditAction::SessionResume,
-        AuditAction::SessionArchive,
+        AuditAction::SessionOrganizationUpdate,
         AuditAction::SessionDelete,
         AuditAction::PermissionResolved,
         AuditAction::ElicitationResolved,
@@ -102,7 +102,6 @@ fn event_types() -> Vec<EventType> {
         EventType::PermissionResolved,
         EventType::ElicitationRequest,
         EventType::ElicitationResolved,
-        EventType::SessionArchived,
         EventType::SessionDeleted,
         EventType::TerminalOutput,
         EventType::TerminalInput,

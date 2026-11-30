@@ -118,6 +118,7 @@ function makeSessionSummary(
     created_at: 1,
     updated_at: 10,
     archived_at: null,
+    pinned_at: null,
   };
 }
 
@@ -410,7 +411,7 @@ describe("SyncStore session list pagination", () => {
     expect(store.sessions.map((session) => session.session_id)).toEqual(["sess-1", "sess-2"]);
     expect(store.hasMoreSessions(projectId)).toBe(false);
     expect(sessionsFn).toHaveBeenLastCalledWith({
-      includeArchived: true,
+      archiveState: "all",
       limit: 100,
       projectId,
       cursor: "project-cursor",
@@ -432,7 +433,7 @@ describe("SyncStore session list pagination", () => {
     expect(store.hasLoadedProjectSessions(projectId)).toBe(true);
     expect(store.hasMoreSessions(projectId)).toBe(false);
     expect(sessionsFn).toHaveBeenLastCalledWith({
-      includeArchived: true,
+      archiveState: "all",
       limit: 100,
       projectId,
       cursor: null,

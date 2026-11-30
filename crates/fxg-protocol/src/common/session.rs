@@ -287,49 +287,127 @@ pub struct SessionSummary {
     pub updated_at: i64,
     /// Archive time (Unix epoch ms). `None` means not archived.
     ///
-    /// Archived sessions are excluded from the default listing (they are only
-    /// returned when `include_archived` is set).
+    /// Comes from `session_organization`, not from the event log: archiving is
+    /// how the user organizes the list, not execution history. Archived
+    /// sessions are excluded from `archive_state = active`.
     pub archived_at: Option<i64>,
+    /// Pin time (Unix epoch ms). `None` means not pinned.
+    ///
+    /// Pinned sessions sort first in the `active` / `all` listings. An archived
+    /// session is never pinned (archiving unpins in the same transaction).
+    pub pinned_at: Option<i64>,
 }
 
-/// Keyset cursor for the session list (`GET /api/v1/sessions`).
+/// Which sessions `GET /api/v1/sessions` returns by archive state.
 ///
-/// Sessions are ordered by `updated_at` descending with `session_id` ascending
-/// as the tie-breaker. The cursor is **opaque to clients**: the server encodes
-/// it into [`SessionCursor::encode`] and accepts it back as `?cursor=`.
+/// The three values mirror the sidebar's `Active` / `Archived` / `All` tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+#[specta(collect)]
+pub enum ArchiveState {
+    /// Not archived (the default listing)
+    #[default]
+    Active,
+    /// Archived only
+    Archived,
+    /// Both
+    All,
+}
+
+impl ArchiveState {
+    /// Parses the `?archive_state=` value (`None` when it is unknown).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "active" => Some(Self::Active),
+            "archived" => Some(Self::Archived),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+
+    /// Whether archived sessions are included.
+    pub fn includes_archived(self) -> bool {
+        matches!(self, Self::Archived | Self::All)
+    }
+
+    /// Whether active (non-archived) sessions are included.
+    pub fn includes_active(self) -> bool {
+        matches!(self, Self::Active | Self::All)
+    }
+}
+
+/// Sort key of the session list (`GET /api/v1/sessions`).
+///
+/// The cursor is **opaque to clients**: the server encodes it into
+/// [`SessionCursor::encode`] and accepts it back as `?cursor=`. Which columns
+/// carry the sort key depends on [`ArchiveState`]:
+///
+/// - `active` / `all`: pinned first, then `updated_at` descending
+/// - `archived`: `archived_at` descending
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionCursor {
-    /// `updated_at` of the last entry of the previous page
-    pub updated_at: i64,
-    /// Session ID used as the tie-breaker when `updated_at` matches
+    /// Primary sort value (`pinned_at` when pinned, else `updated_at`, or
+    /// `archived_at` for the archived listing). Kept non-null so the encoding
+    /// stays a single `i64`.
+    pub sort_key: i64,
+    /// Whether the entry is pinned (only meaningful for `active` / `all`)
+    pub pinned: bool,
+    /// Session ID used as the tie-breaker
     pub session_id: SessionId,
 }
 
 impl SessionCursor {
     /// Encodes the cursor as the opaque `?cursor=` value.
     pub fn encode(&self) -> String {
-        format!("{}:{}", self.updated_at, self.session_id.as_str())
+        format!(
+            "{}:{}:{}",
+            self.sort_key,
+            u8::from(self.pinned),
+            self.session_id.as_str()
+        )
     }
 
     /// Decodes an opaque `?cursor=` value (`None` when it is malformed).
     pub fn decode(raw: &str) -> Option<Self> {
-        let (updated_at, session_id) = raw.split_once(':')?;
+        let mut parts = raw.splitn(3, ':');
+        let sort_key = parts.next()?.parse().ok()?;
+        let pinned = match parts.next()? {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+        let session_id = parts.next()?;
         if session_id.is_empty() {
             return None;
         }
-        let Ok(updated_at) = updated_at.parse() else {
-            return None;
-        };
         Some(Self {
-            updated_at,
-            session_id: SessionId::from(session_id),
+            sort_key,
+            pinned,
+            session_id: session_id.into(),
         })
     }
+}
 
-    /// Whether a session comes strictly after this cursor in list order.
-    pub fn is_after(&self, updated_at: i64, session_id: &SessionId) -> bool {
-        updated_at < self.updated_at
-            || (updated_at == self.updated_at && session_id.as_str() > self.session_id.as_str())
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_round_trips() {
+        let cursor = SessionCursor {
+            sort_key: 1_700_000_000_000,
+            pinned: true,
+            session_id: SessionId::from("0190f0aa-0000-7000-8000-000000000001"),
+        };
+        let decoded = SessionCursor::decode(&cursor.encode()).expect("decode");
+        assert_eq!(decoded, cursor);
+    }
+
+    #[test]
+    fn rejects_malformed_cursors() {
+        for raw in ["", "1", "1:2", "abc:1:x", "1:7:x", "1:1:"] {
+            assert!(SessionCursor::decode(raw).is_none(), "{raw}");
+        }
     }
 }
 

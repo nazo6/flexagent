@@ -83,9 +83,10 @@ use handlers::projects::{
     scan_projects, test_provisioner, unlink_project, upsert_provisioner,
 };
 use handlers::sessions::{
-    archive_session, audit_logs, control_session, create_session, delete_session, import_session,
+    audit_logs, control_session, create_session, delete_session, import_session,
     list_external_sessions, list_sessions, rename_session, respond_elicitation, respond_permission,
     resume_session, search, send_prompt, session_detail, session_diff, session_events,
+    update_session_organization,
 };
 use handlers::settings::{
     browse_fs, clear_pairing, delete_hub_secret, delete_node_secret, hub_secrets, hub_settings,
@@ -377,8 +378,8 @@ pub fn client_router<B: ClientApiBackend>(backend: B, options: ClientApiOptions)
             post(rename_session::<B>),
         )
         .route(
-            "/api/v1/sessions/{session_id}/archive",
-            post(archive_session::<B>),
+            "/api/v1/sessions/{session_id}/organization",
+            patch(update_session_organization::<B>),
         )
         .route(
             "/api/v1/sessions/{session_id}",

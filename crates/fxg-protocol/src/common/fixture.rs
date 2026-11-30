@@ -34,6 +34,7 @@ impl SessionSummary {
             created_at: 0,
             updated_at: 0,
             archived_at: None,
+            pinned_at: None,
         }
     }
 }
@@ -49,6 +50,8 @@ impl ProjectSummary {
             created_at: 0,
             updated_at: 0,
             has_sessions: false,
+            active_session_count: 0,
+            archived_session_count: 0,
             bindings: Vec::new(),
         }
     }

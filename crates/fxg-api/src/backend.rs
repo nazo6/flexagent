@@ -16,9 +16,9 @@ use fxg_protocol::client_api::{
     ProjectUnlinkResponse, ProvisionersResponse, PruneWorktreesRequest, PushSubscribeRequest,
     PushSubscribeResponse, RemoveWorktreeRequest, RespondElicitationRequest,
     RespondElicitationResponse, RespondPermissionRequest, RespondPermissionResponse,
-    ResumeSessionRequest, ResumeSessionResponse, RotateAuthTokenResponse, SessionArchiveRequest,
-    SessionArchiveResponse, SessionImportRequest, SessionImportResponse, SessionRenameRequest,
-    SessionRenameResponse, WorktreeInfo, WorktreesResponse,
+    ResumeSessionRequest, ResumeSessionResponse, RotateAuthTokenResponse, SessionImportRequest,
+    SessionImportResponse, SessionOrganizationResponse, SessionRenameRequest,
+    SessionRenameResponse, UpdateSessionOrganizationRequest, WorktreeInfo, WorktreesResponse,
 };
 use fxg_protocol::common::{
     AgentAction, ClientSource, CommandResult, ComponentHealth, DiffScope, ErrorCode,
@@ -120,6 +120,15 @@ pub enum ClientEvent {
         revision: u64,
         /// Whether the draft was deleted (tombstone)
         deleted: bool,
+    },
+    /// A session's archive / pin state changed in the connected store
+    SessionOrganizationChanged {
+        /// Target session ID
+        session_id: SessionId,
+        /// Archive time (Unix epoch ms)
+        archived_at: Option<i64>,
+        /// Pin time (Unix epoch ms)
+        pinned_at: Option<i64>,
     },
 }
 
@@ -360,15 +369,30 @@ pub trait ClientApiBackend: Clone + Send + Sync + 'static {
         client: ClientInfo,
     ) -> Result<ResumeSessionResponse, ApiError>;
 
-    /// `POST /api/v1/sessions/:id/archive` (archive/restore).
+    /// `PATCH /api/v1/sessions/:id/organization` (archive / pin).
     ///
-    /// Archive is a reversible visibility flag; the event log is retained.
-    async fn archive_session(
+    /// Organization metadata is hub-owned and not part of the event log. The
+    /// default implementation writes it to the connected store's
+    /// `session_organization` table; the hub overrides it to also broadcast the
+    /// change to Client WS subscribers.
+    async fn update_session_organization(
         &self,
         session_id: &str,
-        request: SessionArchiveRequest,
-        client: ClientInfo,
-    ) -> Result<SessionArchiveResponse, ApiError>;
+        request: UpdateSessionOrganizationRequest,
+        _client: ClientInfo,
+    ) -> Result<SessionOrganizationResponse, ApiError> {
+        let response = self
+            .db()
+            .update_session_organization(&SessionId::from(session_id), &request)
+            .await
+            .map_err(ApiError::from)?;
+        self.publish_client_event(ClientEvent::SessionOrganizationChanged {
+            session_id: response.session_id.clone(),
+            archived_at: response.archived_at,
+            pinned_at: response.pinned_at,
+        });
+        Ok(response)
+    }
 
     /// `POST /api/v1/sessions/:id/title` (rename; emits `SessionTitleChanged`).
     async fn rename_session(

@@ -11,10 +11,10 @@ use fxg_db::SessionFilter;
 use fxg_protocol::client_api::{
     AuditLogsResponse, ControlSessionRequest, CreateSessionRequest, ProjectSessionCursor,
     RespondElicitationRequest, RespondPermissionRequest, ResumeSessionRequest, SearchResponse,
-    SendPromptRequest, SessionArchiveRequest, SessionDetail, SessionImportRequest,
-    SessionListResponse, SessionRenameRequest,
+    SendPromptRequest, SessionDetail, SessionImportRequest, SessionListResponse,
+    SessionRenameRequest, UpdateSessionOrganizationRequest,
 };
-use fxg_protocol::common::{DiffScope, SessionCursor, SessionStatus};
+use fxg_protocol::common::{ArchiveState, DiffScope, SessionCursor, SessionStatus};
 
 use crate::{
     ApiError, ClientApiBackend, ClientApiState, ClientCommand, ClientInfo, REPLAY_BATCH_SIZE,
@@ -24,9 +24,15 @@ use crate::{
 pub(crate) struct SessionListQuery {
     project_id: Option<String>,
     node_id: Option<String>,
+    agent_id: Option<String>,
+    /// Comma-separated statuses (`waiting_permission,waiting_input`)
     status: Option<String>,
-    /// Whether to include archived sessions (default `false`)
-    include_archived: Option<bool>,
+    /// `active` (default) / `archived` / `all`
+    archive_state: Option<String>,
+    /// Metadata search (`title` / project / path / branch / agent)
+    q: Option<String>,
+    /// Per-project cap for grouped sidebars (`project_id` unset only)
+    per_project_limit: Option<u32>,
     limit: Option<u32>,
     /// Opaque keyset cursor from a previous response's `next_cursor`
     cursor: Option<String>,
@@ -37,11 +43,33 @@ pub(crate) async fn list_sessions<B: ClientApiBackend>(
     Query(params): Query<SessionListQuery>,
 ) -> Response {
     let statuses = match params.status.as_deref() {
-        Some(status) => match SessionStatus::from_str(status) {
-            Ok(status) => vec![status],
-            Err(err) => return ApiError::bad_request(err.to_string()).into_response(),
-        },
+        Some(raw) => {
+            let mut statuses = Vec::new();
+            for part in raw
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+            {
+                match SessionStatus::from_str(part) {
+                    Ok(status) => statuses.push(status),
+                    Err(err) => return ApiError::bad_request(err.to_string()).into_response(),
+                }
+            }
+            statuses
+        }
         None => Vec::new(),
+    };
+    let archive_state = match params.archive_state.as_deref() {
+        Some(raw) => match ArchiveState::parse(raw) {
+            Some(state) => state,
+            None => {
+                return ApiError::bad_request(
+                    "archive_state must be active, archived or all".to_owned(),
+                )
+                .into_response();
+            }
+        },
+        None => ArchiveState::Active,
     };
     let cursor = match params.cursor.as_deref() {
         Some(raw) => match SessionCursor::decode(raw) {
@@ -53,9 +81,14 @@ pub(crate) async fn list_sessions<B: ClientApiBackend>(
     let filter = SessionFilter {
         project_id: params.project_id.map(fxg_protocol::ProjectId::from),
         node_id: params.node_id.map(fxg_protocol::NodeId::from),
+        agent_id: params.agent_id,
         statuses,
-        include_archived: params.include_archived.unwrap_or(false),
+        archive_state,
+        query: params.q,
         limit: Some(params.limit.unwrap_or(100).clamp(1, 200)),
+        // The per-project cap is a display aid; keep it small enough to bound the
+        // response when many projects exist.
+        per_project_limit: params.per_project_limit.map(|limit| limit.clamp(1, 50)),
         cursor,
     };
     match state.backend.db().list_session_page(&filter).await {
@@ -65,8 +98,14 @@ pub(crate) async fn list_sessions<B: ClientApiBackend>(
                 .last()
                 .filter(|_| page.has_more)
                 .map(|session| {
+                    let pinned = session.pinned_at.is_some();
+                    let sort_key = match archive_state {
+                        ArchiveState::Archived => session.archived_at.unwrap_or(session.updated_at),
+                        _ => session.pinned_at.unwrap_or(session.updated_at),
+                    };
                     SessionCursor {
-                        updated_at: session.updated_at,
+                        sort_key,
+                        pinned,
                         session_id: session.session_id.clone(),
                     }
                     .encode()
@@ -388,15 +427,15 @@ pub(crate) async fn resume_session<B: ClientApiBackend>(
     }
 }
 
-pub(crate) async fn archive_session<B: ClientApiBackend>(
+pub(crate) async fn update_session_organization<B: ClientApiBackend>(
     State(state): State<ClientApiState<B>>,
     Extension(client): Extension<ClientInfo>,
     UrlPath(session_id): UrlPath<String>,
-    Json(request): Json<SessionArchiveRequest>,
+    Json(request): Json<UpdateSessionOrganizationRequest>,
 ) -> Response {
     match state
         .backend
-        .archive_session(&session_id, request, client)
+        .update_session_organization(&session_id, request, client)
         .await
     {
         Ok(response) => Json(response).into_response(),

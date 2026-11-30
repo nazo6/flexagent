@@ -38,6 +38,7 @@ function session(
     created_at: 0,
     updated_at: 0,
     archived_at: null,
+    pinned_at: null,
     ...overrides,
   };
 }

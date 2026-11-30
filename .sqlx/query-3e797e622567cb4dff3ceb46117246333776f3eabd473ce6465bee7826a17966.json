@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT project_id AS \"project_id!\",\n               name, canonical_git_url,\n               identity_kind AS \"identity_kind!: ProjectIdentityKind\",\n               project_key, created_at, updated_at,\n               EXISTS (\n                   SELECT 1\n                     FROM sessions s\n                    WHERE s.project_id = projects.project_id\n                      AND s.deleted_at IS NULL\n               ) AS \"has_sessions!: bool\"\n          FROM projects\n         ORDER BY updated_at DESC\n        ",
+  "query": "\n        SELECT project_id AS \"project_id!\",\n               name, canonical_git_url,\n               identity_kind AS \"identity_kind!: ProjectIdentityKind\",\n               project_key, created_at, updated_at,\n               EXISTS (\n                   SELECT 1\n                     FROM sessions s\n                    WHERE s.project_id = projects.project_id\n                      AND s.deleted_at IS NULL\n               ) AS \"has_sessions!: bool\",\n               (\n                   SELECT COUNT(*)\n                     FROM sessions s\n                     LEFT JOIN session_organization o ON o.session_id = s.session_id\n                    WHERE s.project_id = projects.project_id\n                      AND s.deleted_at IS NULL\n                      AND o.archived_at IS NULL\n               ) AS \"active_session_count!: i64\",\n               (\n                   SELECT COUNT(*)\n                     FROM sessions s\n                     JOIN session_organization o ON o.session_id = s.session_id\n                    WHERE s.project_id = projects.project_id\n                      AND s.deleted_at IS NULL\n                      AND o.archived_at IS NOT NULL\n               ) AS \"archived_session_count!: i64\"\n          FROM projects\n         ORDER BY updated_at DESC\n        ",
   "describe": {
     "columns": [
       {
@@ -85,6 +85,18 @@
         "ordinal": 7,
         "type_info": "Integer",
         "origin": "Expression"
+      },
+      {
+        "name": "active_session_count!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "archived_session_count!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -98,8 +110,10 @@
       true,
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "c0a7ddb327801b9254922408dc5ec7674067abc70ef1dabcfa2236b73e17002b"
+  "hash": "3e797e622567cb4dff3ceb46117246333776f3eabd473ce6465bee7826a17966"
 }

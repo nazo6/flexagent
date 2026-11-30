@@ -285,13 +285,6 @@ pub enum NodeRpcRequest {
         /// New title
         title: String,
     },
-    /// Archive or restore a session.
-    ArchiveSession {
-        /// Target session ID
-        session_id: SessionId,
-        /// `true` = archive, `false` = restore
-        archived: bool,
-    },
     /// Delete a session and purge its event bodies.
     DeleteSession {
         /// Target session ID
@@ -550,11 +543,6 @@ pub enum NodeRpcResponse {
     Renamed {
         /// Title after the rename
         title: String,
-    },
-    /// Session archive result (`ArchiveSession`).
-    Archive {
-        /// Archive time on success (Unix epoch ms). `None` when restored
-        archived_at: Option<i64>,
     },
     /// Session delete result (`DeleteSession`).
     Delete,

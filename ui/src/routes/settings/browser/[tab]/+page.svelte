@@ -1,12 +1,10 @@
 <script lang="ts">
   import NotificationsPanel from "#lib/components/settings/NotificationsPanel.svelte";
-  import { Button } from "#lib/components/ui/button/index.ts";
   import { Card } from "#lib/components/ui/card/index.ts";
   import * as Select from "#lib/components/ui/select/index.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { resolveDefaultNodeId, settingsHomePath } from "#lib/settings-routes.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { pinned } from "#lib/stores/pinned.svelte.ts";
   import { prefs } from "#lib/stores/prefs.svelte.ts";
   import { motion, type MotionPreference } from "#lib/motion.svelte.ts";
   import { PALETTES, theme, type PaletteId } from "#lib/theme.svelte.ts";
@@ -235,20 +233,6 @@
     <p class="text-muted-foreground text-[13px]">
       {m.settings_browser_pinned_note()}
     </p>
-    <div class="flex items-center justify-between gap-3">
-      <span class="text-muted-foreground text-[13px]">
-        {m.settings_browser_pinned_count({ count: pinned.pinnedIds.size })}
-      </span>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={pinned.pinnedIds.size === 0}
-        onclick={() => pinned.clear()}
-      >
-        {m.settings_browser_unpin_all()}
-      </Button>
-    </div>
   </Card>
 {:else if data.tab === "notifications"}
   <NotificationsPanel {vapidSubjectHref} />

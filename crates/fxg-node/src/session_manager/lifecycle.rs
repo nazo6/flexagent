@@ -509,7 +509,6 @@ impl SessionManager {
             }
         }
 
-        let mut archived_old = false;
         let mut old_title = None;
         if let Some(replace_id) = replace_session_id {
             let old = self
@@ -528,11 +527,6 @@ impl SessionManager {
             }
             old_title = Some(old.title);
             self.stop_if_active(replace_id.as_str()).await?;
-            if old.archived_at.is_none() {
-                self.set_archived(&CommandId::from(uuid_v7()), replace_id.as_str(), true)
-                    .await?;
-                archived_old = true;
-            }
         }
 
         let resolved =
@@ -567,9 +561,6 @@ impl SessionManager {
             )
             .await;
         if let Err(err) = created {
-            if archived_old {
-                self.unarchive_after_failed_import(replace_session_id).await;
-            }
             self.inner.invalidate_external();
             return Err(err);
         }
@@ -611,9 +602,6 @@ impl SessionManager {
                     "failed to roll back the imported session: {cleanup:#}"
                 );
             }
-            if archived_old {
-                self.unarchive_after_failed_import(replace_session_id).await;
-            }
             self.inner.invalidate_external();
             return Err(err);
         }
@@ -644,25 +632,6 @@ impl SessionManager {
         }
         self.inner.invalidate_external();
         Ok(session_id)
-    }
-
-    /// Restores the archived session when replacing it with a new import fails.
-    async fn unarchive_after_failed_import(
-        &self,
-        replace_session_id: Option<&fxg_protocol::SessionId>,
-    ) {
-        let Some(replace_id) = replace_session_id else {
-            return;
-        };
-        if let Err(err) = self
-            .set_archived(&CommandId::from(uuid_v7()), replace_id.as_str(), false)
-            .await
-        {
-            tracing::warn!(
-                session_id = %replace_id,
-                "failed to unarchive the old session after a failed refresh: {err}"
-            );
-        }
     }
 
     /// Branches the session with the ACP-native `session/fork` + `session/load`
@@ -948,32 +917,6 @@ impl SessionManager {
             tokio::time::sleep(RESUME_WAIT_INTERVAL).await;
         }
     }
-    /// Archives/restores a session (`fxg session archive` / Web UI).
-    ///
-    /// Archiving is a reversible visibility flag; it does not change the running state.
-    /// Returns the archive timestamp (Unix epoch ms; `None` when restoring).
-    pub async fn set_archived(
-        &self,
-        command_id: &CommandId,
-        session_id: &str,
-        archived: bool,
-    ) -> Result<Option<i64>, NodeError> {
-        if !self.begin_command(command_id) {
-            return Err(NodeError::CommandDuplicate(command_id.to_string()));
-        }
-        self.ensure_session_exists(session_id).await?;
-        let envelope = self
-            .inner
-            .bus
-            .record(
-                session_id,
-                UnifiedEventPayload::SessionArchived { archived },
-            )
-            .await?;
-        self.inner.invalidate_external();
-        Ok(archived.then_some(envelope.created_at))
-    }
-
     /// Renames a session (updates the title shown in lists).
     ///
     /// Emits `SessionTitleChanged`, which the event store applies to

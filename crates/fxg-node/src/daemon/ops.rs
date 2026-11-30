@@ -156,31 +156,6 @@ impl DaemonState {
             .await
     }
 
-    /// Archives/restores a session (shared implementation for Client REST / hub relay).
-    ///
-    /// Archiving is a reversible visibility flag; the event log is retained.
-    /// Returns the archive timestamp (Unix epoch ms; `None` when restoring).
-    pub async fn set_session_archived(
-        &self,
-        command_id: &CommandId,
-        session_id: &str,
-        archived: bool,
-        source: &AuditSource,
-    ) -> Result<Option<i64>, NodeError> {
-        let archived_at = self
-            .session_manager()
-            .set_archived(command_id, session_id, archived)
-            .await?;
-        self.record_audit(
-            fxg_db::audit::actions::SESSION_ARCHIVE,
-            source,
-            Some(session_id),
-            serde_json::json!({ "archived": archived, "archived_at": archived_at }),
-        )
-        .await;
-        Ok(archived_at)
-    }
-
     /// Deletes a session (shared implementation for Client REST / hub relay).
     ///
     /// A running session is stopped first, then `SessionDeleted` (tombstone) is
@@ -300,7 +275,7 @@ impl DaemonState {
             .db()
             .list_session_local_paths(&fxg_db::SessionFilter {
                 node_id: Some(self.node_id().into()),
-                include_archived: true,
+                archive_state: fxg_protocol::common::ArchiveState::All,
                 ..fxg_db::SessionFilter::default()
             })
             .await?;
@@ -366,7 +341,7 @@ impl DaemonState {
             .db()
             .list_session_local_paths(&fxg_db::SessionFilter {
                 node_id: Some(self.node_id().into()),
-                include_archived: true,
+                archive_state: fxg_protocol::common::ArchiveState::All,
                 ..fxg_db::SessionFilter::default()
             })
             .await?;

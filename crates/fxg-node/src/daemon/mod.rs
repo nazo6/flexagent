@@ -131,7 +131,7 @@ async fn reconcile_stale_sessions(bus: &SessionEventBus) -> Result<(), NodeError
     let filter = SessionFilter {
         statuses: DaemonState::active_statuses(),
         // Align even archived sessions to stopped if they are active (leave no ghosts)
-        include_archived: true,
+        archive_state: fxg_protocol::common::ArchiveState::All,
         ..SessionFilter::default()
     };
     for session_id in bus.db().list_session_ids(&filter).await? {
@@ -718,7 +718,7 @@ impl DaemonState {
             .list_session_ids(&fxg_db::SessionFilter {
                 statuses: Self::active_statuses(),
                 // kill-all also stops archived active sessions
-                include_archived: true,
+                archive_state: fxg_protocol::common::ArchiveState::All,
                 ..fxg_db::SessionFilter::default()
             })
             .await?;

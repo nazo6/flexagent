@@ -11,7 +11,6 @@
     sessionNeedsAttention,
     sessionStatusLabel,
   } from "#lib/session-status.ts";
-  import { pinned } from "#lib/stores/pinned.svelte.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { motion } from "#lib/motion.svelte.ts";
   import { cn } from "#lib/utils.ts";
@@ -221,8 +220,8 @@
       const projSessions = filteredSessions
         .filter((s) => s.project_id === pId)
         .toSorted((a, b) => {
-          const aPinned = pinned.isPinned(a.session_id) ? 1 : 0;
-          const bPinned = pinned.isPinned(b.session_id) ? 1 : 0;
+          const aPinned = a.pinned_at !== null ? 1 : 0;
+          const bPinned = b.pinned_at !== null ? 1 : 0;
           if (aPinned !== bPinned) return bPinned - aPinned;
           return b.updated_at - a.updated_at;
         });
@@ -609,7 +608,7 @@
   {@const attentionLabel = isWaiting || isError ? sessionAttentionBadgeLabel(session.status) : null}
   {@const node = getNode(session.node_id)}
   {@const nodeAvail = getNodeAvailability(node, sync.wsConnected, sync.wsReconnecting)}
-  {@const isPinned = pinned.isPinned(session.session_id)}
+  {@const isPinned = session.pinned_at !== null}
   {@const isUnread = sync.hasUnread(session.session_id)}
   <Tooltip.Provider delayDuration={400}>
     <Tooltip.Root>
@@ -724,7 +723,7 @@
                   onclick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    pinned.toggle(session.session_id);
+                    void sync.pinSession(session.session_id, !isPinned);
                   }}
                 >
                   <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />

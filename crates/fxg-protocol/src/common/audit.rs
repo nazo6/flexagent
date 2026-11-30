@@ -33,8 +33,6 @@ crate::open_string_enum! {
         ElicitationRequest => "elicitation_request",
         /// Elicitation resolved
         ElicitationResolved => "elicitation_resolved",
-        /// Session archived
-        SessionArchived => "session_archived",
         /// Session permission policy changed
         SessionPermissionPolicyChanged => "session_permission_policy_changed",
         /// Session deleted
@@ -89,8 +87,8 @@ crate::open_string_enum! {
         SessionStart => "session_start",
         /// Session resumed
         SessionResume => "session_resume",
-        /// Session archived / restored
-        SessionArchive => "session_archive",
+        /// Session archive / pin metadata updated
+        SessionOrganizationUpdate => "session_organization_update",
         /// Session deleted
         SessionDelete => "session_delete",
         /// Session renamed

@@ -394,7 +394,7 @@ pub(crate) async fn build_hello(state: &DaemonState) -> NodeToHubMsg {
         .db()
         .list_session_sync_states(&SessionFilter {
             // Archived sessions are also synced (so the resync safety net covers them)
-            include_archived: true,
+            archive_state: fxg_protocol::common::ArchiveState::All,
             // Fetch one more row to tell "exactly at the limit" from "truncated".
             limit: Some(HELLO_SESSION_LIMIT.saturating_add(1)),
             ..SessionFilter::default()

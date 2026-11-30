@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT archived_at, pinned_at\n          FROM session_organization\n         WHERE session_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "archived_at",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_organization",
+            "name": "archived_at"
+          }
+        }
+      },
+      {
+        "name": "pinned_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_organization",
+            "name": "pinned_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "3f9074102feeaca9f656d0c0db60492dff8cc6ed458f2e160a6f4d921668d722"
+}

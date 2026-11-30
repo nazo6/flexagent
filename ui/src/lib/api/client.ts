@@ -59,8 +59,8 @@ import type {
   DiagnosticsResponse,
   SearchHit,
   SearchResponse,
-  SessionArchiveRequest,
-  SessionArchiveResponse,
+  SessionOrganizationResponse,
+  UpdateSessionOrganizationRequest,
   SessionImportRequest,
   SessionImportResponse,
   SessionRenameRequest,
@@ -579,9 +579,15 @@ export class ApiClient {
     filter: {
       projectId?: string | null;
       nodeId?: string | null;
+      agentId?: string | null;
+      /** Comma-separated statuses (`waiting_permission,waiting_input`). */
       status?: string | null;
-      /** Whether to include archived sessions (default `false` = exclude). */
-      includeArchived?: boolean | null;
+      /** `active` (default) / `archived` / `all` */
+      archiveState?: "active" | "archived" | "all" | null;
+      /** Metadata search (title / project / path / branch / agent). */
+      q?: string | null;
+      /** Per-project cap for grouped sidebars (`projectId` unset only). */
+      perProjectLimit?: number | null;
       limit?: number;
       /** Opaque `next_cursor` of the previous page. */
       cursor?: string | null;
@@ -591,8 +597,11 @@ export class ApiClient {
       query: {
         project_id: filter.projectId,
         node_id: filter.nodeId,
+        agent_id: filter.agentId,
         status: filter.status,
-        include_archived: filter.includeArchived,
+        archive_state: filter.archiveState,
+        q: filter.q,
+        per_project_limit: filter.perProjectLimit,
         limit: filter.limit,
         cursor: filter.cursor,
       },
@@ -704,13 +713,16 @@ export class ApiClient {
     });
   }
 
-  archiveSession(
+  /** `PATCH /api/v1/sessions/:id/organization` (archive / pin). */
+  updateSessionOrganization(
     sessionId: string,
-    request: SessionArchiveRequest,
-  ): Promise<SessionArchiveResponse> {
-    return this.#request("POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/archive`, {
-      body: request,
-    });
+    request: UpdateSessionOrganizationRequest,
+  ): Promise<SessionOrganizationResponse> {
+    return this.#request(
+      "PATCH",
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/organization`,
+      { body: request },
+    );
   }
 
   /** `DELETE /api/v1/sessions/:id` (delete; erases the conversation log irreversibly). */

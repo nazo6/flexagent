@@ -1432,7 +1432,7 @@ async fn import_session_is_idempotent() {
 }
 
 #[tokio::test]
-async fn import_session_replace_archives_the_old_session() {
+async fn import_session_replace_stops_the_old_session() {
     let (manager, mock, dir) = setup().await;
     mock.set_resume_supported(true);
     mock.set_start_replay_events(vec![UnifiedEventPayload::UserMessage {
@@ -1483,6 +1483,8 @@ async fn import_session_replace_archives_the_old_session() {
         .expect("refresh import");
 
     assert_ne!(old, new);
+    // Organization metadata is hub-owned, so the node cannot archive the
+    // replaced session; refresh only stops it and hands over the agent binding.
     let old_session = manager
         .bus()
         .db()
@@ -1490,7 +1492,10 @@ async fn import_session_replace_archives_the_old_session() {
         .await
         .expect("old query")
         .expect("old session");
-    assert!(old_session.archived_at.is_some());
+    assert_ne!(
+        old_session.status,
+        fxg_protocol::common::SessionStatus::Running
+    );
     let new_session = manager
         .bus()
         .db()

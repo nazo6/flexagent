@@ -282,6 +282,37 @@ impl Db {
     // Shared client-facing queries (crate::queries)
     // ------------------------------------------------------------------
 
+    /// Archive / pin state of one session (`(archived_at, pinned_at)`).
+    pub async fn session_organization(
+        &self,
+        session_id: &fxg_protocol::SessionId,
+    ) -> Result<(Option<i64>, Option<i64>), DbError> {
+        crate::organization::get_organization(&self.pool, session_id).await
+    }
+
+    /// Applies an archive / pin change atomically.
+    pub async fn update_session_organization(
+        &self,
+        session_id: &fxg_protocol::SessionId,
+        request: &fxg_protocol::client_api::UpdateSessionOrganizationRequest,
+    ) -> Result<fxg_protocol::client_api::SessionOrganizationResponse, DbError> {
+        crate::organization::update_organization(&self.pool, session_id, request).await
+    }
+
+    /// Clears the archive flag when a prompt arrived after the archive time.
+    pub async fn unarchive_if_message_is_newer(
+        &self,
+        session_id: &fxg_protocol::SessionId,
+        message_created_at: i64,
+    ) -> Result<Option<(Option<i64>, Option<i64>)>, DbError> {
+        crate::organization::unarchive_if_message_is_newer(
+            &self.pool,
+            session_id,
+            message_created_at,
+        )
+        .await
+    }
+
     /// Session list (descending by update time).
     pub async fn list_sessions(
         &self,

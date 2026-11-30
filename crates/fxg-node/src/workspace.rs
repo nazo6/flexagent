@@ -666,7 +666,7 @@ async fn access_root(state: &DaemonState, canonical: &Path) -> Result<PathBuf, N
         .db()
         .list_session_local_paths(&fxg_db::SessionFilter {
             node_id: Some(node_id.into()),
-            include_archived: true,
+            archive_state: fxg_protocol::common::ArchiveState::All,
             ..fxg_db::SessionFilter::default()
         })
         .await?;
