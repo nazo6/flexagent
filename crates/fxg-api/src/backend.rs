@@ -78,7 +78,7 @@ impl ClientInfo {
 pub struct SystemExtras {
     /// VAPID public key for Web Push
     pub vapid_public_key: Option<String>,
-    /// Number of unsynced Outbox events (paired local node only; `None` while standalone)
+    /// Number of unsynced Outbox events (paired local node only; `None` when unpaired)
     pub unsynced_event_count: Option<u64>,
     /// Node ⇔ hub link state (only when connected to a local node)
     pub hub_link: Option<HubLinkStatus>,

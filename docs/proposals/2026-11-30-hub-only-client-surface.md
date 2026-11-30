@@ -1,7 +1,7 @@
 # クライアント面のハブ一本化（ノードの UI・ローカル API 撤去）
 
 - **日付**: 2026-11-30
-- **状態**: Draft
+- **状態**: In Progress（Phase 2〜4 実装済み。Phase 5 の docs 反映も完了、PR 待ち）
 - **対象パッケージ**: `fxg-protocol`, `fxg-api`, `fxg-node`, `fxg-hub`, `fxg-cli`, `ui`
 - **対象スクリプト / 設定**: `mise run types`, `mise run fmt`, `mise run lint:errors`,
   `crates/fxg-node/src/daemon/{http,api,ops}.rs`,
@@ -263,7 +263,7 @@ Phase 1 の実装対象は DB・プロトコル・ハブ API・UI に絞られ�
 `session` / `agents` / `tray` / `node web` / `node access-token` を削除し、
 `fxg --help` / `__usage_spec__` を更新する。
 
-### Phase 5: docs 昇格
+### Phase 5: docs 昇格（反映済み）
 
 `docs/01` §1〜§3・§7、`docs/02` §0.2 / §1.3、`docs/03` §3 / §4、
 `docs/04` §5、`docs/05` §1 / §2、`docs/07` を更新し、changelog を 1 件作成する。

@@ -1,15 +1,13 @@
 //! Shared presentation layer for the `fxg` CLI.
 //!
-//! Commands describe *what* a line is — a key/value pair, a table, a banner —
+//! Commands describe *what* a line is — a key/value pair, a banner —
 //! and *which [`Role`]* it plays; this module decides how that looks. Styles
 //! come from [`Theme`], so a command never names an ANSI color and plain output
 //! is produced by rendering with [`Theme::plain`] rather than by stripping
 //! escapes.
 
-pub mod table;
 pub mod theme;
 
-pub use table::{Cell, Table};
 pub use theme::{Role, Theme};
 
 use anstyle::Style;
@@ -327,27 +325,5 @@ mod tests {
             plain,
             "FlexAgent node started\n  Hub:  standalone\n  Press Ctrl+C to stop.\n"
         );
-    }
-
-    #[test]
-    fn table_aligns_cells_and_keeps_color_out_of_width() {
-        let plain = Table::new(Theme::plain(), &["ID", "TITLE"])
-            .push_row([Cell::new("a1"), Cell::from("first")])
-            .push_row([Cell::new("b2"), Cell::role("second", Role::Success)])
-            .render();
-        let colored = Table::new(Theme::styled(), &["ID", "TITLE"])
-            .push_row([Cell::new("a1"), Cell::from("first")])
-            .push_row([Cell::new("b2"), Cell::role("second", Role::Success)])
-            .render();
-
-        assert!(!plain.contains("\x1b["));
-        assert!(colored.contains("\x1b["));
-        // Painted cells must not widen the column: stripping color restores the
-        // exact same layout.
-        assert_eq!(strip_ansi(&colored), plain);
-        assert!(plain.contains("first"));
-        assert!(plain.contains("second"));
-        // Padding must never leave trailing whitespace on a copied line.
-        assert!(plain.lines().all(|line| line == line.trim_end()));
     }
 }

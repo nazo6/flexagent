@@ -5,8 +5,6 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use anyhow::{Context, Result, bail};
 use usage::Args;
 
-use crate::client::NodeClient;
-
 /// `fxg logs [node|hub]`
 #[derive(Debug, Args)]
 pub struct LogsArgs {
@@ -33,6 +31,13 @@ impl usage::RunAsync for LogsArgs {
             Some(other) => bail!("unknown target: {other} (node | hub)"),
         };
 
+        if self.session.is_some() {
+            bail!(
+                "`--session` is not available: agent stderr is shown in the hub Web UI \
+                 (the node has no product API)"
+            );
+        }
+
         let env = fxg_protocol::config::process_env;
         let role = if target == "hub" {
             fxg_protocol::paths::Role::Hub
@@ -40,29 +45,6 @@ impl usage::RunAsync for LogsArgs {
             fxg_protocol::paths::Role::Node
         };
         let paths = fxg_protocol::paths::Paths::resolve(&env, role);
-
-        if let Some(session_id) = self.session.as_deref() {
-            if target != "node" {
-                bail!("--session is only available for the node log");
-            }
-            let mut client = NodeClient::connect().await?;
-            let detail = client.session_show(session_id, 1).await?;
-            let agent_id = detail.session.agent_id;
-            let diagnostics = client.diagnostics().await?;
-            let Some(agent) = diagnostics
-                .agents
-                .iter()
-                .find(|agent| agent.agent_id == agent_id)
-            else {
-                println!("(no agent stderr captured for {agent_id})");
-                return Ok(());
-            };
-            let start = agent.stderr_tail.len().saturating_sub(self.lines);
-            for line in &agent.stderr_tail[start..] {
-                println!("{line}");
-            }
-            return Ok(());
-        }
 
         let mut path = fxg_api::resolve_log_file(&paths.log_path());
         if !path.exists() {

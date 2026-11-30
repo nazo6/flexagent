@@ -1,4 +1,4 @@
-//! VAPID Web Push delivery (hub / standalone node).
+//! VAPID Web Push delivery (hub only).
 //!
 //! Design: `docs/03-protocol-and-api.md` §3.1, `docs/07-web-ui-and-pwa.md` §3.3.
 //!

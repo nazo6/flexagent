@@ -1,7 +1,7 @@
 # 03. プロトコル・API仕様 (`fxg-protocol`)
 
 `crates/fxg-protocol` は、Node ⇔ Hub（WebSocket / Stdio）と
-Client ⇔ Hub / Local Node（HTTP / WebSocket）で共有する型を定義します。
+Client ⇔ Hub（HTTP / WebSocket）、およびノードの制御 API で共有する型を定義します。
 型・enum・フィールドの正はソースと生成済み bindings です。
 
 - プロトコル型: [`crates/fxg-protocol/src/`](../crates/fxg-protocol/src/)
@@ -223,6 +223,9 @@ prune します。`sessions` は最大 1000 件で、超過時は
 
 ### 3.0 セキュリティ
 
+クライアント面（REST / Client WS / PTY WS / Push）は**ハブのみ**が提供します。
+ノードは loopback の制御 API だけを待ち受けます（[§4](#4-cli--node-制御-api)）。
+
 - `Authorization: Bearer <auth_token>` または
   `Cookie: fxg_session_<role>=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`。
   Cookie 名はロール別 (`fxg_session_node` / `fxg_session_hub`) で、サーバー側に
@@ -243,17 +246,17 @@ prune します。`sessions` は最大 1000 件で、超過時は
 
 #### システム / 認証
 
-| Method / Path                        | 内容                                                                                                                                                                        |
-| :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/meta`                   | 認証不要。`role`（`hub` / `local_node`）を返す。                                                                                                                            |
-| `GET /api/v1/system/info`            | `role` / `version` / `vapid_public_key` / `node_id` / `unsynced_event_count`（ノードのスタンドアロン時は `null`） / `hub_link` / `last_synced_at` / `latest_event_cursor`。 |
-| `GET /healthz` / `GET /readyz`       | 認証不要の liveness / readiness。                                                                                                                                           |
-| `GET /api/v1/diagnostics`            | エージェント stderr、ログパス、コンポーネントヘルス、配信カウンタ。                                                                                                         |
-| `POST /api/v1/auth/login` / `logout` | トークン入力と Cookie 発行 / 失効。                                                                                                                                         |
-| `POST /api/v1/auth/rotate-token`     | クライアント認証トークンを再生成。                                                                                                                                          |
-| `GET/PATCH /api/v1/hub/settings`     | ハブ設定（VAPID subject）。                                                                                                                                                 |
-| `POST /api/v1/system/kill-switch`    | `{ reason }`。全ノードへ `KillAllSessions` を配信し、`{ notified_nodes }` を返す。                                                                                          |
-| `POST /api/v1/system/shutdown`       | ハブ / ノードの graceful shutdown。                                                                                                                                         |
+| Method / Path                        | 内容                                                                                                                                                                         |
+| :----------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/meta`                   | 認証不要。`role`（現在は常に `hub`）を返す。                                                                                                                                 |
+| `GET /api/v1/system/info`            | `role` / `version` / `vapid_public_key` / `node_id` / `unsynced_event_count`（ハブでは `null`） / `hub_link`（ハブでは `null`） / `last_synced_at` / `latest_event_cursor`。 |
+| `GET /healthz` / `GET /readyz`       | 認証不要の liveness / readiness。                                                                                                                                            |
+| `GET /api/v1/diagnostics`            | エージェント stderr、ログパス、コンポーネントヘルス、配信カウンタ。                                                                                                          |
+| `POST /api/v1/auth/login` / `logout` | トークン入力と Cookie 発行 / 失効。                                                                                                                                          |
+| `POST /api/v1/auth/rotate-token`     | クライアント認証トークンを再生成。                                                                                                                                           |
+| `GET/PATCH /api/v1/hub/settings`     | ハブ設定（VAPID subject）。                                                                                                                                                  |
+| `POST /api/v1/system/kill-switch`    | `{ reason }`。全ノードへ `KillAllSessions` を配信し、`{ notified_nodes }` を返す。                                                                                           |
+| `POST /api/v1/system/shutdown`       | ハブの graceful shutdown。ノードは制御 API の `POST /api/v1/control/shutdown` を使う。                                                                                       |
 
 #### プロジェクト / Worktree / ノード
 
@@ -461,26 +464,36 @@ driver 側のキャッシュを無視する（UI の明示的な Refresh 用）�
 
 ---
 
-## 4. CLI ⇔ Local Node
+## 4. CLI ⇔ Node 制御 API
 
-CLI (`fxg`) はローカルノードのループバック HTTP / WS API を使います。
-プラットフォーム固有の Local IPC はありません。
+CLI (`fxg`) がノードに対して行うのは**ライフサイクル操作だけ**です。ノードの
+製品 API（セッション / 下書き / プロジェクト / エージェント / Client WS / PTY WS /
+Push）は存在しません。クライアント面はハブのみです（設計:
+[`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §4）。
 
+| Method / Path                    | 内容                                                                            |
+| :------------------------------- | :------------------------------------------------------------------------------ |
+| `GET /healthz` / `GET /readyz`   | 認証不要の liveness / readiness。                                               |
+| `GET /api/v1/control/info`       | `node_id` / `version` / `hub_link` / 未同期件数 / 最終同期時刻 / セッション数。 |
+| `GET /api/v1/control/pairing`    | ペアリング設定（`hub_url` / `token_configured` / `revision` / 接続状態）。      |
+| `PUT /api/v1/control/pairing`    | `UpdatePairingRequest`。保存後ただちに再接続する（再起動不要）。                |
+| `DELETE /api/v1/control/pairing` | `?expected_revision=N`。outbox は保持したまま解除する。                         |
+| `POST /api/v1/control/shutdown`  | graceful shutdown（`fxg node stop`）。                                          |
+
+- 待受は loopback のみ。`Host` ヘッダを loopback と `[node] allowed_hosts` に
+  対して検証し、`Authorization: Bearer <node.auth_token>` を要求します。
+  Cookie と `Origin` 検証は不要（ブラウザは接続しない）。
 - 接続先: `<state>/node/node.addr`（既定 `127.0.0.1:7860`）。7860 が
   使用中で明示指定がない場合は ephemeral port にフォールバックし、実際の
   アドレスを同じファイルに書き出す。`node.addr` が無い場合はノード停止として
   扱い、`node.toml` の `listen_addr` へは接続しない（`fxg node status` の
   表示にだけ使う）。
-- ハブへ直接接続する場合（`fxg session new --provisioner` 等）は
-  `--hub` → `<state>/hub/hub.addr` → ノードのペアリング →
-  `hub.toml` の `listen_addr` の順で解決する。ただし `fxg hub ...` の
-  プロセス操作はこの解決を使わず、**その PC のハブのみ**を対象にする
-  （`<state>/hub/hub.addr` だけを見る）。
-- 認証: `<data>/node/auth_token`（ハブへ接続する場合は
-  `<data>/hub/auth_token`）を読み、`Authorization: Bearer` を付与する。
+- 認証: `<data>/node/auth_token` を読み、`Authorization: Bearer` を付与する。
+  `fxg hub ...` は `<state>/hub/hub.addr` と `<data>/hub/auth_token` だけを使い、
+  **その PC のハブのみ**を対象にする。
 - ノードへ接続できない場合、CLI は自動起動せずに `fxg node start --detach`
-  を案内するエラーを返す。`node.addr` が stale な場合も `system/info` で
-  疎通を確認し、接続失敗として扱う。
+  を案内するエラーを返す。`node.addr` が stale な場合も `info` の疎通で
+  判定し、接続失敗として扱う。
 
 CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 `__usage_spec__` です。このドキュメントでは個別のコマンド一覧を複製しません。

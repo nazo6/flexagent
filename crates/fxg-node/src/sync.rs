@@ -915,8 +915,6 @@ async fn handle_remote_pty_spawn(
     rows: u16,
     new: bool,
 ) {
-    use fxg_api::ClientApiBackend as _;
-
     let params = fxg_api::PtyOpenParams {
         pty_id: pty_id.clone(),
         node_id: state.node_id().into(),

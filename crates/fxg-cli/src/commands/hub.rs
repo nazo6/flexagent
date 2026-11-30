@@ -6,10 +6,8 @@ use anyhow::{Context, Result};
 use usage::{Args, Subcommands};
 
 use crate::hub_api::HubClient;
-use crate::output::{KvList, print_block, theme};
+use crate::output::{Banner, KvList, Role, print_block, theme};
 use crate::service::ServiceTarget;
-
-use super::HubWebArgs;
 
 /// `fxg hub <command>`
 #[derive(Debug, Args)]
@@ -37,6 +35,47 @@ pub enum HubCommands {
     AccessToken(HubAccessTokenArgs),
     /// Node pairing tokens (one per node)
     PairingToken(HubPairingTokenArgs),
+}
+
+/// `fxg hub web`
+#[derive(Debug, Args)]
+pub struct HubWebArgs {}
+
+impl usage::RunAsync for HubWebArgs {
+    type Output = Result<()>;
+
+    async fn run_async(self) -> Self::Output {
+        let env = fxg_protocol::config::process_env;
+        // The hub process on this host only; a paired remote hub is not opened
+        // implicitly and has a different access token.
+        let base = crate::hub_api::local_hub_base(&env)?;
+        let paths = fxg_protocol::paths::Paths::resolve(&env, fxg_protocol::paths::Role::Hub);
+        let url = match fxg_api::auth::load_token(&paths.auth_token_path()) {
+            Ok(token) => format!("{base}/?token={token}"),
+            Err(err) => {
+                tracing::debug!("failed to load the hub's auth_token: {err}");
+                base
+            }
+        };
+        print_block(
+            Banner::new(
+                "FlexAgent Web UI",
+                Role::Accent,
+                " (hub)",
+                KvList::new().indent(2).field("URL:", &url),
+            )
+            .render(theme())
+            .trim_end(),
+        );
+        match opener::open_browser(&url) {
+            Ok(()) => println!("  Opened it in your default browser."),
+            Err(err) => {
+                tracing::debug!("failed to open the default browser: {err}");
+                println!("  Could not open your default browser; open the URL above manually.");
+            }
+        }
+        Ok(())
+    }
 }
 
 // ----------------------------------------------------------------------

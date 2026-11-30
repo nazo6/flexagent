@@ -1,15 +1,18 @@
-//! Shared implementation of daemon operations (used by Client REST and hub relay).
+//! Shared implementation of daemon operations (used by hub relay and stdio).
 //!
-//! The Client REST API (`localhost:7860` /
-//! hub relay) perform the same entity operations (worktree
-//! management, project resolution, audit logging), so the implementation is
-//! centralized here.
+//! Session creation, project resolution, worktree management, PTY opening and
+//! audit logging are driven by hub commands and Node RPC, so the implementation
+//! is centralized here. The node has no local product API
+//! (`docs/proposals/2026-11-30-hub-only-client-surface.md`).
 
 use std::path::{Path, PathBuf};
 
 use fxg_agent::acp::registry::LocalSource;
 use fxg_protocol::CommandId;
-use fxg_protocol::client_api::{AgentSource, AgentSummary, AgentsResponse, WorktreeInfo};
+use fxg_protocol::client_api::{
+    AgentManagementSnapshot, AgentMcpAction, AgentMcpDefinition, AgentSource, AgentSummary,
+    AgentsResponse, WorktreeInfo,
+};
 use fxg_protocol::common::{AgentAction, ProjectSummary};
 
 use super::DaemonState;
@@ -1006,6 +1009,299 @@ impl DaemonState {
     /// Deletes a node-owned secret after checking references.
     pub async fn delete_node_secret(&self, id: &SecretId) -> Result<Vec<SecretSummary>, NodeError> {
         Ok(fxg_db::secrets::delete_secret(self.db(), self.paths(), id).await?)
+    }
+}
+
+// ----------------------------------------------------------------------
+// Operations driven by the hub (Node RPC / commands)
+// ----------------------------------------------------------------------
+
+use fxg_api::PtyChannelError;
+
+impl DaemonState {
+    /// Rejects a request addressed to another node.
+    pub(crate) fn ensure_local_node(&self, node_id: &str) -> Result<(), NodeError> {
+        if node_id == self.node_id() {
+            Ok(())
+        } else {
+            Err(NodeError::InvalidState(format!(
+                "requested node {node_id} but this node is {}",
+                self.node_id()
+            )))
+        }
+    }
+
+    /// Opens (or attaches to) a workspace terminal for a hub request.
+    ///
+    /// The workspace path is validated against the registered project bindings so
+    /// the hub cannot open a PTY in an arbitrary directory.
+    pub async fn pty_open(
+        &self,
+        params: fxg_api::PtyOpenParams,
+    ) -> Result<fxg_api::PtyOpenOutcome, PtyChannelError> {
+        self.ensure_local_node(params.node_id.as_str())
+            .map_err(|err| PtyChannelError::not_found(err.to_string()))?;
+        let path = self
+            .validate_terminal_path(&params.path)
+            .await
+            .map_err(|err| PtyChannelError::forbidden(err.to_string()))?;
+        let mut request = fxg_pty::PtySpawnRequest::new(params.pty_id.clone());
+        request.session_id = params.session_id.as_ref().map(ToString::to_string);
+        request.workspace = Some(path.clone());
+        request.terminal_id = params.terminal_id.clone();
+        request.cwd = Some(path.clone());
+        request.cols = params.cols;
+        request.rows = params.rows;
+        let opened = self
+            .pty()
+            .open(request, params.new)
+            .map_err(PtyChannelError::internal)?;
+        let source = if params.remote {
+            AuditSource::remote(self.node_id())
+        } else {
+            AuditSource::local()
+        };
+        self.record_audit(
+            fxg_db::audit::actions::PTY_SPAWN,
+            &source,
+            params.session_id.as_ref().map(|id| id.as_str()),
+            serde_json::json!({
+                "pty_id": opened.info.pty_id,
+                "path": path.to_string_lossy(),
+                "attached": opened.attached,
+            }),
+        )
+        .await;
+        Ok(fxg_api::PtyOpenOutcome {
+            pty_id: opened.info.pty_id,
+            path: opened.info.path.to_string_lossy().into_owned(),
+            attached: opened.attached,
+            cols: opened.info.cols,
+            rows: opened.info.rows,
+        })
+    }
+
+    /// Agent-managed MCP operation requested by the hub.
+    pub async fn agent_mcp_action(
+        &self,
+        node_id: &str,
+        agent_id: &str,
+        name: &str,
+        action: AgentMcpAction,
+    ) -> Result<AgentManagementSnapshot, NodeError> {
+        self.ensure_local_node(node_id)?;
+        let management = self
+            .session_manager()
+            .catalog()
+            .management(agent_id)
+            .ok_or_else(|| agent_management_unavailable(agent_id))?;
+        management
+            .mcp_action(name, action)
+            .await
+            .map_err(agent_error)?;
+        management.snapshot().await.map_err(agent_error)
+    }
+
+    /// Agent-managed MCP definition upsert requested by the hub.
+    pub async fn agent_mcp_upsert(
+        &self,
+        node_id: &str,
+        agent_id: &str,
+        name: &str,
+        definition: AgentMcpDefinition,
+    ) -> Result<AgentManagementSnapshot, NodeError> {
+        self.ensure_local_node(node_id)?;
+        let management = self
+            .session_manager()
+            .catalog()
+            .management(agent_id)
+            .ok_or_else(|| agent_management_unavailable(agent_id))?;
+        management
+            .upsert_mcp(name, &definition)
+            .await
+            .map_err(agent_error)?;
+        management.snapshot().await.map_err(agent_error)
+    }
+
+    /// Agent-managed MCP removal requested by the hub.
+    pub async fn agent_mcp_remove(
+        &self,
+        node_id: &str,
+        agent_id: &str,
+        name: &str,
+    ) -> Result<AgentManagementSnapshot, NodeError> {
+        self.ensure_local_node(node_id)?;
+        let management = self
+            .session_manager()
+            .catalog()
+            .management(agent_id)
+            .ok_or_else(|| agent_management_unavailable(agent_id))?;
+        management.remove_mcp(name).await.map_err(agent_error)?;
+        management.snapshot().await.map_err(agent_error)
+    }
+    /// Detaches a hub client from a PTY (output is retained for reattach).
+    pub fn pty_detach(&self, pty_id: &str) {
+        self.pty().detach(pty_id);
+    }
+}
+
+/// The agent does not expose native management operations.
+fn agent_management_unavailable(agent_id: &str) -> NodeError {
+    NodeError::InvalidState(format!(
+        "agent {agent_id} does not expose native management"
+    ))
+}
+
+impl DaemonState {
+    /// Builds the diagnostics payload returned to the hub
+    /// (`NodeRpcRequest::Diagnostics`).
+    pub async fn diagnostics_response(
+        &self,
+    ) -> Result<fxg_protocol::client_api::DiagnosticsResponse, NodeError> {
+        use fxg_protocol::common::{ComponentHealth, ComponentName, ComponentState, SystemStatus};
+        use fxg_protocol::util::now_ms;
+
+        let now = now_ms();
+        let mut components = Vec::new();
+        match self.db().health_check().await {
+            Ok(()) => {
+                components.push(ComponentHealth::ok(ComponentName::Db, now));
+                components.push(ComponentHealth::ok(ComponentName::Migrations, now));
+            }
+            Err(err) => {
+                let message = format!("database unavailable: {err}");
+                components.push(ComponentHealth::failed(
+                    ComponentName::Db,
+                    ComponentState::Error,
+                    &message,
+                    now,
+                ));
+                components.push(ComponentHealth::failed(
+                    ComponentName::Migrations,
+                    ComponentState::Error,
+                    message,
+                    now,
+                ));
+            }
+        }
+        components.push(ComponentHealth::ok(ComponentName::Http, now));
+        components.extend(self.role_health(now).await);
+        components.push(self.disk_health(now));
+
+        let agents = self
+            .session_manager()
+            .agent_diagnostics()
+            .into_iter()
+            .map(
+                |(agent_id, stderr_tail)| fxg_protocol::client_api::AgentDiagnostics {
+                    agent_id,
+                    stderr_tail,
+                },
+            )
+            .collect();
+
+        Ok(fxg_protocol::client_api::DiagnosticsResponse {
+            node_id: self.node_id().to_owned(),
+            generated_at: now,
+            agents,
+            node_log: Some(self.paths().log_path().to_string_lossy().into_owned()),
+            health: SystemStatus {
+                checked_at: now,
+                components,
+                counters: self.diagnostics_counters().snapshot(),
+            },
+        })
+    }
+
+    /// Node ⇔ hub link health as a component.
+    async fn role_health(&self, now: i64) -> Vec<fxg_protocol::common::ComponentHealth> {
+        use fxg_protocol::common::{ComponentHealth, ComponentName, ComponentState};
+
+        let link = self.hub_link();
+        let mut sync = match link.state {
+            fxg_protocol::client_api::HubLinkState::Standalone => ComponentHealth {
+                component: ComponentName::Sync,
+                state: ComponentState::NotMeasured,
+                message: Some("hub is not configured (local-only mode)".to_owned()),
+                last_ok_at: None,
+                last_error_at: None,
+            },
+            fxg_protocol::client_api::HubLinkState::Connected => {
+                ComponentHealth::ok(ComponentName::Sync, now)
+            }
+            fxg_protocol::client_api::HubLinkState::Connecting => ComponentHealth::failed(
+                ComponentName::Sync,
+                ComponentState::Degraded,
+                "connecting to the hub",
+                now,
+            ),
+            fxg_protocol::client_api::HubLinkState::Unauthorized => ComponentHealth::failed(
+                ComponentName::Sync,
+                ComponentState::Error,
+                link.message
+                    .clone()
+                    .unwrap_or_else(|| "the hub rejected the pairing token".to_owned()),
+                now,
+            ),
+            fxg_protocol::client_api::HubLinkState::Failed => ComponentHealth::failed(
+                ComponentName::Sync,
+                ComponentState::Error,
+                link.message
+                    .clone()
+                    .unwrap_or_else(|| "not connected to the hub".to_owned()),
+                now,
+            ),
+        };
+        if !matches!(
+            link.state,
+            fxg_protocol::client_api::HubLinkState::Standalone
+        ) {
+            match self.db().unsynced_event_count().await {
+                Ok(backlog) if backlog > 1000 => {
+                    sync = ComponentHealth::failed(
+                        ComponentName::Sync,
+                        ComponentState::Degraded,
+                        format!("{backlog} events are waiting in the outbox"),
+                        now,
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::debug!("failed to read the outbox backlog: {err}");
+                }
+            }
+        }
+        vec![sync]
+    }
+
+    /// Free-space check of the data directory.
+    fn disk_health(&self, now: i64) -> fxg_protocol::common::ComponentHealth {
+        use fxg_protocol::common::{ComponentHealth, ComponentName, ComponentState};
+
+        const DEGRADED: u64 = 1024 * 1024 * 1024;
+        const ERROR: u64 = 100 * 1024 * 1024;
+        let home = self.paths().data_dir();
+        match fs4::available_space(home) {
+            Ok(available) if available < ERROR => ComponentHealth::failed(
+                ComponentName::Disk,
+                ComponentState::Error,
+                format!("only {available} bytes are free in the data directory"),
+                now,
+            ),
+            Ok(available) if available < DEGRADED => ComponentHealth::failed(
+                ComponentName::Disk,
+                ComponentState::Degraded,
+                format!("only {available} bytes are free in the data directory"),
+                now,
+            ),
+            Ok(_) => ComponentHealth::ok(ComponentName::Disk, now),
+            Err(err) => ComponentHealth::failed(
+                ComponentName::Disk,
+                ComponentState::NotMeasured,
+                format!("failed to read free disk space: {err}"),
+                now,
+            ),
+        }
     }
 }
 

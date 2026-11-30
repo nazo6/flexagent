@@ -1881,6 +1881,7 @@ dependencies = [
  "base64 0.23.1",
  "dirs 7.0.0",
  "dunce",
+ "fs4",
  "futures-util",
  "fxg-agent",
  "fxg-api",
