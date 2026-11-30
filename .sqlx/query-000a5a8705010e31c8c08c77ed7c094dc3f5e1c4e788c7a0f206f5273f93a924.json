@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT session_id AS \"session_id!\",\n               project_id, node_id, local_path, git_branch,\n               is_worktree AS \"is_worktree: bool\",\n               agent_id, agent_session_id, parent_session_id AS \"parent_session_id: SessionId\",\n               title, status AS \"status: SessionStatus\", current_mode,\n               permission_policy AS \"permission_policy: PermissionPolicy\", usage_json,\n               last_node_seq, fork_scope AS \"fork_scope: ForkScope\", created_at, updated_at,\n               archived_at\n          FROM sessions\n         WHERE session_id = ? AND deleted_at IS NULL\n        ",
+  "query": "\n        SELECT s.session_id AS \"session_id!: SessionId\",\n               s.project_id AS \"project_id!: ProjectId\",\n               s.node_id AS \"node_id!: NodeId\",\n               s.local_path, s.git_branch,\n               s.is_worktree AS \"is_worktree: bool\",\n               s.agent_id, s.agent_session_id,\n               s.parent_session_id AS \"parent_session_id: SessionId\",\n               s.title, s.status AS \"status: SessionStatus\", s.current_mode,\n               s.permission_policy AS \"permission_policy: PermissionPolicy\", s.usage_json,\n               s.last_node_seq, s.fork_scope AS \"fork_scope: ForkScope\",\n               s.created_at, s.updated_at,\n               o.archived_at AS \"org_archived_at\", o.pinned_at AS \"org_pinned_at\"\n          FROM sessions s\n          LEFT JOIN session_organization o ON o.session_id = s.session_id\n         WHERE s.session_id = ? AND s.deleted_at IS NULL\n        ",
   "describe": {
     "columns": [
       {
-        "name": "session_id!",
+        "name": "session_id!: SessionId",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
@@ -15,7 +15,7 @@
         }
       },
       {
-        "name": "project_id",
+        "name": "project_id!: ProjectId",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
@@ -26,7 +26,7 @@
         }
       },
       {
-        "name": "node_id",
+        "name": "node_id!: NodeId",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
@@ -202,13 +202,24 @@
         }
       },
       {
-        "name": "archived_at",
+        "name": "org_archived_at",
         "ordinal": 18,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "sessions",
+            "table": "session_organization",
             "name": "archived_at"
+          }
+        }
+      },
+      {
+        "name": "org_pinned_at",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_organization",
+            "name": "pinned_at"
           }
         }
       }
@@ -235,8 +246,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "7d6449ea0ce3a8b6f328df75c8f2eac035c556cc228c1a9abeecb5f0504797da"
+  "hash": "000a5a8705010e31c8c08c77ed7c094dc3f5e1c4e788c7a0f206f5273f93a924"
 }

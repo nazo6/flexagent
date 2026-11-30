@@ -31,11 +31,11 @@
 )]
 
 use fxg_protocol::common::{
-    AuditAction, AuditLogEntry, ConfigOptionInfo, ElicitationMode, ElicitationRequestEntry,
-    ElicitationRequestStatus, EventType, ForkScope, NodeLifecycleStatus, NodeSummary,
-    PermissionPolicy, PermissionRequestEntry, PermissionRequestStatus, ProjectBindingSummary,
-    ProjectSummary, ResolvedBy, SearchHit, SessionCursor, SessionStatus, SessionSummary,
-    SessionUsage,
+    ArchiveState, AuditAction, AuditLogEntry, ConfigOptionInfo, ElicitationMode,
+    ElicitationRequestEntry, ElicitationRequestStatus, EventType, ForkScope, NodeLifecycleStatus,
+    NodeSummary, PermissionPolicy, PermissionRequestEntry, PermissionRequestStatus,
+    ProjectBindingSummary, ProjectSummary, ResolvedBy, SearchHit, SessionCursor, SessionStatus,
+    SessionSummary, SessionUsage,
 };
 use fxg_protocol::events::SessionEventBatch;
 use fxg_protocol::node_hub::SessionSyncState;
@@ -53,13 +53,20 @@ pub struct SessionFilter {
     pub project_id: Option<ProjectId>,
     /// Filter by node ID
     pub node_id: Option<NodeId>,
+    /// Filter by agent ID (all agents if `None`)
+    pub agent_id: Option<String>,
     /// Filter by session status (all statuses if empty)
     pub statuses: Vec<SessionStatus>,
-    /// Whether to include archived sessions (default `false` = excluded)
-    pub include_archived: bool,
-    /// Maximum number of results
+    /// Which archive states to include (default: active only)
+    pub archive_state: ArchiveState,
+    /// Free-text metadata search (`title` / project / path / branch / agent),
+    /// case-insensitive substring match
+    pub query: Option<String>,
+    /// Maximum number of results across all projects
     pub limit: Option<u32>,
-    /// Return only sessions strictly older than this keyset cursor
+    /// Per-project cap applied with a window function (`project_id` unset only)
+    pub per_project_limit: Option<u32>,
+    /// Return only sessions after this keyset cursor
     pub cursor: Option<SessionCursor>,
 }
 
@@ -118,11 +125,12 @@ pub async fn find_session_by_agent_session(
 ) -> Result<Option<String>, DbError> {
     let session_id = sqlx::query_scalar!(
         r#"
-        SELECT session_id AS "session_id!"
-          FROM sessions
-         WHERE agent_id = ? AND agent_session_id = ?
-           AND deleted_at IS NULL AND archived_at IS NULL
-         ORDER BY updated_at DESC
+        SELECT s.session_id AS "session_id!"
+          FROM sessions s
+          LEFT JOIN session_organization o ON o.session_id = s.session_id
+         WHERE s.agent_id = ? AND s.agent_session_id = ?
+           AND s.deleted_at IS NULL AND o.archived_at IS NULL
+         ORDER BY s.updated_at DESC
          LIMIT 1
         "#,
         agent_id,
@@ -134,15 +142,19 @@ pub async fn find_session_by_agent_session(
 }
 
 /// Column list of `SessionRow` (kept in sync with its fields).
-const SESSION_ROW_COLUMNS: &str = "session_id, project_id, node_id, local_path, git_branch, \
-     is_worktree, agent_id, agent_session_id, parent_session_id, title, status, \
-     current_mode, permission_policy, usage_json, last_node_seq, fork_scope, \
-     created_at, updated_at, archived_at";
+///
+/// `archive_state` columns come from the `session_organization` join, prefixed
+/// so they cannot collide with `sessions` columns.
+const SESSION_ROW_COLUMNS: &str = "s.session_id, s.project_id, s.node_id, s.local_path, \
+     s.git_branch, s.is_worktree, s.agent_id, s.agent_session_id, s.parent_session_id, \
+     s.title, s.status, s.current_mode, s.permission_policy, s.usage_json, \
+     s.last_node_seq, s.fork_scope, s.created_at, s.updated_at, \
+     o.archived_at AS org_archived_at, o.pinned_at AS org_pinned_at";
 
 /// Retrieves the session list (descending by update time).
 ///
 /// Deleted (tombstone) sessions are always excluded. Archived sessions are excluded when
-/// [`SessionFilter::include_archived`] is `false`.
+/// [`SessionFilter::archive_state`] excludes them.
 ///
 /// Without [`SessionFilter::limit`] this reads every matching row; callers that only need
 /// identifiers or counts should use the dedicated lightweight queries instead.
@@ -155,9 +167,14 @@ pub async fn list_sessions(
 
 /// Retrieves one keyset-paginated page of the session list.
 ///
-/// Ordering is `updated_at` descending, then `session_id` ascending. The
-/// filter's [`SessionFilter::cursor`] is the last entry of the previous page;
-/// [`SessionPage::has_more`] tells the caller whether another page exists.
+/// Ordering depends on [`SessionFilter::archive_state`]:
+///
+/// - `active` / `all`: pinned first, then `updated_at` descending
+/// - `archived`: `archived_at` descending
+///
+/// The filter's [`SessionFilter::cursor`] is the position of the last entry of
+/// the previous page; [`SessionPage::has_more`] tells the caller whether
+/// another page exists.
 pub async fn list_session_page(
     pool: &SqlitePool,
     filter: &SessionFilter,
@@ -165,32 +182,82 @@ pub async fn list_session_page(
     fetch_session_page(pool, filter, true).await
 }
 
+/// SQL expression of the keyset sort key (matches [`SessionCursor::sort_key`]).
+fn session_sort_key(filter: &SessionFilter) -> &'static str {
+    if filter.archive_state == ArchiveState::Archived {
+        "o.archived_at"
+    } else {
+        "CASE WHEN o.pinned_at IS NOT NULL THEN o.pinned_at ELSE s.updated_at END"
+    }
+}
+
 async fn fetch_session_page(
     pool: &SqlitePool,
     filter: &SessionFilter,
     with_project_cursors: bool,
 ) -> Result<SessionPage, DbError> {
+    // Per-project paging uses a window function so one request returns the first
+    // N sessions of *every* project (a busy project can no longer fill the
+    // global limit and push the others off the first page).
+    let per_project_limit = filter
+        .per_project_limit
+        .filter(|_| filter.project_id.is_none());
+    let archived_order = filter.archive_state == ArchiveState::Archived;
+
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT ");
-    builder.push(SESSION_ROW_COLUMNS);
-    builder.push(" FROM sessions");
-    push_session_filters(&mut builder, filter);
-    builder.push(" ORDER BY updated_at DESC, session_id ASC");
-    if let Some(limit) = filter.limit {
-        // One extra row distinguishes "exactly at the limit" from "more rows exist".
-        builder.push(" LIMIT ").push_bind(i64::from(limit) + 1);
+    if per_project_limit.is_some() {
+        builder.push("* FROM (SELECT ");
     }
+    builder.push(SESSION_ROW_COLUMNS);
+    if per_project_limit.is_some() {
+        // The outer query needs the sort key and the rank as named columns.
+        builder.push(
+            ", CASE WHEN o.pinned_at IS NOT NULL THEN 1 ELSE 0 END AS is_pinned \
+             , o.archived_at AS ranked_archived_at \
+             , ROW_NUMBER() OVER (PARTITION BY s.project_id ORDER BY ",
+        );
+        push_order_terms(&mut builder, archived_order);
+        builder.push(") AS project_rank");
+    }
+    builder
+        .push(" FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id");
+    push_session_filters(&mut builder, filter);
+    if per_project_limit.is_some() {
+        builder
+            .push(") ranked WHERE ranked.project_rank <= ")
+            .push_bind(i64::from(per_project_limit.unwrap_or(1)));
+        // The inner window ordering already picked the first N per project; the
+        // outer sort restores the global order for display.
+        if archived_order {
+            builder.push(" ORDER BY ranked.ranked_archived_at DESC, ranked.session_id ASC");
+        } else {
+            builder.push(
+                " ORDER BY ranked.is_pinned DESC, ranked.updated_at DESC, ranked.session_id ASC",
+            );
+        }
+    } else {
+        push_session_order(&mut builder, filter);
+    }
+    limit_push(&mut builder, filter.limit, per_project_limit.is_some());
+
     let mut rows = builder
         .build_query_as::<SessionRow>()
         .fetch_all(pool)
         .await?;
-
     let limit = filter
         .limit
         .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX));
-    let has_more = limit.is_some_and(|limit| rows.len() > limit);
+    let has_more = if per_project_limit.is_some() {
+        // The per-project window already bounds the result; `has_more` reflects
+        // whether the global limit cut anything.
+        false
+    } else {
+        limit.is_some_and(|limit| rows.len() > limit)
+    };
     if let Some(limit) = limit {
         rows.truncate(limit);
     }
+
     let sessions = rows
         .into_iter()
         .map(SessionRow::into_summary)
@@ -208,15 +275,44 @@ async fn fetch_session_page(
     })
 }
 
+/// Appends `filter.limit` with the one-row `has_more` look-ahead.
+fn limit_push(builder: &mut QueryBuilder<Sqlite>, limit: Option<u32>, _ranked: bool) {
+    if let Some(limit) = limit {
+        builder.push(" LIMIT ").push_bind(i64::from(limit) + 1);
+    }
+}
+
+/// Appends the `ORDER BY` terms of the current ordering (without `ORDER BY`).
+fn push_order_terms(builder: &mut QueryBuilder<Sqlite>, archived: bool) {
+    if archived {
+        builder.push("o.archived_at DESC, s.session_id ASC");
+    } else {
+        builder.push("(o.pinned_at IS NOT NULL) DESC, s.updated_at DESC, s.session_id ASC");
+    }
+}
+
+/// Cursor of one entry, matching the current ordering.
+fn cursor_of(filter: &SessionFilter, session: &SessionSummary) -> SessionCursor {
+    let pinned = session.pinned_at.is_some();
+    let sort_key = if filter.archive_state == ArchiveState::Archived {
+        session.archived_at.unwrap_or(session.updated_at)
+    } else if let Some(pinned_at) = session.pinned_at {
+        pinned_at
+    } else {
+        session.updated_at
+    };
+    SessionCursor {
+        sort_key,
+        pinned,
+        session_id: session.session_id.clone(),
+    }
+}
+
 /// Computes the per-project continuation of one page.
 ///
 /// A project present in `sessions` gets an entry. Its `next_cursor` is the last
 /// session of that project in the page when the project has an older matching
-/// session, and `None` when it is fully loaded. When the page already contains
-/// every matching session (`has_more = false`), no project can have an older
-/// session and the probes are skipped. Otherwise the check is one indexed
-/// `EXISTS` probe per project (at most the page size), so the result is exact
-/// without scanning the rest of the session table.
+/// session, and `None` when it is fully loaded.
 async fn project_cursors(
     pool: &SqlitePool,
     filter: &SessionFilter,
@@ -237,17 +333,17 @@ async fn project_cursors(
             .rev()
             .find(|session| &session.project_id == project_id)
             .expect("project is present in the page");
-        let last_cursor = SessionCursor {
-            updated_at: last.updated_at,
-            session_id: last.session_id.clone(),
-        };
+        let last_cursor = cursor_of(filter, last);
 
         let has_older = if has_more {
             let mut probe = filter.clone();
             probe.project_id = Some(project_id.clone());
             probe.cursor = Some(last_cursor.clone());
             probe.limit = None;
-            let mut builder = QueryBuilder::<Sqlite>::new("SELECT 1 FROM sessions");
+            probe.per_project_limit = None;
+            let mut builder = QueryBuilder::<Sqlite>::new(
+                "SELECT 1 FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",
+            );
             push_session_filters(&mut builder, &probe);
             builder.push(" LIMIT 1");
             builder
@@ -267,41 +363,110 @@ async fn project_cursors(
     Ok(cursors)
 }
 
+/// Appends the `ORDER BY` of the current ordering.
+fn push_session_order(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilter) {
+    builder.push(" ORDER BY ");
+    push_order_terms(builder, filter.archive_state == ArchiveState::Archived);
+}
+
+/// Appends the keyset cursor predicate for the current ordering.
+///
+/// The ordering is `(pinned DESC, sort_key DESC, session_id ASC)` for
+/// `active` / `all`, and `(archived_at DESC, session_id ASC)` for `archived`, so
+/// "after the cursor" is written out explicitly instead of relying on a
+/// row-value comparison with mixed directions.
+fn push_session_cursor(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilter) {
+    let Some(cursor) = filter.cursor.as_ref() else {
+        return;
+    };
+    let sort_key = session_sort_key(filter);
+    // `(sort_key, session_id)` strictly after the cursor in list order.
+    let after_sort_key = |builder: &mut QueryBuilder<Sqlite>| {
+        builder
+            .push("(")
+            .push(sort_key)
+            .push(" < ")
+            .push_bind(cursor.sort_key)
+            .push(" OR (")
+            .push(sort_key)
+            .push(" = ")
+            .push_bind(cursor.sort_key)
+            .push(" AND s.session_id > ")
+            .push_bind(cursor.session_id.as_str())
+            .push("))");
+    };
+
+    if filter.archive_state == ArchiveState::Archived {
+        builder.push(" AND ");
+        after_sort_key(builder);
+        return;
+    }
+
+    let pinned = i64::from(cursor.pinned);
+    builder
+        .push(" AND ((CASE WHEN o.pinned_at IS NOT NULL THEN 1 ELSE 0 END) < ")
+        .push_bind(pinned)
+        .push(" OR ((CASE WHEN o.pinned_at IS NOT NULL THEN 1 ELSE 0 END) = ")
+        .push_bind(pinned)
+        .push(" AND ");
+    after_sort_key(builder);
+    builder.push("))");
+}
+
 /// Appends the `WHERE` conditions of `filter` to a session query.
 ///
 /// Every session-list query shares this clause so the SQL push-down stays
 /// consistent (and index-friendly) across the page, count and column queries.
+/// The query must join `session_organization` as `o`.
 fn push_session_filters(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilter) {
-    builder.push(" WHERE deleted_at IS NULL");
+    builder.push(" WHERE s.deleted_at IS NULL");
+    match filter.archive_state {
+        ArchiveState::Active => builder.push(" AND o.archived_at IS NULL"),
+        ArchiveState::Archived => builder.push(" AND o.archived_at IS NOT NULL"),
+        ArchiveState::All => builder,
+    };
     if let Some(project_id) = filter.project_id.as_ref() {
         builder
-            .push(" AND project_id = ")
+            .push(" AND s.project_id = ")
             .push_bind(project_id.as_str());
     }
     if let Some(node_id) = filter.node_id.as_ref() {
-        builder.push(" AND node_id = ").push_bind(node_id.as_str());
+        builder
+            .push(" AND s.node_id = ")
+            .push_bind(node_id.as_str());
     }
-    if !filter.include_archived {
-        builder.push(" AND archived_at IS NULL");
+    if let Some(agent_id) = filter.agent_id.as_deref() {
+        builder.push(" AND s.agent_id = ").push_bind(agent_id);
+    }
+    if let Some(query) = filter
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+    {
+        let pattern = format!("%{}%", escape_like_pattern(query));
+        builder
+            .push(" AND (s.title LIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '\\' OR s.project_id LIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '\\' OR s.local_path LIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '\\' OR COALESCE(s.git_branch, '') LIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '\\' OR s.agent_id LIKE ")
+            .push_bind(pattern)
+            .push(" ESCAPE '\\')");
     }
     if !filter.statuses.is_empty() {
-        builder.push(" AND status IN (");
+        builder.push(" AND s.status IN (");
         let mut statuses = builder.separated(", ");
         for status in &filter.statuses {
             statuses.push_bind(status.as_str());
         }
         statuses.push_unseparated(")");
     }
-    if let Some(cursor) = filter.cursor.as_ref() {
-        builder
-            .push(" AND (updated_at < ")
-            .push_bind(cursor.updated_at)
-            .push(" OR (updated_at = ")
-            .push_bind(cursor.updated_at)
-            .push(" AND session_id > ")
-            .push_bind(cursor.session_id.as_str())
-            .push("))");
-    }
+    push_session_cursor(builder, filter);
 }
 
 /// Appends `filter.limit` as a plain `LIMIT` (no `has_more` look-ahead).
@@ -316,7 +481,9 @@ fn push_limit(builder: &mut QueryBuilder<Sqlite>, limit: Option<u32>) {
 /// Used by callers that only need a number (the tray's active-session badge)
 /// instead of loading every summary.
 pub async fn count_sessions(pool: &SqlitePool, filter: &SessionFilter) -> Result<u64, DbError> {
-    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM sessions");
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(*) FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",
+    );
     push_session_filters(&mut builder, filter);
     let count = builder.build_query_scalar::<i64>().fetch_one(pool).await?;
     u64::try_from(count)
@@ -331,7 +498,9 @@ pub async fn list_session_ids(
     pool: &SqlitePool,
     filter: &SessionFilter,
 ) -> Result<Vec<SessionId>, DbError> {
-    let mut builder = QueryBuilder::<Sqlite>::new("SELECT session_id FROM sessions");
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT s.session_id FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",
+    );
     push_session_filters(&mut builder, filter);
     push_limit(&mut builder, filter.limit);
     Ok(builder
@@ -348,8 +517,9 @@ pub async fn list_session_sync_states(
     pool: &SqlitePool,
     filter: &SessionFilter,
 ) -> Result<Vec<SessionSyncState>, DbError> {
-    let mut builder =
-        QueryBuilder::<Sqlite>::new("SELECT session_id, project_id, last_node_seq FROM sessions");
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT s.session_id, s.project_id, s.last_node_seq FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",
+    );
     push_session_filters(&mut builder, filter);
     push_limit(&mut builder, filter.limit);
     let rows = builder
@@ -376,7 +546,9 @@ pub async fn list_session_local_paths(
     pool: &SqlitePool,
     filter: &SessionFilter,
 ) -> Result<Vec<String>, DbError> {
-    let mut builder = QueryBuilder::<Sqlite>::new("SELECT local_path FROM sessions");
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT s.local_path FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",
+    );
     push_session_filters(&mut builder, filter);
     push_limit(&mut builder, filter.limit);
     Ok(builder
@@ -393,12 +565,14 @@ pub async fn list_agent_session_bindings(
 ) -> Result<Vec<AgentSessionBinding>, DbError> {
     let rows = sqlx::query!(
         r#"
-        SELECT agent_id, agent_session_id AS "agent_session_id!",
-               session_id AS "session_id!: SessionId", title,
-               status AS "status: SessionStatus", updated_at
-          FROM sessions
-         WHERE deleted_at IS NULL AND archived_at IS NULL
-           AND agent_session_id IS NOT NULL
+        SELECT s.agent_id, s.agent_session_id AS "agent_session_id!",
+               s.session_id AS "session_id!: SessionId", s.title,
+               s.status AS "status: SessionStatus", s.updated_at
+          FROM sessions s
+          LEFT JOIN session_organization o ON o.session_id = s.session_id
+         WHERE s.deleted_at IS NULL
+           AND o.archived_at IS NULL
+           AND s.agent_session_id IS NOT NULL
         "#,
     )
     .fetch_all(pool)
@@ -424,16 +598,21 @@ pub async fn get_session(
     let row = sqlx::query_as!(
         SessionRow,
         r#"
-        SELECT session_id AS "session_id!",
-               project_id, node_id, local_path, git_branch,
-               is_worktree AS "is_worktree: bool",
-               agent_id, agent_session_id, parent_session_id AS "parent_session_id: SessionId",
-               title, status AS "status: SessionStatus", current_mode,
-               permission_policy AS "permission_policy: PermissionPolicy", usage_json,
-               last_node_seq, fork_scope AS "fork_scope: ForkScope", created_at, updated_at,
-               archived_at
-          FROM sessions
-         WHERE session_id = ? AND deleted_at IS NULL
+        SELECT s.session_id AS "session_id!: SessionId",
+               s.project_id AS "project_id!: ProjectId",
+               s.node_id AS "node_id!: NodeId",
+               s.local_path, s.git_branch,
+               s.is_worktree AS "is_worktree: bool",
+               s.agent_id, s.agent_session_id,
+               s.parent_session_id AS "parent_session_id: SessionId",
+               s.title, s.status AS "status: SessionStatus", s.current_mode,
+               s.permission_policy AS "permission_policy: PermissionPolicy", s.usage_json,
+               s.last_node_seq, s.fork_scope AS "fork_scope: ForkScope",
+               s.created_at, s.updated_at,
+               o.archived_at AS "org_archived_at", o.pinned_at AS "org_pinned_at"
+          FROM sessions s
+          LEFT JOIN session_organization o ON o.session_id = s.session_id
+         WHERE s.session_id = ? AND s.deleted_at IS NULL
         "#,
         session_id,
     )
@@ -708,7 +887,23 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      FROM sessions s
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
-               ) AS "has_sessions!: bool"
+               ) AS "has_sessions!: bool",
+               (
+                   SELECT COUNT(*)
+                     FROM sessions s
+                     LEFT JOIN session_organization o ON o.session_id = s.session_id
+                    WHERE s.project_id = projects.project_id
+                      AND s.deleted_at IS NULL
+                      AND o.archived_at IS NULL
+               ) AS "active_session_count!: i64",
+               (
+                   SELECT COUNT(*)
+                     FROM sessions s
+                     JOIN session_organization o ON o.session_id = s.session_id
+                    WHERE s.project_id = projects.project_id
+                      AND s.deleted_at IS NULL
+                      AND o.archived_at IS NOT NULL
+               ) AS "archived_session_count!: i64"
           FROM projects
          ORDER BY updated_at DESC
         "#,
@@ -743,6 +938,8 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
             created_at: row.created_at,
             updated_at: row.updated_at,
             has_sessions: row.has_sessions,
+            active_session_count: u32::try_from(row.active_session_count).unwrap_or(u32::MAX),
+            archived_session_count: u32::try_from(row.archived_session_count).unwrap_or(u32::MAX),
             bindings: Vec::new(),
         })
         .collect();
@@ -1121,7 +1318,8 @@ struct SessionRow {
     fork_scope: ForkScope,
     created_at: i64,
     updated_at: i64,
-    archived_at: Option<i64>,
+    org_archived_at: Option<i64>,
+    org_pinned_at: Option<i64>,
 }
 
 impl SessionRow {
@@ -1151,7 +1349,8 @@ impl SessionRow {
             fork_scope: self.fork_scope,
             created_at: self.created_at,
             updated_at: self.updated_at,
-            archived_at: self.archived_at,
+            archived_at: self.org_archived_at,
+            pinned_at: self.org_pinned_at,
         })
     }
 }
@@ -1172,6 +1371,8 @@ struct ProjectRow {
     created_at: i64,
     updated_at: i64,
     has_sessions: bool,
+    active_session_count: i64,
+    archived_session_count: i64,
 }
 
 struct BindingRow {

@@ -14,10 +14,10 @@ use fxg_db::{
     SessionFilter,
 };
 use fxg_protocol::common::{
-    ClientSource, CommandInfo, ElicitationAction, ElicitationMode, ElicitationRequestStatus,
-    EventType, ForkScope, ModeInfo, PermissionOption, PermissionOptionKind,
-    PermissionRequestStatus, PlanEntry, PlanEntryStatus, ResolvedBy, SessionCursor, SessionStatus,
-    UsageCost,
+    ArchiveState, ClientSource, CommandInfo, ElicitationAction, ElicitationMode,
+    ElicitationRequestStatus, EventType, ForkScope, ModeInfo, PermissionOption,
+    PermissionOptionKind, PermissionRequestStatus, PlanEntry, PlanEntryStatus, ResolvedBy,
+    SessionCursor, SessionStatus, UsageCost,
 };
 use fxg_protocol::events::{SessionEventEnvelope, UnifiedEventPayload};
 use fxg_protocol::util::{now_ms, uuid_v7};
@@ -1428,7 +1428,8 @@ async fn session_list_keyset_pagination() {
 
     let last = first.sessions.last().expect("last session");
     let cursor = SessionCursor {
-        updated_at: last.updated_at,
+        sort_key: last.updated_at,
+        pinned: false,
         session_id: last.session_id.clone(),
     };
     let second = fixture
@@ -1451,7 +1452,8 @@ async fn session_list_keyset_pagination() {
         .list_session_page(&SessionFilter {
             limit: Some(2),
             cursor: Some(SessionCursor {
-                updated_at: last.updated_at,
+                sort_key: last.updated_at,
+                pinned: false,
                 session_id: last.session_id.clone(),
             }),
             ..SessionFilter::default()
@@ -1743,16 +1745,23 @@ async fn lightweight_session_queries_match_the_session_list() {
                     error_message: None,
                 },
             },
-            SessionEventEnvelope {
-                event_id: fxg_protocol::EventId::from(uuid_v7()),
-                session_id: archived_session.clone(),
-                node_seq: 3,
-                created_at: 2_200,
-                payload: UnifiedEventPayload::SessionArchived { archived: true },
-            },
         ])
         .await
         .expect("append");
+
+    // Archiving is organization metadata, not an event: set it through the
+    // organization table the hub writes.
+    fixture
+        .db
+        .update_session_organization(
+            &archived_session,
+            &fxg_protocol::client_api::UpdateSessionOrganizationRequest {
+                archived: Some(true),
+                pinned: None,
+            },
+        )
+        .await
+        .expect("archive");
 
     // The default list hides the archived session.
     assert_eq!(
@@ -1767,12 +1776,23 @@ async fn lightweight_session_queries_match_the_session_list() {
         fixture
             .db
             .count_sessions(&SessionFilter {
-                include_archived: true,
+                archive_state: ArchiveState::All,
                 ..SessionFilter::default()
             })
             .await
             .expect("count archived"),
         2
+    );
+    assert_eq!(
+        fixture
+            .db
+            .count_sessions(&SessionFilter {
+                archive_state: ArchiveState::Archived,
+                ..SessionFilter::default()
+            })
+            .await
+            .expect("count archived only"),
+        1
     );
     assert_eq!(
         fixture
@@ -1789,7 +1809,7 @@ async fn lightweight_session_queries_match_the_session_list() {
     let ids = fixture
         .db
         .list_session_ids(&SessionFilter {
-            include_archived: true,
+            archive_state: ArchiveState::All,
             ..SessionFilter::default()
         })
         .await
@@ -1799,7 +1819,7 @@ async fn lightweight_session_queries_match_the_session_list() {
     let sync_states = fixture
         .db
         .list_session_sync_states(&SessionFilter {
-            include_archived: true,
+            archive_state: ArchiveState::All,
             limit: Some(1),
             ..SessionFilter::default()
         })
@@ -1812,7 +1832,7 @@ async fn lightweight_session_queries_match_the_session_list() {
         .db
         .list_session_local_paths(&SessionFilter {
             node_id: Some(NODE_ID.into()),
-            include_archived: true,
+            archive_state: ArchiveState::All,
             ..SessionFilter::default()
         })
         .await
@@ -2327,24 +2347,38 @@ async fn non_persistable_events_are_rejected_on_batch_append() {
 }
 
 #[tokio::test]
-async fn session_archiving_hides_from_default_list_and_is_reversible() {
+async fn session_organization_hides_from_default_list_and_is_reversible() {
     let mut fixture = Fixture::new(Role::Node).await;
     fixture.seed_typical_stream().await;
+    let events_before = count_events(&fixture.db, &fixture.session_id).await;
 
-    let archived = fixture.event(UnifiedEventPayload::SessionArchived { archived: true });
-    fixture.db.append_event(&archived).await.expect("archive");
+    let archived = fixture
+        .db
+        .update_session_organization(
+            &SessionId::from(fixture.session_id.as_str()),
+            &fxg_protocol::client_api::UpdateSessionOrganizationRequest {
+                archived: Some(true),
+                pinned: None,
+            },
+        )
+        .await
+        .expect("archive");
+    let archived_at = archived.archived_at.expect("archive time");
 
-    // The event log is retained (archiving is a reversible visibility flag)
-    assert_eq!(count_events(&fixture.db, &fixture.session_id).await, 9);
+    // Organization metadata is not an event: the log is untouched.
+    assert_eq!(
+        count_events(&fixture.db, &fixture.session_id).await,
+        events_before
+    );
     let summary = fixture
         .db
         .get_session(&fixture.session_id)
         .await
         .expect("get")
         .expect("exists");
-    assert_eq!(summary.archived_at, Some(archived.created_at));
+    assert_eq!(summary.archived_at, Some(archived_at));
 
-    // Excluded from the default list but retrievable with `include_archived`
+    // Excluded from the default list, included by `archive_state`.
     assert!(
         fixture
             .db
@@ -2353,18 +2387,18 @@ async fn session_archiving_hides_from_default_list_and_is_reversible() {
             .expect("default list")
             .is_empty()
     );
-    let with_archived = fixture
+    let archived_only = fixture
         .db
         .list_sessions(&SessionFilter {
-            include_archived: true,
+            archive_state: ArchiveState::Archived,
             ..SessionFilter::default()
         })
         .await
-        .expect("list with archived");
-    assert_eq!(with_archived.len(), 1);
-    assert_eq!(with_archived[0].archived_at, Some(archived.created_at));
+        .expect("list archived");
+    assert_eq!(archived_only.len(), 1);
+    assert_eq!(archived_only[0].archived_at, Some(archived_at));
 
-    // Archive state is preserved through a full rebuild (event-derived projection)
+    // A full projection rebuild does not touch organization metadata.
     fixture.db.rebuild_projections().await.expect("rebuild");
     let rebuilt = fixture
         .db
@@ -2372,11 +2406,20 @@ async fn session_archiving_hides_from_default_list_and_is_reversible() {
         .await
         .expect("get rebuilt")
         .expect("exists");
-    assert_eq!(rebuilt.archived_at, Some(archived.created_at));
+    assert_eq!(rebuilt.archived_at, Some(archived_at));
 
-    // Can be restored
-    let restored = fixture.event(UnifiedEventPayload::SessionArchived { archived: false });
-    fixture.db.append_event(&restored).await.expect("unarchive");
+    // Can be restored.
+    fixture
+        .db
+        .update_session_organization(
+            &SessionId::from(fixture.session_id.as_str()),
+            &fxg_protocol::client_api::UpdateSessionOrganizationRequest {
+                archived: Some(false),
+                pinned: None,
+            },
+        )
+        .await
+        .expect("unarchive");
     let summary = fixture
         .db
         .get_session(&fixture.session_id)
@@ -2393,6 +2436,34 @@ async fn session_archiving_hides_from_default_list_and_is_reversible() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn deleted_session_drops_its_organization_row() {
+    let mut fixture = Fixture::new(Role::Node).await;
+    fixture.seed_typical_stream().await;
+    fixture
+        .db
+        .update_session_organization(
+            &SessionId::from(fixture.session_id.as_str()),
+            &fxg_protocol::client_api::UpdateSessionOrganizationRequest {
+                archived: None,
+                pinned: Some(true),
+            },
+        )
+        .await
+        .expect("pin");
+
+    let deleted = fixture.event(UnifiedEventPayload::SessionDeleted {});
+    fixture.db.append_event(&deleted).await.expect("delete");
+
+    let (archived_at, pinned_at) = fixture
+        .db
+        .session_organization(&SessionId::from(fixture.session_id.as_str()))
+        .await
+        .expect("organization");
+    assert_eq!(archived_at, None);
+    assert_eq!(pinned_at, None);
 }
 
 #[tokio::test]
@@ -2432,7 +2503,7 @@ async fn session_deletion_purges_content_and_keeps_tombstone() {
         fixture
             .db
             .list_sessions(&SessionFilter {
-                include_archived: true,
+                archive_state: ArchiveState::All,
                 ..SessionFilter::default()
             })
             .await
@@ -2529,4 +2600,170 @@ async fn custom_agent_capabilities_roundtrip() {
         .expect("rewrite capabilities");
     let agents = db.custom_agents().await.expect("agents");
     assert!(agents["mine"].capabilities.subagents);
+}
+
+#[tokio::test]
+async fn pinned_sessions_sort_first_and_per_project_limit_keeps_every_project() {
+    let fixture = Fixture::new(Role::Node).await;
+    // Three sessions in project A and one in project B; the oldest A session is
+    // pinned so it must lead the list even though it is stale.
+    let mut events = Vec::new();
+    let ids: Vec<SessionId> = (0..4).map(|_| SessionId::from(uuid_v7())).collect();
+    for (index, session_id) in ids.iter().enumerate() {
+        let project = if index < 3 {
+            PROJECT_ID
+        } else {
+            "other.example/project-b"
+        };
+        events.push(SessionEventEnvelope {
+            event_id: fxg_protocol::EventId::from(uuid_v7()),
+            session_id: session_id.clone(),
+            node_seq: 1,
+            created_at: 1_000 + index as i64,
+            payload: UnifiedEventPayload::SessionCreated {
+                node_id: NODE_ID.into(),
+                project_id: project.into(),
+                project_name: "p".to_owned(),
+                local_path: format!("/tmp/{index}"),
+                git_branch: None,
+                is_worktree: false,
+                agent_id: "opencode".to_owned(),
+                parent_session_id: None,
+                title: format!("session {index}"),
+            },
+        });
+    }
+    fixture.db.append_events(&events).await.expect("append");
+    fixture
+        .db
+        .update_session_organization(
+            &ids[0],
+            &fxg_protocol::client_api::UpdateSessionOrganizationRequest {
+                archived: None,
+                pinned: Some(true),
+            },
+        )
+        .await
+        .expect("pin");
+
+    // Pinned first, then newest update first.
+    let ordered = fixture
+        .db
+        .list_sessions(&SessionFilter::default())
+        .await
+        .expect("list");
+    assert_eq!(ordered[0].session_id, ids[0], "pinned session leads");
+    assert_eq!(ordered[1].session_id, ids[3]);
+    assert_eq!(ordered[2].session_id, ids[2]);
+
+    // Keyset paging across the pinned boundary returns the rest exactly once.
+    let first_page = fixture
+        .db
+        .list_session_page(&SessionFilter {
+            limit: Some(2),
+            ..SessionFilter::default()
+        })
+        .await
+        .expect("page 1");
+    assert_eq!(first_page.sessions.len(), 2);
+    assert!(first_page.has_more);
+    let last = first_page.sessions.last().expect("last");
+    let cursor = SessionCursor {
+        sort_key: if last.pinned_at.is_some() {
+            last.pinned_at.expect("pinned")
+        } else {
+            last.updated_at
+        },
+        pinned: last.pinned_at.is_some(),
+        session_id: last.session_id.clone(),
+    };
+    let second_page = fixture
+        .db
+        .list_session_page(&SessionFilter {
+            limit: Some(2),
+            cursor: Some(SessionCursor::decode(&cursor.encode()).expect("decode")),
+            ..SessionFilter::default()
+        })
+        .await
+        .expect("page 2");
+    assert_eq!(second_page.sessions.len(), 2);
+    assert!(!second_page.has_more);
+    let mut ids_seen: Vec<SessionId> = first_page
+        .sessions
+        .iter()
+        .chain(second_page.sessions.iter())
+        .map(|session| session.session_id.clone())
+        .collect();
+    ids_seen.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    let mut expected = ids.clone();
+    expected.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    assert_eq!(ids_seen, expected);
+
+    // Per-project limit: 2 per project, so project B (1 session) still shows up.
+    let per_project = fixture
+        .db
+        .list_session_page(&SessionFilter {
+            per_project_limit: Some(2),
+            limit: Some(10),
+            ..SessionFilter::default()
+        })
+        .await
+        .expect("per project");
+    let project_b: Vec<_> = per_project
+        .sessions
+        .iter()
+        .filter(|session| session.project_id.as_str() == "other.example/project-b")
+        .collect();
+    assert_eq!(project_b.len(), 1);
+    let project_a = per_project
+        .sessions
+        .iter()
+        .filter(|session| session.project_id.as_str() == PROJECT_ID)
+        .count();
+    assert_eq!(project_a, 2, "project A is capped at the per-project limit");
+}
+
+#[tokio::test]
+async fn session_search_matches_metadata() {
+    let mut fixture = Fixture::new(Role::Node).await;
+    fixture.seed_typical_stream().await;
+    fixture
+        .db
+        .update_session_organization(
+            &SessionId::from(fixture.session_id.as_str()),
+            &fxg_protocol::client_api::UpdateSessionOrganizationRequest {
+                archived: None,
+                pinned: Some(true),
+            },
+        )
+        .await
+        .expect("pin");
+
+    for (query, expected) in [
+        ("authentication", 1),
+        ("/home/nazo/src/flexagent", 1),
+        ("opencode", 1),
+        ("nomatch", 0),
+    ] {
+        let hits = fixture
+            .db
+            .list_sessions(&SessionFilter {
+                query: Some(query.to_owned()),
+                ..SessionFilter::default()
+            })
+            .await
+            .expect("search");
+        assert_eq!(hits.len(), expected, "query {query}");
+    }
+
+    // LIKE metacharacters are matched literally.
+    let hits = fixture
+        .db
+        .list_sessions(&SessionFilter {
+            query: Some("%".to_owned()),
+            ..SessionFilter::default()
+        })
+        .await
+        .expect("search");
+    assert!(hits.is_empty());
 }

@@ -20,9 +20,9 @@ use fxg_protocol::client_api::{
     PruneWorktreesRequest, PushSubscribeRequest, PushSubscribeResponse, RemoveWorktreeRequest,
     RespondElicitationRequest, RespondElicitationResponse, RespondPermissionRequest,
     RespondPermissionResponse, ResumeSessionRequest, ResumeSessionResponse,
-    RotateAuthTokenResponse, SessionArchiveRequest, SessionArchiveResponse, SessionImportRequest,
-    SessionImportResponse, SessionRenameRequest, SessionRenameResponse, WorktreeInfo,
-    WorktreesResponse,
+    RotateAuthTokenResponse, SessionImportRequest, SessionImportResponse,
+    SessionOrganizationResponse, SessionRenameRequest, SessionRenameResponse,
+    UpdateSessionOrganizationRequest, WorktreeInfo, WorktreesResponse,
 };
 use fxg_protocol::common::{
     AgentAction, CommandResult, ComponentHealth, ComponentName, DiffScope, ErrorCode,
@@ -122,7 +122,22 @@ impl ClientApiBackend for HubState {
         };
 
         match node_id {
-            Ok(node_id) => self.run_ws_command(&node_id, &command_id, message).await,
+            Ok(node_id) => {
+                let result = self.run_ws_command(&node_id, &command_id, message).await;
+                // A prompt sent to an archived session activates it again (the
+                // request may have come from any client, including one still on
+                // the Archived tab).
+                if let ClientCommand::SendPrompt { session_id, .. } = &command
+                    && result.success
+                    && let Err(err) = self.unarchive_after_prompt(session_id).await
+                {
+                    tracing::warn!(
+                        session_id = session_id.as_str(),
+                        "failed to clear the archive flag after a prompt: {err}"
+                    );
+                }
+                result
+            }
             // Return immediately without queueing when the node is offline or the session unknown
             Err(err) => command_failure(command_id, err),
         }
@@ -734,13 +749,14 @@ impl ClientApiBackend for HubState {
         self.resume_session_impl(session_id, request, client).await
     }
 
-    async fn archive_session(
+    async fn update_session_organization(
         &self,
         session_id: &str,
-        request: SessionArchiveRequest,
+        request: UpdateSessionOrganizationRequest,
         client: ClientInfo,
-    ) -> Result<SessionArchiveResponse, ApiError> {
-        self.archive_session_impl(session_id, request, client).await
+    ) -> Result<SessionOrganizationResponse, ApiError> {
+        self.update_session_organization_impl(session_id, request, client)
+            .await
     }
 
     async fn rename_session(

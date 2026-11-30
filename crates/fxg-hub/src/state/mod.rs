@@ -105,7 +105,7 @@ impl HubState {
         let running_turns = RunningTurns::from_session_ids(
             db.list_session_ids(&fxg_db::SessionFilter {
                 statuses: vec![fxg_protocol::common::SessionStatus::Running],
-                include_archived: true,
+                archive_state: fxg_protocol::common::ArchiveState::All,
                 ..fxg_db::SessionFilter::default()
             })
             .await?

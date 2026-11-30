@@ -321,6 +321,19 @@ export type ApiErrorResponse = {
 	error: ErrorInfo,
 };
 
+/**
+ *  Which sessions `GET /api/v1/sessions` returns by archive state.
+ *
+ *  The three values mirror the sidebar's `Active` / `Archived` / `All` tabs.
+ */
+export type ArchiveState =
+/**  Not archived (the default listing) */
+"active" |
+/**  Archived only */
+"archived" |
+/**  Both */
+"all";
+
 /**  Metadata of a file attached to a user message. */
 export type AttachmentMeta = {
 	/**  File name */
@@ -1667,6 +1680,15 @@ export type ProjectSummary = {
 	 *  the loaded page, which it cannot decide from the session list alone.
 	 */
 	has_sessions: boolean,
+	/**
+	 *  Number of non-deleted, non-archived sessions
+	 *
+	 *  Lets the sidebar render a project header (and "show more") while only
+	 *  the first few rows per project are loaded.
+	 */
+	active_session_count?: number,
+	/**  Number of non-deleted, archived sessions */
+	archived_session_count?: number,
 	/**  Local path bindings for each participating node */
 	bindings: ProjectBindingSummary[],
 };
@@ -2121,6 +2143,19 @@ delta: StreamDeltaPayload } |
 session_id: SessionId;
 /**  A single log line */
 line: string } |
+/**
+ *  A session's archive / pin state changed in the connected store.
+ *
+ *  Carries only the new values so clients can move the row between the
+ *  sidebar tabs (and re-sort by pin) without refetching the list.
+ */
+{ op: "session_organization_changed";
+/**  Target session ID */
+session_id: SessionId;
+/**  Archive time (Unix epoch ms). `None` when active */
+archived_at: number | null;
+/**  Pin time (Unix epoch ms). `None` when not pinned */
+pinned_at: number | null } |
 /**  Result of a command (correlated back to the requesting client). */
 { op: "command_result";
 /**  Correlation ID */
@@ -2160,25 +2195,6 @@ draft_id: DraftId;
 revision: number;
 /**  Whether the draft was deleted (tombstone) */
 deleted: boolean };
-
-/**
- *  `POST /api/v1/sessions/:id/archive` request.
- *
- *  Archiving only hides or restores the session in the listing; the event log is
- *  kept (erasing conversation bodies is done by `DELETE /api/v1/sessions/:id`).
- */
-export type SessionArchiveRequest = {
-	/**  `true` = archive, `false` = restore */
-	archived: boolean,
-};
-
-/**  `POST /api/v1/sessions/:id/archive` response. */
-export type SessionArchiveResponse = {
-	/**  Target session ID */
-	session_id: SessionId,
-	/**  Archive time (Unix epoch ms). `None` when restored */
-	archived_at: number | null,
-};
 
 /**  Session control action (`ControlSession` command). */
 export type SessionControlAction =
@@ -2360,6 +2376,16 @@ export type SessionListResponse = {
 	project_cursors?: ProjectSessionCursor[],
 };
 
+/**  `PATCH /api/v1/sessions/:id/organization` response. */
+export type SessionOrganizationResponse = {
+	/**  Target session ID */
+	session_id: SessionId,
+	/**  Archive time (Unix epoch ms). `None` when active */
+	archived_at: number | null,
+	/**  Pin time (Unix epoch ms). `None` when not pinned */
+	pinned_at: number | null,
+};
+
 /**  `POST /api/v1/sessions/:id/title` request. */
 export type SessionRenameRequest = {
 	/**  New display title */
@@ -2442,10 +2468,18 @@ export type SessionSummary = {
 	/**
 	 *  Archive time (Unix epoch ms). `None` means not archived.
 	 *
-	 *  Archived sessions are excluded from the default listing (they are only
-	 *  returned when `include_archived` is set).
+	 *  Comes from `session_organization`, not from the event log: archiving is
+	 *  how the user organizes the list, not execution history. Archived
+	 *  sessions are excluded from `archive_state = active`.
 	 */
 	archived_at: number | null,
+	/**
+	 *  Pin time (Unix epoch ms). `None` means not pinned.
+	 *
+	 *  Pinned sessions sort first in the `active` / `all` listings. An archived
+	 *  session is never pinned (archiving unpins in the same transaction).
+	 */
+	pinned_at: number | null,
 };
 
 /**
@@ -2821,17 +2855,6 @@ export type UnifiedEventPayload =
 	/**  Who resolved it (`cli` / `web` / `android_push`) */
 	resolved_by: string,
 } } |
-/**
- *  A change of the session's archive state (hidden from / restored to the list).
- *
- *  Archiving is a reversible visibility flag; the event log and conversation
- *  content are kept (a permanent erase is
- *  [`UnifiedEventPayload::SessionDeleted`]).
- */
-{ type: "session_archived"; data: {
-	/**  `true` = archived, `false` = restored */
-	archived: boolean,
-} } |
 /**  Change of the session approval policy (`ask` / `auto_allow_all`). */
 { type: "session_permission_policy_changed"; data: {
 	/**  New policy */
@@ -3091,6 +3114,22 @@ export type UpdatePairingRequest = {
 	token: string | null,
 	/**  Revision the client observed (`REVISION_MISMATCH` on conflict) */
 	expected_revision: number,
+};
+
+/**
+ *  `PATCH /api/v1/sessions/:id/organization` request.
+ *
+ *  Omitted fields are left unchanged. Archiving a pinned session unpins it in
+ *  the same transaction; pinning an archived session is rejected.
+ *
+ *  This endpoint exists only on the hub: the node has no client-facing surface
+ *  (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`).
+ */
+export type UpdateSessionOrganizationRequest = {
+	/**  `Some(true)` = archive, `Some(false)` = restore, `None` = unchanged */
+	archived?: boolean | null,
+	/**  `Some(true)` = pin, `Some(false)` = unpin, `None` = unchanged */
+	pinned?: boolean | null,
 };
 
 /**  `PUT /api/v1/{nodes/{node_id}/|hub/}secrets/{secret_id}` request (write-only). */

@@ -755,21 +755,6 @@ pub(crate) async fn apply_projections(
             .execute(&mut *conn)
             .await?;
         }
-        UnifiedEventPayload::SessionArchived { archived } => {
-            // Archiving is a reversible visibility flag (the event log is retained)
-            let archived_at = archived.then_some(envelope.created_at);
-            sqlx::query!(
-                r#"
-                UPDATE sessions
-                   SET archived_at = ?
-                 WHERE session_id = ?
-                "#,
-                archived_at,
-                envelope.session_id,
-            )
-            .execute(&mut *conn)
-            .await?;
-        }
         UnifiedEventPayload::SessionPermissionPolicyChanged { policy } => {
             sqlx::query!(
                 r#"
@@ -790,10 +775,18 @@ pub(crate) async fn apply_projections(
             sqlx::query!(
                 r#"
                 UPDATE sessions
-                   SET deleted_at = ?, archived_at = NULL
+                   SET deleted_at = ?
                  WHERE session_id = ?
                 "#,
                 envelope.created_at,
+                envelope.session_id,
+            )
+            .execute(&mut *conn)
+            .await?;
+            // Organization metadata is user intent, not history: drop it with the
+            // session so a tombstone does not keep a row alive.
+            sqlx::query!(
+                "DELETE FROM session_organization WHERE session_id = ?",
                 envelope.session_id,
             )
             .execute(&mut *conn)
@@ -941,7 +934,6 @@ pub async fn rebuild_projections(pool: &SqlitePool) -> Result<(), DbError> {
                usage_json = NULL,
                agent_session_id = NULL,
                fork_scope = 'none',
-               archived_at = NULL,
                deleted_at = NULL,
                last_node_seq = 0,
                updated_at = created_at

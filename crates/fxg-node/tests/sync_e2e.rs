@@ -1186,9 +1186,11 @@ async fn hub_archives_and_deletes_session() {
     })
     .await;
 
-    // 2. Archive (hidden from the list; the event log is preserved)
+    // 2. Archive on the hub (hidden from the list; the event log is preserved).
+    // Archive is hub-owned organization metadata, so it applies immediately even
+    // though the node never sees it.
     let archived_at = http
-        .post(format!("{base}/api/v1/sessions/{session_id}/archive"))
+        .patch(format!("{base}/api/v1/sessions/{session_id}/organization"))
         .bearer_auth(&client_token)
         .json(&json!({ "archived": true }))
         .send()
@@ -1198,18 +1200,9 @@ async fn hub_archives_and_deletes_session() {
     let archived_at: serde_json::Value = archived_at.json().await.expect("json");
     assert!(archived_at["archived_at"].as_i64().is_some());
 
-    wait_until("archive synced", Duration::from_secs(30), || async {
-        server_db
-            .get_session(&session_id)
-            .await
-            .expect("failed to load session")
-            .is_some_and(|session| session.archived_at.is_some())
-    })
-    .await;
-
-    // Excluded from the default list, returned only with `include_archived=true`
+    // Excluded from the default list, returned only with `archive_state`.
     let visible = http
-        .get(format!("{base}/api/v1/sessions?include_archived=true"))
+        .get(format!("{base}/api/v1/sessions?archive_state=all"))
         .bearer_auth(&client_token)
         .send()
         .await
@@ -1239,26 +1232,25 @@ async fn hub_archives_and_deletes_session() {
             .iter()
             .any(|session| session.session_id.as_str() == session_id
                 && session.archived_at.is_some()),
-        "archived session must be listed with include_archived=true"
+        "archived session must be listed with archive_state=all"
     );
 
     // 3. Unarchiving returns it to the list
     let restored = http
-        .post(format!("{base}/api/v1/sessions/{session_id}/archive"))
+        .patch(format!("{base}/api/v1/sessions/{session_id}/organization"))
         .bearer_auth(&client_token)
         .json(&json!({ "archived": false }))
         .send()
         .await
         .expect("unarchive request");
     assert_eq!(restored.status(), reqwest::StatusCode::OK, "unarchive");
-    wait_until("unarchive synced", Duration::from_secs(30), || async {
+    assert!(
         server_db
             .get_session(&session_id)
             .await
             .expect("failed to load session")
             .is_some_and(|session| session.archived_at.is_none())
-    })
-    .await;
+    );
 
     // 4. Stop the session before deleting it (stop -> tombstone -> body purge)
     agent.close_events();
@@ -1323,8 +1315,8 @@ async fn hub_archives_and_deletes_session() {
     assert!(
         audits
             .iter()
-            .any(|log| log.action == fxg_db::audit::actions::SESSION_ARCHIVE),
-        "session_archive must be audited"
+            .any(|log| log.action == fxg_db::audit::actions::SESSION_ORGANIZATION_UPDATE),
+        "session_organization_update must be audited"
     );
     assert!(
         audits

@@ -927,25 +927,34 @@ pub struct ResumeSessionResponse {
     pub context_restored: bool,
 }
 
-/// `POST /api/v1/sessions/:id/archive` request.
+/// `PATCH /api/v1/sessions/:id/organization` request.
 ///
-/// Archiving only hides or restores the session in the listing; the event log is
-/// kept (erasing conversation bodies is done by `DELETE /api/v1/sessions/:id`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+/// Omitted fields are left unchanged. Archiving a pinned session unpins it in
+/// the same transaction; pinning an archived session is rejected.
+///
+/// This endpoint exists only on the hub: the node has no client-facing surface
+/// (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
-pub struct SessionArchiveRequest {
-    /// `true` = archive, `false` = restore
-    pub archived: bool,
+pub struct UpdateSessionOrganizationRequest {
+    /// `Some(true)` = archive, `Some(false)` = restore, `None` = unchanged
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    /// `Some(true)` = pin, `Some(false)` = unpin, `None` = unchanged
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
 }
 
-/// `POST /api/v1/sessions/:id/archive` response.
+/// `PATCH /api/v1/sessions/:id/organization` response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
-pub struct SessionArchiveResponse {
+pub struct SessionOrganizationResponse {
     /// Target session ID
     pub session_id: SessionId,
-    /// Archive time (Unix epoch ms). `None` when restored
+    /// Archive time (Unix epoch ms). `None` when active
     pub archived_at: Option<i64>,
+    /// Pin time (Unix epoch ms). `None` when not pinned
+    pub pinned_at: Option<i64>,
 }
 
 /// `POST /api/v1/sessions/:id/title` request.
@@ -1209,6 +1218,18 @@ pub enum ServerWsMessage {
         session_id: SessionId,
         /// A single log line
         line: String,
+    },
+    /// A session's archive / pin state changed in the connected store.
+    ///
+    /// Carries only the new values so clients can move the row between the
+    /// sidebar tabs (and re-sort by pin) without refetching the list.
+    SessionOrganizationChanged {
+        /// Target session ID
+        session_id: SessionId,
+        /// Archive time (Unix epoch ms). `None` when active
+        archived_at: Option<i64>,
+        /// Pin time (Unix epoch ms). `None` when not pinned
+        pinned_at: Option<i64>,
     },
     /// Result of a command (correlated back to the requesting client).
     CommandResult {

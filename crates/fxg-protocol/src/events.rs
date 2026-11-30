@@ -284,15 +284,6 @@ pub enum UnifiedEventPayload {
         /// Who resolved it (`cli` / `web` / `android_push`)
         resolved_by: ResolvedBy,
     },
-    /// A change of the session's archive state (hidden from / restored to the list).
-    ///
-    /// Archiving is a reversible visibility flag; the event log and conversation
-    /// content are kept (a permanent erase is
-    /// [`UnifiedEventPayload::SessionDeleted`]).
-    SessionArchived {
-        /// `true` = archived, `false` = restored
-        archived: bool,
-    },
     /// Change of the session approval policy (`ask` / `auto_allow_all`).
     SessionPermissionPolicyChanged {
         /// New policy
@@ -484,7 +475,6 @@ impl UnifiedEventPayload {
             Self::PermissionResolved { .. } => EventType::PermissionResolved,
             Self::ElicitationRequest { .. } => EventType::ElicitationRequest,
             Self::ElicitationResolved { .. } => EventType::ElicitationResolved,
-            Self::SessionArchived { .. } => EventType::SessionArchived,
             Self::SessionPermissionPolicyChanged { .. } => {
                 EventType::SessionPermissionPolicyChanged
             }
@@ -768,7 +758,6 @@ mod tests {
                 cost: None,
                 subagent_id: None,
             },
-            UnifiedEventPayload::SessionArchived { archived: true },
             UnifiedEventPayload::SessionDeleted {},
         ];
         for payload in session_meta {

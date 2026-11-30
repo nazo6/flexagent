@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE session_organization SET archived_at = NULL, updated_at = ? WHERE session_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7a82e739fcbeec08f5dd6373d7b6aaa9812e32e2f0a0a1dc8eda6ecc930f460a"
+}

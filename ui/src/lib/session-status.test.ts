@@ -22,6 +22,7 @@ function makeSession(overrides: Partial<SessionSummary> = {}): SessionSummary {
     created_at: 100,
     updated_at: 100,
     archived_at: null,
+    pinned_at: null,
     ...overrides,
   };
 }

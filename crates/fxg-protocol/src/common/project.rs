@@ -182,6 +182,15 @@ pub struct ProjectSummary {
     /// tell such a project apart from one whose sessions are simply older than
     /// the loaded page, which it cannot decide from the session list alone.
     pub has_sessions: bool,
+    /// Number of non-deleted, non-archived sessions
+    ///
+    /// Lets the sidebar render a project header (and "show more") while only
+    /// the first few rows per project are loaded.
+    #[serde(default)]
+    pub active_session_count: u32,
+    /// Number of non-deleted, archived sessions
+    #[serde(default)]
+    pub archived_session_count: u32,
     /// Local path bindings for each participating node
     pub bindings: Vec<ProjectBindingSummary>,
 }

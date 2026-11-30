@@ -654,15 +654,6 @@ async fn execute_inner(
                 .await;
             Ok(NodeRpcResponse::Renamed { title })
         }
-        NodeRpcRequest::ArchiveSession {
-            session_id,
-            archived,
-        } => {
-            let archived_at = state
-                .set_session_archived(request_id, session_id.as_str(), archived, source)
-                .await?;
-            Ok(NodeRpcResponse::Archive { archived_at })
-        }
         NodeRpcRequest::DeleteSession { session_id } => {
             state
                 .purge_session(request_id, session_id.as_str(), source)

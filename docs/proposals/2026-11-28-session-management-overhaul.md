@@ -1,7 +1,7 @@
 # セッション管理システムの刷新（整理メタデータの単一権威化とサイドバー刷新）
 
 - **日付**: 2026-11-28
-- **状態**: Draft
+- **状態**: In Progress（Phase 1 実装済み）
 - **対象パッケージ**: `fxg-protocol`, `fxg-db`, `fxg-api`, `fxg-hub`, `ui`
 - **対象スクリプト / 設定**: `crates/fxg-db/migrations/0007_session_organization.sql`（新規）,
   `ui/src/lib/generated/bindings.ts`（生成物）,

@@ -1783,6 +1783,44 @@ async fn apply_event_batch(
         }
     }
 
+    // An archived session that receives a new prompt becomes active again.
+    // The timestamp check keeps a historical `UserMessage` replayed by
+    // `ResyncRequest` from resurrecting an archived session.
+    for event in &inserted_events {
+        if !matches!(
+            event.payload,
+            fxg_protocol::events::UnifiedEventPayload::UserMessage { .. }
+        ) {
+            continue;
+        }
+        match state
+            .db()
+            .unarchive_if_message_is_newer(&event.session_id, event.created_at)
+            .await
+        {
+            Ok(Some((archived_at, pinned_at))) => {
+                fxg_protocol::discard_with!(
+                    state
+                        .hub()
+                        .client_events()
+                        .send(ClientEvent::SessionOrganizationChanged {
+                            session_id: event.session_id.clone(),
+                            archived_at,
+                            pinned_at,
+                        }),
+                    "broadcast an automatic unarchive"
+                );
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(
+                    session_id = event.session_id.as_str(),
+                    "failed to clear the archive flag on a new prompt: {err}"
+                );
+            }
+        }
+    }
+
     // Web Push notifications for approvals, questions and finished turns.
     // Sent asynchronously so they do not block the ACK. Historical events replayed during a
     // resync still update the running-turn state but never wake up devices

@@ -109,7 +109,6 @@ pub fn classify_payload(payload: &UnifiedEventPayload) -> (EventType, Option<Str
         | UnifiedEventPayload::TurnEnded { .. }
         | UnifiedEventPayload::PermissionResolved { .. }
         | UnifiedEventPayload::ElicitationResolved { .. }
-        | UnifiedEventPayload::SessionArchived { .. }
         | UnifiedEventPayload::SessionPermissionPolicyChanged { .. }
         | UnifiedEventPayload::SessionReverted { .. }
         | UnifiedEventPayload::SessionDeleted {}

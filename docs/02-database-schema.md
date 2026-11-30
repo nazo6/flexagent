@@ -77,10 +77,10 @@ PermissionResolved    → permission_requests.status / resolved_by / resolved_at
 ElicitationRequest    → elicitation_requests 行を upsert (status = 'pending')
 ElicitationResolved   → elicitation_requests.status / content_json / resolved_by /
                         resolved_at
-SessionArchived       → sessions.archived_at (archived = false で NULL に戻す)
 SessionPermissionPolicyChanged → sessions.permission_policy
 SessionDeleted        → sessions.deleted_at = tombstone イベントの created_at
                         + 本文イベントのパージ
+                        + session_organization 行の削除
                         (本イベント (tombstone) と sessions 行は残す)
 ```
 
@@ -145,8 +145,9 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 - `sessions.last_node_seq` はノードでは永続化済み最新、ハブでは投影に適用済み最大。
 - `sessions.synced_up_to_node_seq` はノード専用の ACK 水位。ハブでは未使用。
 - `sessions.deleted_at` は tombstone。行は残し、本文イベントと承認 / 質問をパージする。
-- `sessions.archived_at` は可逆な可視性フラグ。
 - `sessions.permission_policy` は `ask` / `auto_allow_all`。
+- 整理メタデータ（Archive / Pin）は `session_organization` にあり、
+  `session_events` の投影ではない（イベント再生で変化しない）。
 
 ### 1.2 設定の所有者
 
@@ -202,10 +203,10 @@ Truth）とするため、テーブル上の以下のカラムは
   の FK 整合を保つためです（保存量は数百バイト）。削除済みセッションは
   一覧・取得の双方から除外され (`deleted_at IS NULL`)、イベント追記は
   破棄されます（再送 tombstone 自体は冪等）。
-- **アーカイブは可逆な可視性フラグ**: `archived_at` が非 NULL
-  のセッションは既定の一覧から除外され、`include_archived`
-  指定時のみ返却されます。イベントログは保持され、`SessionArchived {
-  archived: false }` で復元できます。
+- **アーカイブは可逆な整理メタデータ**: `session_organization` の
+  `archived_at` が非 NULL のセッションは `archive_state=active` から除外されます。
+  イベントログは保持され、`archived_at = NULL` に戻せば復元できます。
+  `session_events` には載らないため、ハブはノードがオフラインでも整理できます。
 - **一時VMの仮セッション行**: 一時VMプロビジョニング中（`NodeHello` 前）は、
   ハブが `sessions` 行を `status = 'provisioning'`
   で先行挿入します（`upsert_provisional_session`。イベントではなく投影行）。

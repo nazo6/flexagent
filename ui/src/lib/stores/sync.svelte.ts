@@ -14,7 +14,7 @@ import type {
   ResumeSessionResponse,
   HubLinkStatus,
   ServerWsMessage,
-  SessionArchiveResponse,
+  SessionOrganizationResponse,
   SessionRenameResponse,
   SessionControlAction,
   SessionEventEnvelope,
@@ -510,8 +510,11 @@ export class SyncStore {
       // kept as-is below: sessions that change move to the top (their
       // `updated_at` bumps), so merging keeps their projections current without
       // refetching the whole loaded depth on every status change.
+      // Active and archived sessions are both loaded: the sidebar tabs filter
+      // the same list, and archived rows stay addressable (Needs Attention
+      // includes awaiting approvals even when archived).
       const page = await this.connection.client.sessions({
-        includeArchived: true,
+        archiveState: "all",
         limit: SESSION_PAGE_SIZE,
       });
       const firstPageIds = new Set(page.sessions.map((session) => session.session_id));
@@ -578,7 +581,7 @@ export class SyncStore {
     this.#projectLoading.set(projectId, true);
     try {
       const page = await this.connection.client.sessions({
-        includeArchived: true,
+        archiveState: "all",
         limit: SESSION_PAGE_SIZE,
         projectId,
         cursor: cursor ?? null,
@@ -1038,12 +1041,41 @@ export class SyncStore {
     return result;
   }
 
-  async archiveSession(sessionId: string, archived: boolean): Promise<SessionArchiveResponse> {
-    const result = await this.connection.client.archiveSession(sessionId, {
-      archived,
-    });
+  /**
+   * Archive / pin a session through the hub's organization API.
+   *
+   * Omitted fields are left unchanged. Archiving unpins in the same transaction
+   * (server-side), and pinning an archived session is rejected.
+   */
+  async updateOrganization(
+    sessionId: string,
+    change: { archived?: boolean; pinned?: boolean },
+  ): Promise<SessionOrganizationResponse> {
+    const result = await this.connection.client.updateSessionOrganization(sessionId, change);
+    this.#patchOrganization(sessionId, result);
     await this.refreshSessions();
     return result;
+  }
+
+  /** Archive (`true`) or restore (`false`) a session. */
+  async archiveSession(sessionId: string, archived: boolean): Promise<SessionOrganizationResponse> {
+    return this.updateOrganization(sessionId, { archived });
+  }
+
+  /** Pin (`true`) or unpin (`false`) a session. */
+  async pinSession(sessionId: string, pinned: boolean): Promise<SessionOrganizationResponse> {
+    return this.updateOrganization(sessionId, { pinned });
+  }
+
+  /** Applies the archive / pin state of a WS notification or API response. */
+  #patchOrganization(
+    sessionId: string,
+    state: { archived_at: number | null; pinned_at: number | null },
+  ): void {
+    this.#patchSession(sessionId, {
+      archived_at: state.archived_at,
+      pinned_at: state.pinned_at,
+    });
   }
 
   /**
@@ -1121,6 +1153,11 @@ export class SyncStore {
           .applyChange(message.draft_id, message.revision, message.deleted)
           .catch((error) => problems.report("apply draft change", error));
         break;
+      case "session_organization_changed":
+        // Archive / pin changes arrive from any client (and from the automatic
+        // unarchive on the next prompt); apply them without refetching the list.
+        this.#patchOrganization(message.session_id, message);
+        break;
       default:
         console.warn("[fxg] unknown client ws message", message);
         break;
@@ -1177,18 +1214,8 @@ export class SyncStore {
           sessionsDirty = true;
           projectsDirty = true;
           break;
-        case "session_title_changed":
-        case "session_agent_bound":
         case "status_changed":
         case "capabilities_updated":
-          sessionsDirty = true;
-          break;
-        case "session_archived":
-          // Archiving does not bump `updated_at`, so an entry from an older page
-          // would otherwise keep its stale visibility until it is refreshed.
-          this.#patchSession(event.session_id, {
-            archived_at: event.payload.data.archived ? event.created_at : null,
-          });
           sessionsDirty = true;
           break;
         case "session_permission_policy_changed":
