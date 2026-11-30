@@ -1,10 +1,13 @@
 //! CLI subcommands.
 //!
 //! The CLI covers process lifecycle only: `hub`, `node`, `service`, `logs`,
-//! `doctor` and the hidden `internal` integration commands. Session, agent and
-//! worktree operations are performed from the hub Web UI (design:
+//! `doctor`, the hidden `internal` integration commands, and `agents login`
+//! (agent-managed authentication may need an interactive terminal, which the
+//! Web UI cannot provide). Session and worktree operations are performed from
+//! the hub Web UI (design:
 //! `docs/proposals/2026-11-30-hub-only-client-surface.md` §7).
 
+mod agents;
 mod doctor;
 mod hub;
 mod internal;
@@ -12,12 +15,21 @@ mod logs;
 mod node;
 mod service;
 
+pub use agents::*;
 pub use doctor::*;
 pub use hub::*;
 pub use internal::*;
 pub use logs::*;
 pub use node::*;
 pub use service::*;
+
+use anyhow::Result;
+
+/// Opens `node.db` (CLI-side reads of the agent catalog settings).
+async fn node_db(env: fxg_protocol::config::EnvLookup<'_>) -> Result<fxg_db::Db> {
+    let paths = fxg_protocol::paths::Paths::resolve(env, fxg_protocol::paths::Role::Node);
+    Ok(fxg_db::Db::open(&paths.db_path(), fxg_protocol::paths::Role::Node).await?)
+}
 
 /// Replaces the port component of a `host:port` bind address.
 pub(super) fn replace_port(listen_addr: &str, port: u16, default_host: &str) -> String {

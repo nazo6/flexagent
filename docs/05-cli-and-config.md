@@ -41,6 +41,9 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
   操作しない。
 - `fxg service ...`: OS ログイン時の自動起動登録。
 - `fxg logs` / `fxg doctor`: ログ・自己診断。
+- `fxg agents login|logout`: ACP エージェントの認証。端末での対話が必要な
+  `terminal` 方式があるため CLI に残す（Web UI の認証ダイアログは
+  `agent` 方式を実行し、`terminal` 方式は実行すべきコマンドを表示する）。
 - `fxg internal ...`: システム連携用の隠しコマンド。
 
 ノードを使うコマンドは、ノードが起動していない場合に自動起動せず、
