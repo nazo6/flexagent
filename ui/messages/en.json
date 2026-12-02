@@ -1094,5 +1094,16 @@
   "shell_unarchive_action": "Unarchive",
   "shell_undo": "Undo",
   "shell_archive_toast": "Session archived.",
-  "shell_unarchive_toast": "Session restored."
+  "shell_unarchive_toast": "Session restored.",
+  "shell_view_button": "View",
+  "shell_view_project": "Project",
+  "shell_view_worktree": "Worktree",
+  "shell_view_time": "Time",
+  "shell_nest_forks": "Nest forked sessions",
+  "shell_bucket_pinned": "Pinned",
+  "shell_bucket_today": "Today",
+  "shell_bucket_yesterday": "Yesterday",
+  "shell_bucket_last_7_days": "Last 7 days",
+  "shell_bucket_older": "Older",
+  "shell_load_more": "Load more"
 }
