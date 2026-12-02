@@ -1,7 +1,7 @@
 # クライアント面のハブ一本化（ノードの UI・ローカル API 撤去）
 
 - **日付**: 2026-11-30
-- **状態**: In Progress（Phase 2〜4 実装済み。Phase 5 の docs 反映も完了、PR 待ち）
+- **状態**: Implemented（Phase 2〜5 完了。`PROTOCOL_VERSION` は 3）
 - **対象パッケージ**: `fxg-protocol`, `fxg-api`, `fxg-node`, `fxg-hub`, `fxg-cli`, `ui`
 - **対象スクリプト / 設定**: `mise run types`, `mise run fmt`, `mise run lint:errors`,
   `crates/fxg-node/src/daemon/{http,api,ops}.rs`,
