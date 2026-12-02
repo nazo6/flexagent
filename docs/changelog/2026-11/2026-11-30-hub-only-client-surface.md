@@ -27,6 +27,8 @@
 ## 変更点
 
 - `fxg-protocol`: 制御 API の型 `NodeControlInfo` / `NodeControlPairing` を追加。
+  `NodeRpcRequest::ArchiveSession` の削除などメッセージ集合が変わるため、
+  `PROTOCOL_VERSION` を 2 から 3 へ上げる（旧ノード・旧ハブは `NodeHello` で明示エラー）。
 - `fxg-node`: `daemon/http.rs`（1,513 行）と `daemon/api.rs`（1,361 行）を削除し、
   `daemon/control.rs`（制御ルータ）へ置き換え。`daemon/mod.rs` から
   Client WS 向けのイベントフォワーダ・Web Push 送出・`PushService` /
