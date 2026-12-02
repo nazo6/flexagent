@@ -72,6 +72,7 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 
 1. **サイドバー & 注意喚起（Needs attention）**:
    - ナビゲーション（New / Projects / External / Search / Settings）はアイコンと短いラベルの 1 行にまとめ、セッション一覧へ縦幅を優先する。ラベルの全文はツールチップで示す。
+   - サイドバーは **`Active` / `Archived` / `All`** の 3 タブで切り替える（選択タブは端末ローカルの `localStorage["fxg:sidebar_tab"]`）。`Active` は全件、`Archived` / `All` はプロジェクトごとに初期 5 件＋「Show N more」で追加読み込みする。検索・フィルタ（Node / Agent / Status）・タブはハブ API に渡してサーバー側で適用し、端末に読み込み済みの範囲に限定しない。行のホバーアクションからワンクリックで Archive / Unarchive でき、Undo トーストで取り消せる（Archive 時に Pin されていた場合は Undo で Pin も戻す）。Pin は `SessionSummary.pinned_at` を正とし、アーカイブ済みセッションは常に非表示にならない（要対応の承認は Archived タブでも Needs attention に残す）。
    - 専用の承認 Inbox 画面は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、サイドバー上部の「Needs attention」フィルタ・プロジェクト別件数バッジ・各セッション行のステータスアイコン＆ピルで強調表示する。`waiting_permission` / `waiting_input` は対応が必要な間ずっと対象（アーカイブ済みでも残す）。`error` は終端状態であり、端末ローカルの既読状態で「未確認」の間だけ対象とし、セッションを開くかメニューの「Dismiss attention」で解除する。解除後も行の `Error` ピルとヘッダーのステータスは残し、新しい error イベントで再び対象へ戻す。フィルタは同じセッションを一覧の別の場所に重複表示せず、押すと要対応セッションだけの一覧へ切り替わる（サイドバーの検索入力中は解除される）。`running` は signal 色の回転インジケータで実行中を常時示し、`idle` とは区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
    - 未読・既読は端末ローカル（`localStorage`）の状態で、ノード / ハブへは同期しない。ノードのオンライン状態は通常行では緑ドットを出さず、ノード停止・切断など利用できない場合のみ表示する。
    - 承認・質問への回答は該当セッションのチャット内インラインカードで行う。
