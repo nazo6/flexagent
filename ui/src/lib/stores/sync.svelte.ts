@@ -180,6 +180,8 @@ export class SyncStore {
   sidebarError = $state<string | null>(null);
   /** Per-project cursor of the sidebar browser's next older page. */
   #sidebarCursors = new SvelteMap<string, string | null>();
+  /** Global cursor of the sidebar browser's next older page (`null` = end). */
+  #sidebarNextCursor = $state<string | null>(null);
   #sidebarLoadingMore = new SvelteMap<string, boolean>();
   /** Incremented on every sidebar fetch so a stale response is discarded. */
   #sidebarSeq = 0;
@@ -601,6 +603,11 @@ export class SyncStore {
     return this.#sidebarCursors.get(projectId) !== null;
   }
 
+  /** Whether the sidebar has another global page (Worktree / Time views). */
+  sidebarHasMorePage(): boolean {
+    return this.#sidebarNextCursor !== null;
+  }
+
   /** Reset the sidebar's per-project continuation (new tab / search / filter). */
   resetSidebarCursors(): void {
     this.#sidebarCursors.clear();
@@ -637,6 +644,7 @@ export class SyncStore {
       });
       if (seq !== this.#sidebarSeq) return;
       this.sidebarSessions = page.sessions;
+      this.#sidebarNextCursor = page.next_cursor ?? null;
       this.#sidebarCursors.clear();
       for (const cursor of page.project_cursors ?? []) {
         this.#sidebarCursors.set(cursor.project_id, cursor.next_cursor ?? null);
@@ -648,6 +656,41 @@ export class SyncStore {
       this.#warn("sessions", error);
     } finally {
       if (seq === this.#sidebarSeq) this.sidebarLoading = false;
+    }
+  }
+
+  /**
+   * Appends the sidebar's next global page.
+   *
+   * Used by the Worktree / Time views, which are not grouped by project and
+   * therefore have no per-project cursor to continue from.
+   */
+  async loadMoreSidebarPage(archiveState: "active" | "archived" | "all"): Promise<void> {
+    const cursor = this.#sidebarNextCursor;
+    if (cursor === null || this.sidebarLoading) return;
+    const seq = this.#sidebarSeq;
+    this.sidebarLoading = true;
+    try {
+      const page = await this.connection.client.sessions({
+        archiveState,
+        limit: SESSION_PAGE_SIZE,
+        cursor,
+      });
+      if (seq !== this.#sidebarSeq) return;
+      const known = new Set(this.sidebarSessions.map((session) => session.session_id));
+      this.sidebarSessions = [
+        ...this.sidebarSessions,
+        ...page.sessions.filter((session) => !known.has(session.session_id)),
+      ];
+      this.#sidebarNextCursor = page.next_cursor ?? null;
+      for (const projectCursor of page.project_cursors ?? []) {
+        this.#sidebarCursors.set(projectCursor.project_id, projectCursor.next_cursor ?? null);
+      }
+    } catch (error) {
+      this.sidebarError = errorMessage(error);
+      this.#warn("sessions", error);
+    } finally {
+      this.sidebarLoading = false;
     }
   }
 
