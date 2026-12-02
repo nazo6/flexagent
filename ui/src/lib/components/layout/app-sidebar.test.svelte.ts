@@ -7,7 +7,11 @@ import { sync } from "#lib/stores/app.svelte.ts";
 
 const COLLAPSED_PROJECTS_KEY = "fxg:sidebar_collapsed_projects";
 
-function project(projectId: string, hasSessions: boolean): ProjectSummary {
+function project(
+  projectId: string,
+  hasSessions: boolean,
+  counts: { active?: number; archived?: number } = {},
+): ProjectSummary {
   return {
     project_id: projectId,
     name: projectId,
@@ -16,6 +20,8 @@ function project(projectId: string, hasSessions: boolean): ProjectSummary {
     created_at: 0,
     updated_at: 0,
     has_sessions: hasSessions,
+    active_session_count: hasSessions ? (counts.active ?? 1) : 0,
+    archived_session_count: counts.archived ?? 0,
     bindings: [],
   };
 }
@@ -48,6 +54,9 @@ function seed(projects: ProjectSummary[], sessions: SessionSummary[] = []): HTML
   sync.projects = projects;
   sync.nodes = [];
   sync.sessions = sessions;
+  // The sidebar renders its own server-driven list; seed it too so the tests
+  // do not depend on a network round-trip.
+  sync.sidebarSessions = sessions;
   const target = document.createElement("div");
   document.body.appendChild(target);
   return target;
@@ -76,11 +85,11 @@ describe("AppSidebar project groups", () => {
     }
   });
 
-  it("offers to load the first page of a project that has unloaded sessions", () => {
-    const target = seed([project("busy-project", true)]);
+  it("offers to load the rest of a project that has unloaded sessions", () => {
+    const target = seed([project("busy-project", true, { active: 1 })]);
     const { component, text } = render(target);
     try {
-      expect(text).toContain("Load sessions");
+      expect(text).toContain("Show 1 more");
       expect(text).not.toContain("Start a session");
     } finally {
       unmount(component);
@@ -91,7 +100,7 @@ describe("AppSidebar project groups", () => {
 describe("AppSidebar attention filter", () => {
   it("lists a session once and filters down to the sessions that need attention", () => {
     const target = seed(
-      [project("alpha-app", true)],
+      [project("alpha-app", true, { active: 2 })],
       [
         session({
           session_id: "waiting",
@@ -153,7 +162,7 @@ describe("AppSidebar selection", () => {
   it("marks the open session as the current page with a surface beyond color", () => {
     localStorage.clear();
     const target = seed(
-      [project("selection-app", true)],
+      [project("selection-app", true, { active: 2 })],
       [
         session({
           session_id: "open",

@@ -633,3 +633,89 @@ describe("SyncStore resume handling", () => {
     store.stop();
   });
 });
+
+describe("SyncStore sidebar browsing", () => {
+  const originalWebSocket = globalThis.WebSocket;
+
+  beforeEach(() => {
+    localStorage.clear();
+    MockWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", MockWebSocket);
+  });
+
+  afterEach(() => {
+    vi.stubGlobal("WebSocket", originalWebSocket);
+  });
+
+  it("passes the tab, search and filters to the server", async () => {
+    const { store, sessionsFn } = createStore();
+    sessionsFn.mockResolvedValueOnce({ sessions: [], next_cursor: null });
+
+    await store.refreshSidebar({
+      archiveState: "archived",
+      query: "  auth  ",
+      nodeId: "node-1",
+      agentId: "opencode",
+      statuses: ["waiting_permission", "waiting_input"],
+      perProjectLimit: 5,
+      limit: 200,
+    });
+
+    expect(sessionsFn).toHaveBeenLastCalledWith({
+      archiveState: "archived",
+      q: "auth",
+      nodeId: "node-1",
+      agentId: "opencode",
+      status: "waiting_permission,waiting_input",
+      perProjectLimit: 5,
+      limit: 200,
+    });
+    store.stop();
+  });
+
+  it("discards a stale response when a newer search is issued", async () => {
+    const { store, sessionsFn } = createStore();
+    let resolveFirst: (value: SessionListResponse) => void = () => {};
+    sessionsFn.mockReturnValueOnce(
+      new Promise<SessionListResponse>((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    sessionsFn.mockResolvedValueOnce({
+      sessions: [makeSessionSummary("newer", 1)],
+      next_cursor: null,
+    });
+
+    const first = store.refreshSidebar({ archiveState: "active", query: "old" });
+    await store.refreshSidebar({ archiveState: "active", query: "new" });
+    // The first request resolves last; it must not overwrite the newer result.
+    resolveFirst({ sessions: [makeSessionSummary("stale", 1)], next_cursor: null });
+    await first;
+
+    expect(store.sidebarSessions.map((session) => session.session_id)).toEqual(["newer"]);
+    store.stop();
+  });
+
+  it("tracks per-project continuation for show-more", async () => {
+    const { store, sessionsFn } = createStore();
+    sessionsFn.mockResolvedValueOnce({
+      sessions: [makeSessionSummary("sess-1", 1)],
+      next_cursor: "global",
+      project_cursors: [{ project_id: "local:node-1:demo", next_cursor: "project-cursor" }],
+    });
+    await store.refreshSidebar({ archiveState: "archived", perProjectLimit: 5 });
+    expect(store.sidebarHasMore("local:node-1:demo")).toBe(true);
+
+    sessionsFn.mockResolvedValueOnce({
+      sessions: [makeSessionSummary("sess-2", 1)],
+      next_cursor: null,
+    });
+    await store.loadMoreSidebar("local:node-1:demo", "archived");
+    expect(store.sidebarSessions.map((session) => session.session_id)).toEqual([
+      "sess-1",
+      "sess-2",
+    ]);
+    expect(store.sidebarHasMore("local:node-1:demo")).toBe(false);
+    store.stop();
+  });
+});

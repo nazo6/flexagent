@@ -1200,6 +1200,20 @@ async fn hub_archives_and_deletes_session() {
     let archived_at: serde_json::Value = archived_at.json().await.expect("json");
     assert!(archived_at["archived_at"].as_i64().is_some());
 
+    // Pinning an archived session without restoring it first is rejected.
+    let rejected = http
+        .patch(format!("{base}/api/v1/sessions/{session_id}/organization"))
+        .bearer_auth(&client_token)
+        .json(&json!({ "pinned": true }))
+        .send()
+        .await
+        .expect("pin archived request");
+    assert_eq!(
+        rejected.status(),
+        reqwest::StatusCode::BAD_REQUEST,
+        "pinning an archived session is invalid"
+    );
+
     // Excluded from the default list, returned only with `archive_state`.
     let visible = http
         .get(format!("{base}/api/v1/sessions?archive_state=all"))
@@ -1235,7 +1249,21 @@ async fn hub_archives_and_deletes_session() {
         "archived session must be listed with archive_state=all"
     );
 
-    // 3. Unarchiving returns it to the list
+    // 3. Pinning it (now that it is archived) after restoring, and the pinned
+    // row leads the `active` tab ordering.
+    let pinned = http
+        .patch(format!("{base}/api/v1/sessions/{session_id}/organization"))
+        .bearer_auth(&client_token)
+        .json(&json!({ "archived": false, "pinned": true }))
+        .send()
+        .await
+        .expect("pin request");
+    assert_eq!(pinned.status(), reqwest::StatusCode::OK, "pin");
+    let pinned: serde_json::Value = pinned.json().await.expect("json");
+    assert!(pinned["pinned_at"].as_i64().is_some());
+    assert!(pinned["archived_at"].is_null());
+
+    // 4. Unarchiving returns it to the list
     let restored = http
         .patch(format!("{base}/api/v1/sessions/{session_id}/organization"))
         .bearer_auth(&client_token)
@@ -1252,7 +1280,7 @@ async fn hub_archives_and_deletes_session() {
             .is_some_and(|session| session.archived_at.is_none())
     );
 
-    // 4. Stop the session before deleting it (stop -> tombstone -> body purge)
+    // 5. Stop the session before deleting it (stop -> tombstone -> body purge)
     agent.close_events();
     wait_until(
         "session stopped on node",

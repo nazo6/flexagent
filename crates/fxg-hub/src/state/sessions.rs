@@ -600,6 +600,24 @@ impl HubState {
             ));
         }
         let session_id = fxg_protocol::SessionId::from(session_id);
+        // Pin / archive conflicts are a client error, not an internal one, so
+        // the database's `InvalidPayload` is checked here first.
+        let (current_archived_at, _) = self
+            .inner
+            .db
+            .session_organization(&session_id)
+            .await
+            .map_err(ApiError::from)?;
+        if request.pinned == Some(true)
+            && current_archived_at.is_some()
+            && request.archived != Some(false)
+        {
+            return Err(ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                fxg_protocol::common::ErrorCode::InvalidState,
+                "cannot pin an archived session; restore it first",
+            ));
+        }
         let response = self
             .inner
             .db
