@@ -49,6 +49,9 @@
   UI が見えない。データは `node.db` に残り、初回ペアリング時に
   `ResyncRequest`（未知セッションは `from_node_seq = 1`）で全履歴がハブへ流れる。
 - ノード直結 PWA の Web Push 購読は失効する。ハブへ再購読する必要がある。
+- `node.toml` の `allowed_origins` は削除された。設定は `deny_unknown_fields` で
+  読むため、残っていると起動に失敗する。アップグレード時に該当行を消すこと。
+  `node_settings` の `tray` / `vapid_subject` も migration `0009` で削除される。
 
 ## トレードオフ
 
