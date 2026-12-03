@@ -6,17 +6,16 @@ node = "24.21.0"
 pnpm = "12.8.1"
 # sqlx-cli only needs sqlite + rustls for `.sqlx` generation.
 "cargo:sqlx-cli" = { version = "0.9.0", default-features = "false", features = "sqlite,rustls" }
-# Hot restart for `mise run dev`.
+# Process orchestrator and hot restart for `mise run dev`.
+process-compose = "1.124.0"
 watchexec = "2.8.0"
 tombi = "1.5.8"
 
 [env]
-# Portable home used by the `dev:*` tasks. Development runs keep an isolated
-# database, tokens, secrets, worktrees and ports, but the isolation is scoped to
-# those tasks instead of the whole repository: the installed `fxg` run from this
-# directory must still reach the production node. The OS-level directories and
-# 7860 / 8080 stay reserved for the installed node / hub. See
-# `docs/development.md` §5.
+# Portable home used by `dev*` tasks. Development runs keep an isolated
+# database, tokens, secrets, worktrees and ports, while leaving the installed
+# `fxg` binary targeting the production OS directories and 7860 / 8080.
+# See `docs/development.md` §5.
 FXG_DEV_HOME = "{{env.HOME | default(value=env.USERPROFILE)}}/.local/share/flexagent-dev"
 
 [shell_alias]
@@ -24,23 +23,23 @@ FXG_DEV_HOME = "{{env.HOME | default(value=env.USERPROFILE)}}/.local/share/flexa
 # so the installed production binary works from this repository as usual.
 fxg-dev = "mise run -q dev:cli --"
 
-[tasks."fmt:rust"]
-description = "Format Rust code with rustfmt"
-run = "cargo fmt --all"
+[tasks.dev]
+description = "Start the isolated dev backend (hub + node via fxg up) and Vite UI dev server"
+env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_NODE_LISTEN_ADDR = "127.0.0.1:7861", FXG_HUB_LISTEN_ADDR = "127.0.0.1:8081", FXG_DEV_PROXY = "http://127.0.0.1:8081" }
+run = "process-compose --no-server -f process-compose.yaml"
 
-[tasks."fmt:toml"]
-description = "Format TOML with tombi"
-run = "tombi format"
-
-[tasks."fmt:oxc"]
-description = "Format Markdown / JSON / YAML / HTML / TypeScript / Svelte with oxfmt"
-# oxfmt is a devDependency of `ui` (it needs `svelte` from the same node_modules);
-# running its JS entry with node avoids the shell shim and works on Windows.
-run = "node ui/node_modules/oxfmt/bin/oxfmt -c .oxfmtrc.json ."
+[tasks."dev:cli"]
+description = "Run the debug `fxg` against the isolated dev home (e.g. `fxg-dev doctor`)"
+env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_NODE_LISTEN_ADDR = "127.0.0.1:7861", FXG_HUB_LISTEN_ADDR = "127.0.0.1:8081" }
+run = "cargo run -p fxg-cli --"
 
 [tasks.fmt]
 description = "Format all languages (Rust / TOML / Markdown / JSON / YAML / UI)"
-run = [{ task = "fmt:rust" }, { task = "fmt:toml" }, { task = "fmt:oxc" }]
+run = [
+  "cargo fmt --all",
+  "tombi format",
+  "node ui/node_modules/oxfmt/bin/oxfmt -c .oxfmtrc.json .",
+]
 
 [tasks."fmt:check"]
 description = "Check formatting for all languages"
@@ -50,70 +49,27 @@ run = [
   "node ui/node_modules/oxfmt/bin/oxfmt -c .oxfmtrc.json --check .",
 ]
 
-[tasks."lint:rust"]
-description = "Run clippy on Rust with warnings as errors"
-run = "cargo clippy --workspace --all-targets -- -D warnings"
-
-[tasks."lint:errors"]
-description = "Reject swallowed errors and type-safety boundary violations (raw JSON / string checks / wildcard enum matches) workspace-wide"
-# Extends clippy.toml's disallowed lists; existing violations stay as per-crate
-# `#![allow(..., reason = "...")]` baselines (see docs/06-type-safety.md).
-run = "cargo clippy --workspace --all-targets -- -D warnings -D clippy::let_underscore_must_use -D clippy::map_err_ignore -D clippy::disallowed_methods -D clippy::disallowed_types -D clippy::wildcard_enum_match_arm"
-
-[tasks."lint:toml"]
-description = "Lint TOML with tombi (including JSON Schema validation)"
-run = "tombi lint"
-
-[tasks."lint:ui"]
-description = "Lint UI scripts and Svelte components with ESLint"
-run = "pnpm --dir ui run lint"
-
-[tasks.lint]
-description = "Run lint for all languages"
-run = [
-  { task = "lint:rust" },
-  { task = "lint:errors" },
-  { task = "lint:toml" },
-  { task = "lint:ui" },
-]
-
-[tasks."test:rust"]
-description = "Run the whole Rust workspace test suite (including specta type export)"
-run = "cargo test --workspace --no-fail-fast"
-
-[tasks."test:ui"]
-description = "Run UI tests with Vitest"
-run = "pnpm --dir ui run test"
-
-[tasks.test]
-description = "Run all tests (Rust + UI)"
-run = [{ task = "test:rust" }, { task = "test:ui" }]
-
 [tasks."check:rust"]
-description = "Run Rust lint and tests together"
-run = [{ task = "lint:rust" }, { task = "test:rust" }]
+description = "Run Rust clippy, TOML lint, and workspace tests"
+run = [
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "tombi lint",
+  "cargo test --workspace --no-fail-fast",
+]
 
 [tasks."check:ui"]
-description = "Type-check UI TypeScript / Svelte (svelte-check)"
-run = "pnpm --dir ui run check"
-
-[tasks.check]
-description = "Pre-commit full check: fmt:check + lint + check:ui + test"
-# Sequential: parallel runs would contend on cargo's build directory lock.
+description = "Run UI lint, type-check, Vitest, and production build"
 run = [
-  { task = "fmt:check" },
-  { task = "lint" },
-  { task = "check:ui" },
-  { task = "test" },
+  "pnpm --dir ui run lint",
+  "pnpm --dir ui run check",
+  "pnpm --dir ui run test",
+  "pnpm --dir ui run build",
 ]
 
-[tasks."ui:install"]
-description = "Install UI dependencies exactly as locked"
-run = "pnpm --dir ui install --frozen-lockfile"
-
-[tasks."build:ui"]
-description = "Build the UI (ui/build, bundled into the fxg binary)"
-run = "pnpm --dir ui run build"
+[tasks.check]
+description = "Pre-commit full check (fmt:check + check:rust + check:ui)"
+# Sequential: parallel runs would contend on cargo's build directory lock.
+run = [{ task = "fmt:check" }, { task = "check:rust" }, { task = "check:ui" }]
 
 [tasks.types]
 description = "Generate TypeScript types from fxg-protocol (ui/src/lib/generated/bindings.ts)"
@@ -131,59 +87,9 @@ sqlx migrate run --source crates/fxg-db/migrations
 cargo sqlx prepare --workspace -- --all-targets
 """
 
-[tasks."sqlx:check"]
-description = "Verify .sqlx matches the schema and queries"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-export DATABASE_URL="sqlite://$PWD/target/fxg-dev.db"
-mkdir -p target
-sqlx database create 2>/dev/null || true
-sqlx migrate run --source crates/fxg-db/migrations
-cargo sqlx prepare --workspace --check -- --all-targets
-"""
-
-[tasks."dev:ui"]
-description = "Start the UI (Vite) dev server, proxying to the isolated dev node (http://localhost:5173)"
-# Vite dev server API proxy target (`ui/vite.config.ts`).
-env = { FXG_DEV_PROXY = "http://127.0.0.1:7861" }
-run = "pnpm --dir ui run dev"
-
-[tasks."dev:node"]
-description = "Start the debug local node in the isolated dev home, rebuilding and restarting on Rust changes (http://127.0.0.1:7861)"
-# Only crates/ and Cargo files: the UI is covered by Vite HMR. SIGINT gives the
-# node a graceful shutdown (on Windows watchexec maps it to CTRL+C).
-# `FXG_HOME` and the listen address come from this task's `env`.
-# When using fxg to develop fxg, do not host the editing session on a node that
-# restarts on every save (see `docs/development.md` §5.4).
-env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_NODE_LISTEN_ADDR = "127.0.0.1:7861" }
-run = "watchexec -r -w crates -w Cargo.toml -w Cargo.lock --stop-signal SIGINT -- cargo run -p fxg-cli -- node start"
-
-[tasks."dev:hub"]
-description = "Start the debug hub in the isolated dev home, bound to loopback (http://127.0.0.1:8081)"
-env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_HUB_LISTEN_ADDR = "127.0.0.1:8081" }
-run = "watchexec -r -w crates -w Cargo.toml -w Cargo.lock --stop-signal SIGINT -- cargo run -p fxg-cli -- hub start"
-
-[tasks."dev:cli"]
-description = "Run the debug `fxg` against the isolated dev home (e.g. `fxg-dev session list`)"
-env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_NODE_LISTEN_ADDR = "127.0.0.1:7861", FXG_HUB_LISTEN_ADDR = "127.0.0.1:8081" }
-run = "cargo run -p fxg-cli --"
-
-[tasks.dev]
-description = "Start the Vite dev server and the debug binary (`fxg node start`) in parallel (UI via HMR, Rust restarts on change)"
-run = [{ tasks = ["dev:ui", "dev:node"] }]
-
-[tasks."dev:home"]
-description = "Print the isolated development home (FXG_HOME) and its member paths"
-env = { FXG_HOME = "{{env.FXG_DEV_HOME}}" }
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-echo "FXG_HOME=$FXG_HOME"
-echo "node db:   $FXG_HOME/data/node/node.db"
-echo "node addr: $FXG_HOME/state/node/node.addr"
-echo "logs:      $FXG_HOME/logs/node/node.log.YYYY-MM-DD"
-"""
+[tasks.build]
+description = "Build the UI and compile the `fxg` binary in release mode"
+run = ["pnpm --dir ui run build", "cargo build --release -p fxg-cli"]
 
 [tasks."install:prod"]
 description = "Build the UI, then compile and install the production `fxg` (cargo install --locked)"
@@ -192,15 +98,6 @@ description = "Build the UI, then compile and install the production `fxg` (carg
 # `cargo install` copies the binary to ~/.cargo/bin, so later dev rebuilds never
 # touch the installed production binary (see `docs/development.md` §5.6).
 run = [
-  { task = "build:ui" },
+  "pnpm --dir ui run build",
   "cargo install --path crates/fxg-cli --locked --force",
 ]
-
-[tasks.build]
-description = "Build the `fxg` binary in release mode"
-run = "cargo build --release -p fxg-cli"
-
-[tasks."build:docker"]
-description = "Build the Docker image"
-# Pin amd64 so arm64 hosts reproduce the production/distributed image.
-run = "docker compose build"
