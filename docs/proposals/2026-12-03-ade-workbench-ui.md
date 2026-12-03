@@ -1,7 +1,7 @@
 # 2026-12-03 ADE ワークベンチ UI 設計提案（Workspace 中心・柔軟ペイン構成）
 
 - **日付**: 2026-12-03
-- **ステータス**: `Implemented`（Phase 1 完了 / Phase 2・3 は未着手）
+- **ステータス**: `Implemented`（Phase 1・2 完了 / Phase 3 は未着手）
 - **対象パッケージ**: `ui`, `fxg-protocol`, `fxg-node`, `fxg-hub`
 - **対象スクリプト / 設定**: `mise run check` / `mise run fmt` / `mise run types` / `pnpm --dir ui test`
 - **関連ドキュメント**:
@@ -39,18 +39,18 @@
 
 ### 0.1 実装前の決定事項（2026-12-03）
 
-| 項目             | 決定                                                                                                                                             |
-| :--------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace の URL | `/workspaces/[node_id]/[base64url(canonical local_path)]`。`project_id` は含めない。端末ローカルの保存キーは `node_id + NUL + local_path`。      |
-| Workspace 一覧   | Project bindings と読み込み済みセッションをマージ。ゼロセッションの Worktree も表示。削除はノードがオンラインで binding が無い場合だけ反映する。 |
-| 左サイドバー     | 上段に現行グローバルナビ、下段に Workspaces / Files / Changes / Code Search の切替。既存 `/search` は Session Search として区別する。            |
-| ヘッダー         | Workspace バー + 各 Chat ペインのコンパクトヘッダー。Session details は現行のポップオーバーを維持する。右サイドバーは Phase 1 では作らない。     |
-| タブ             | Workbench 全体で resource（session / file / terminal）を dedupe。プレビューはペイン単位、未保存バッファは resource ごとに 1 つ。                 |
-| Diff             | 単一ファイル diff は file タブの `view` / `diff` mode。複数ファイル diff だけ独立した `diff` タブにする。                                        |
-| プリセット       | 既存タブの再配置のみ。空スロットはクイックアクション付きの空ペイン、余りは同種の直近ペインへ。ユーザー定義は Phase 2 以降。                      |
-| モバイル         | 全画面シートは一時表示。保存済みの分割ツリーを変更せず、閉じてもタブは残す。                                                                     |
-| Phase 1          | 1a（基盤・単一ペイン・Chat）/ 1b（分割・プリセット・全 view 移行・旧 dock 撤去）/ 1c（仕上げ）に分割する。                                       |
-| キーボード       | ターミナル優先。パレットは `Cmd+K` / `Ctrl+Shift+P`、クイックオープンは `Cmd+P` / `Ctrl+Shift+O`。`Ctrl+W/T/N` は ADE の既定キーにしない。       |
+| 項目             | 決定                                                                                                                                                |
+| :--------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace の URL | `/workspaces/[node_id]/[base64url(canonical local_path)]`。`project_id` は含めない。端末ローカルの保存キーは `node_id + NUL + local_path`。         |
+| Workspace 一覧   | Project bindings と読み込み済みセッションをマージ。ゼロセッションの Worktree も表示。削除はノードがオンラインで binding が無い場合だけ反映する。    |
+| 左サイドバー     | 上段に現行グローバルナビ、下段に Workspaces / Files / Changes / Code Search の切替。既存 `/search` は Session Search として区別する。               |
+| ヘッダー         | Workspace バー + 各 Chat ペインのコンパクトヘッダー。Session details は現行のポップオーバーを維持する。右サイドバーは Phase 1 では作らない。        |
+| タブ             | Workbench 全体で resource（session / file / terminal）を dedupe。プレビューはペイン単位、未保存バッファは resource ごとに 1 つ。                    |
+| Diff             | 単一ファイル diff は file タブの `view` / `diff` mode。複数ファイル diff だけ独立した `diff` タブにする。                                           |
+| プリセット       | 既存タブの再配置のみ。空スロットはクイックアクション付きの空ペイン、余りは同種の直近ペインへ。ユーザー定義は Phase 2 以降。                         |
+| モバイル         | 全画面シートは一時表示。保存済みの分割ツリーを変更せず、閉じてもタブは残す。                                                                        |
+| Phase 1          | 1a（基盤・単一ペイン・Chat）/ 1b（分割・プリセット・全 view 移行・旧 dock 撤去）/ 1c（仕上げ）に分割する。                                          |
+| キーボード       | ターミナル優先。パレットは `Cmd+K` / `Cmd/Ctrl+Shift+P`、クイックオープンは `Cmd/Ctrl+P` / `Ctrl+Shift+O`。`Ctrl+W/T/N` は ADE の既定キーにしない。 |
 
 ---
 
@@ -213,15 +213,15 @@
 [`docs/backlog.md`](../backlog.md) §6 の要件を ADE ワークベンチの `FileView` へ統合する。
 
 - **バックエンド API（`fxg-protocol` / `fxg-node` / `fxg-hub`）**:
-  - `PUT /api/v1/nodes/:node_id/workspace/fs/file`（ハブ経由で対象ノードへ中継）。
+  - `POST /api/v1/nodes/:node_id/workspace/fs/write`（ハブ経由で対象ノードへ中継）。
   - 既存の読み取り API と同一の **access root（git toplevel / workspace root）境界検証** を適用し、シンボリックリンク解決後のパス逸脱を拒否する。
-  - **楽観ロック**: 読み込み時に返した `content_hash`（SHA-256 等）を保存リクエストに必須とし、ディスク上の現在ハッシュと不一致なら `CONFLICT` エラーを返す。
-  - **原子的書き込み**: 同一ディレクトリ内の一時ファイルへ書き込み後 `rename` で置換し、途中クラッシュによるファイル破損を防ぐ。既存ファイルの更新のみを対象とし（新規作成・削除は後続検討）、すべての書き込みを監査ログへ記録する。
+  - **楽観ロック**: 読み込み時に返した `content_hash`（SHA-256）を保存リクエストの `expected_content_hash` に渡し、ディスク上の現在ハッシュと不一致なら `REVISION_MISMATCH`（HTTP 409）を返す。
+  - **原子的書き込み**: 同一ディレクトリ内の一時ファイルへ書き込み後 `rename` で置換し、途中クラッシュによるファイル破損を防ぐ。既存ファイルの更新に加え、`expected_content_hash: null` で新規作成できる（既存パスなら競合）。削除は対象外。すべての書き込みを監査ログ (`workspace_file_write`) へ記録する。
 - **フロントエンド（`FileView`）**:
-  - デスクトップでは Monaco エディタで直接編集可能（閲覧と編集をシームレスに扱い、バイナリ・上限超過・削除済みファイル・モバイル端末は読み取り専用）。
+  - Monaco エディタで直接編集可能（閲覧と編集をシームレスに扱う）。バイナリ・上限超過・削除済みファイルは従来どおり読み取り専用。デスクトップとモバイルで同じ `FileView` を使う。
   - `Cmd/Ctrl+S` で保存、未保存変更はタブに未保存ドットを表示し、タブを閉じる前に確認する。
-  - 保存競合（エージェントや外部コマンドが先に書き換えた場合）は、ペイン上部にインラインバナーを出し「ディスクから再読込」「Diff を比較」「自分の内容で上書き」を選べるようにする。
-  - 保存成功後、対象 Workspace の `Changes` と `git status` を自動更新する。
+  - 保存競合（エージェントや外部コマンドが先に書き換えた場合）は、ペイン上部にインラインバナーを出し「ディスクから再読込」「自分の内容で上書き」を選べるようにする（Diff 比較は Phase 3 のレビュー機能と統合する）。
+  - 保存成功後、対象 Workspace の `Changes` と `git status` を自動更新する（`WorkbenchStore.fileChangeVersion` を契機に再取得する）。
 
 ### 4.2 インラインコードレビュー（Review → Agent ループ）
 
@@ -240,23 +240,22 @@ ADE における「レビュー → 修正依頼」の中核ワークフロー�
 キーボードだけで ADE 全体を自在に操るための統一パレット。
 
 - **キーの所有権**: ターミナルにフォーカスがある間はシェル入力を優先する。ADE が奪うのは `Cmd`（macOS）または `Ctrl+Shift`（Windows / Linux）を含む組み合わせだけとし、`Ctrl+W` / `Ctrl+T` / `Ctrl+N` は ADE の既定キーにしない。
-- **既定キー**: コマンドパレットは `Cmd+K`（macOS）/ `Ctrl+Shift+P`（Windows / Linux）、クイックオープンは `Cmd+P`（macOS）/ `Ctrl+Shift+O`（Windows / Linux）。ターミナル以外では `Cmd/Ctrl+K` もパレットとして受け付ける。
+- **既定キー**: コマンドパレットは `Cmd/Ctrl+Shift+P`（`Cmd/Ctrl+K` も可）、クイックオープンは `Cmd/Ctrl+P`（`Cmd/Ctrl+Shift+O` も可）。ターミナルにフォーカスがある間は plain な `Ctrl/Cmd` を端末へ残し、Shift 付きの形だけを受け付ける。
 - **クイックオープン（`Cmd+P` / `Ctrl+Shift+O`）**:
-  - 対象: 現在 Workspace のファイル（既存 `GET .../workspace/fs/search`）、開いているタブ、全 Project / Worktree、セッション。
-  - 単一キーで即座に検索・移動でき、`Enter` でアクティブペインに開く、`Cmd/Ctrl+Enter` で隣に分割して開く。
+  - 対象: 現在 Workspace のファイル（既存 `GET .../workspace/fs/search`）。`Enter` でアクティブペインに固定タブとして開く。開いているタブ・全 Project / Worktree・セッションの横断検索と、`Cmd/Ctrl+Enter` の分割オープンは Phase 3 以降。
 - **コマンド実行（`Cmd+K` / `Ctrl+Shift+P`、またはパレット内で `>` 入力）**:
-  - `CommandRegistry` から全アクション（ペイン分割、レイアウトプリセット切替、左サイドバー開閉（右は Phase 3）、新規ターミナル、新規セッション、Follow モード切替、テーマ切替等）をファジー検索して実行。
-  - 最近使った項目（MRU）を上位表示する。
+  - `CommandRegistry` から全アクションを検索して実行。Phase 2 ではペイン分割・最大化・結合、レイアウトプリセット、新規ターミナル / セッション、サイドバーパネル切替、クイックオープンを登録する。
+  - MRU 表示、`>` プレフィックス、テーマ切替、サイドバー開閉は Phase 3 以降。
 - ブラウザが予約するショートカットはパレットの既定キーにせず、トップバー・コンテキストメニュー・パレット内の項目からも実行できるようにする。
 
 ### 4.4 ワークスペース全文検索（ripgrep 相当のコード検索）
 
 - **バックエンド API（`fxg-protocol` / `fxg-node` / `fxg-hub`）**:
-  - `GET /api/v1/nodes/:node_id/workspace/fs/grep`（クエリ・正規表現フラグ・大文字小文字区別・glob フィルタ・件数上限）。
+  - `GET /api/v1/nodes/:node_id/workspace/fs/grep`（リテラル文字列・大文字小文字区別・件数上限）。正規表現 / glob フィルタは後続。
   - 単一バイナリ原則（Windows / Linux 両対応、外部 `rg` バイナリ非依存）を守るため、ノード側では Rust の **`ignore` + `grep-searcher` + `grep-regex`** クレート（ripgrep のコアライブラリ）を用いて実装する。
-  - `.gitignore` と隠しファイル既定除外、バイナリ自動スキップ、アクセス境界（workspace root）厳守、タイムアウト・最大ヒット数上限・キャンセル対応を備え、巨大なリポジトリでもノードを圧迫しない。
+  - `.gitignore` と隠しファイル既定除外、バイナリ自動スキップ、アクセス境界（workspace root）厳守、ノード RPC のタイムアウト・最大ヒット数 / ファイル数上限を備え、巨大なリポジトリでもノードを圧迫しない。明示的なキャンセルは後続。
 - **フロントエンド（左サイドバー `Code Search` パネル）**:
-  - 入力デバウンス付き検索、ファイルごとの折りたたみグループ表示、一致箇所のコンテキスト行ハイライト。
+  - 入力デバウンス付き検索、ファイルごとのグループ表示、一致行の表示。前後のコンテキスト行と折りたたみは後続。
   - 結果行クリックで中央ペインの `FileView` 該当行へジャンプ＆強調（プレビュー／固定タブ規則に従う）。
   - なお、既存の `/search`（ハブ SQLite FTS5 による**会話履歴の横断検索**）とは役割が異なるため、UI ラベル上も「Code Search（Workspace 内）」と「Session Search（全会話横断）」を明確に区別する。
 
@@ -316,12 +315,16 @@ ADE における「レビュー → 修正依頼」の中核ワークフロー�
 
 ### Phase 2: 開発コアツール整備（編集・コード全文検索・コマンドパレット）
 
+**実装済み（2026-12-03）**。変更履歴は
+[`docs/changelog/2026-12/2026-12-03-workspace-edit-and-grep.md`](../changelog/2026-12/2026-12-03-workspace-edit-and-grep.md)
+を参照する。
+
 - **目的**: 閲覧専用ツールから「編集・検索・キーボード操作が完結する開発環境」へ引き上げる。
 - **主な作業**:
   - Rust (`fxg-protocol` / `fxg-node` / `fxg-hub`): `fs/write`（楽観ロック・原子的保存・監査ログ・ハブ中継）と `fs/grep`（`ignore` + `grep-searcher`・境界検証・上限制御）の実装と `mise run types` 同期。
   - UI: `FileView` の Monaco 編集・保存・未保存保護・競合解決バナー。
   - UI: 左サイドバー `Code Search` パネルと該当行ジャンプ。
-  - UI: `CommandRegistry` と統一コマンドパレット（`Cmd+K` / `Ctrl+Shift+P`、クイックオープンは `Cmd+P` / `Ctrl+Shift+O`）。
+  - UI: `CommandRegistry` と統一コマンドパレット（`Cmd+K` / `Cmd/Ctrl+Shift+P`、クイックオープンは `Cmd/Ctrl+P` / `Ctrl+Shift+O`）。
 - **完了条件**: ブラウザ内でコード検索 → ジャンプ → 軽い手修正 → 保存 → Changes 更新までが一貫してキーボード主導で行えること。
 
 ### Phase 3: AI ネイティブ連携ループ
