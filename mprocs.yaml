@@ -1,23 +1,14 @@
 procs:
   backend:
-    cmd:
-      - watchexec
-      - -r
-      - -w
-      - crates
-      - -w
-      - Cargo.toml
-      - -w
-      - Cargo.lock
-      - --stop-signal
-      - SIGINT
-      - --
-      - cargo
-      - run
-      - -p
-      - fxg-cli
-      - --
-      - up
+    cmd: [
+      "mise", "watch",
+      "-w", "crates",
+      "-w", "Cargo.toml",
+      "-w", "Cargo.lock",
+      "--stop-signal", "SIGINT",
+      "dev:cli",
+      "up"
+    ]
     stop: SIGINT
 
   ui:
