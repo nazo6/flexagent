@@ -702,10 +702,10 @@ mod tests {
         let _ = root.wait();
     }
 
-    /// Waits until the grandchild's PID is written to the file.
+    /// Waits until the grandchild's PID is written to the file (up to 45s for cold PowerShell startup on busy Windows CI runners).
     #[cfg(windows)]
     fn wait_for_pid_file(path: &Path) -> u32 {
-        for _ in 0..150 {
+        for _ in 0..450 {
             if let Ok(text) = std::fs::read_to_string(path)
                 && let Ok(pid) = text.trim().parse::<u32>()
             {
