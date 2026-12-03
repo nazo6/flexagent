@@ -13,11 +13,6 @@
 //! - `--mode terminal`: starts a long-running command through `terminal/create`
 //!   and ends the turn while the command keeps running
 
-#![allow(
-    clippy::disallowed_types,
-    reason = "mock agent operates directly on raw JSON-RPC messages; see docs/06-type-safety.md"
-)]
-
 use std::io::{self, BufRead, Write};
 
 use serde_json::{Value, json};

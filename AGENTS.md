@@ -178,12 +178,11 @@
   - ドメイン値 (`kind` / `status` / `role` / `mode` / `client_source` など) を
     `String` で持たず、外部境界で enum に変換する。未知値は
     `Unknown(String)` で保持し、既定値に丸めない。
-  - `serde_json::Value` は境界専用。`RawJson` または
-    理由付きの file-level `#![allow(clippy::disallowed_types)]` を置いた
-    ファイルでのみ使う。
+  - `serde_json::Value` は境界専用。`RawJson` を使うか、境界である理由を
+    コメントで明示する。
   - `kind.starts_with(...)` / `status == "..."` のような文字列判定を書かない。
     enum のメソッド (`is_always()` など) を使う。
-  - `cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) を通す。残存する allow は型化完了時に削除する。
+  - `cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) を通す。
   - 詳細: [`docs/06-type-safety.md`](docs/06-type-safety.md)
 - **変更履歴 (Changelog) と設計提案 (Proposal) の記録**:
   - 複数クレートに跨がる設計変更や複数フェーズの実装計画は `docs/proposals/YYYY-MM-DD-title.md`

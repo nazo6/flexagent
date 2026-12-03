@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_types,
-    reason = "OpenCode v2 session/history payloads are parsed at this external boundary"
-)]
-
 use super::*;
 
 #[async_trait]

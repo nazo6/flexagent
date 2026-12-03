@@ -1,10 +1,5 @@
 //! Provisioner CRUD (`/api/v1/provisioners`).
 
-#![allow(
-    clippy::disallowed_types,
-    reason = "tests assert raw JSON responses; see docs/06-type-safety.md"
-)]
-
 use fxg_hub::Hub;
 use fxg_hub::state::HubOptions;
 use fxg_protocol::paths::{Paths, Role};

@@ -1,11 +1,6 @@
 //! Tests for unauthenticated health probes, auth enforcement, token rotation,
 //! and hub diagnostics.
 
-#![allow(
-    clippy::disallowed_types,
-    reason = "tests assert raw JSON responses; see docs/06-type-safety.md"
-)]
-
 use fxg_hub::Hub;
 use fxg_hub::state::HubOptions;
 use fxg_protocol::paths::{Paths, Role};

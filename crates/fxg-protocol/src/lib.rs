@@ -18,13 +18,6 @@
 //! `ui/src/lib/generated/bindings.ts` automatically (internal types such as the
 //! configuration file schemas are not exported).
 
-// Protocol type definitions are the declared JSON boundary.
-#![allow(
-    clippy::disallowed_types,
-    clippy::wildcard_enum_match_arm,
-    reason = "protocol boundary definitions; see docs/06-type-safety.md"
-)]
-
 mod string_enum;
 
 pub mod client_api;

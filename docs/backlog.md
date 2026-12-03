@@ -15,7 +15,6 @@
 出典: [`docs/proposals/2026-11-08-type-safety-plan.md`](./proposals/2026-11-08-type-safety-plan.md) / [`docs/06-type-safety.md`](./06-type-safety.md)
 
 - [ ] Tier C 相当の ID newtype 化検討（`PermissionRequestId`, `ElicitationId`, `AgentId`）
-- [ ] 残存しているファイル単位 `#![allow(clippy::disallowed_types)]` / crate ルート `wildcard_enum_match_arm` allow の段階的削除
 
 ## 3. エラー処理・診断性の残項目
 

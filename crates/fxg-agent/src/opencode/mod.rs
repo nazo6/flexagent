@@ -23,11 +23,6 @@
 //! Design: `docs/04-agent-drivers-and-windows.md` and
 //! `docs/proposals/2026-11-14-opencode-native-driver.md`.
 
-#![allow(
-    clippy::disallowed_types,
-    reason = "OpenCode v2 HTTP/SSE payloads are parsed at this external boundary"
-)]
-
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

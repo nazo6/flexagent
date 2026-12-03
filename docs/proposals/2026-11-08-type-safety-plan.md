@@ -8,6 +8,12 @@
   `docs/06-type-safety.md`（新規）, `ui/tsconfig.json`, `ui/.oxlintrc.json`,
   `ui/src/lib/generated/bindings.ts`（生成物）
 
+> **追記 (2026-12-04)**: 型モデリング（open enum / `RawJson` / ID newtype）は
+> 維持しているが、Phase 0 で導入したカスタム clippy 境界 lint
+> (`disallowed_types` / `disallowed_methods` / `wildcard_enum_match_arm`) は
+> 実効性が低いため削除した。現在の運用は
+> [`docs/06-type-safety.md`](../06-type-safety.md) §4.1 を参照。
+
 ---
 
 ## 1. 目的と設計原則

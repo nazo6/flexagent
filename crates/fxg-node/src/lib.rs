@@ -17,12 +17,6 @@
 //! - `daemon`: node daemon (local HTTP/WS server + authentication)
 
 #![warn(missing_docs)]
-// Migration baseline: remove this crate-level allow as Phase 1 of
-// `docs/proposals/2026-11-08-type-safety-plan.md` lands.
-#![allow(
-    clippy::wildcard_enum_match_arm,
-    reason = "type-safety migration baseline; see docs/06-type-safety.md"
-)]
 
 pub(crate) mod agent_auth;
 pub mod daemon;

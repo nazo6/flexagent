@@ -28,10 +28,6 @@ struct ProjectSpec {
     path: String,
 }
 
-#[allow(
-    clippy::disallowed_methods,
-    reason = "EnvLookup treats a missing variable as absent; the example does not need the error"
-)]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Never seed the real data directory: this tool is for a throwaway home.

@@ -17,11 +17,6 @@
 //!   writes compute a unified diff and attach it to the event.
 //!   `terminal/*` is executed via `fxg-pty`.
 
-#![allow(
-    clippy::disallowed_types,
-    reason = "ACP SDK <-> FXG conversions use serde_json::Value as an intermediate; see docs/06-type-safety.md"
-)]
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

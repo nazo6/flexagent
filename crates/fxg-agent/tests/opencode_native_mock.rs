@@ -1,7 +1,5 @@
 #![allow(
-    clippy::disallowed_types,
     clippy::let_underscore_must_use,
-    clippy::wildcard_enum_match_arm,
     reason = "the mock server speaks raw OpenCode JSON and intentionally ignores events the test does not assert"
 )]
 

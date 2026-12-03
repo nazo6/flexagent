@@ -13,7 +13,7 @@
 | `mise run dev`                 | `dekit mprocs` で隔離された dev バックエンド (`fxg up`: hub `:8081` + node `:7861`、Rust 変更で自動リビルド) と Vite dev server (`:5173` → `:8081`) を並列起動 |
 | `mise run dev:cli` (`fxg-dev`) | デバッグバイナリを隔離された dev home に対して実行（例: `fxg-dev doctor`、§5.3）                                                                               |
 | `mise run fmt` / `fmt:check`   | Rust (`rustfmt`), TOML (`tombi`), Markdown/JSON/YAML/TS/Svelte (`oxfmt`) の一括整形・検査                                                                      |
-| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` の型安全・エラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                               |
+| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` のエラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                                       |
 | `mise run check:ui`            | UI の `ESLint`, `svelte-check`, `Vitest`, 本番ビルドを一括実行                                                                                                 |
 | `mise run check`               | コミット前の全検証（`fmt:check` + `check:rust` + `check:ui`）                                                                                                  |
 | `mise run types`               | `fxg-protocol` から `specta` で `ui/src/lib/generated/bindings.ts` を再生成                                                                                    |

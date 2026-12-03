@@ -1,8 +1,3 @@
-#![allow(
-    clippy::wildcard_enum_match_arm,
-    reason = "the real-driver test only asserts the events it needs"
-)]
-
 //! Real OpenCode v2 integration test (ignored by default).
 //!
 //! Run with:

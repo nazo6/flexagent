@@ -187,26 +187,25 @@ impl PermissionOptionKind {
 
 ### 4.1 clippy
 
-`clippy.toml` で `serde_json::Value` を `disallowed-types` に指定し、
-`Cargo.toml` の `[workspace.lints.clippy]` で次を有効化している（`mise run check:rust` / `cargo clippy --workspace --all-targets -- -D warnings` でエラー化）。
+`cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) は
+組み込みの clippy lint と、エラー握りつぶしを防ぐ `let_underscore_must_use` /
+`map_err_ignore` を検査する。
 
-- `clippy::disallowed_types`
-- `clippy::wildcard_enum_match_arm`
-- 既存の `let_underscore_must_use` / `map_err_ignore` / `disallowed_methods`
+型安全性のためのカスタム境界 lint（`disallowed_types` /
+`disallowed_methods` / `wildcard_enum_match_arm`）は 2026-12-04 に削除した。
 
-`serde_json::Value` の既存使用は、移行ベースラインとして
-**ファイル（モジュール）単位** の `#![allow(..., reason = "...")]` で許可している。
+- `wildcard_enum_match_arm` は全 crate で `allow` されており実質無効だった。
+  外部 SDK の `non_exhaustive` enum を `_ => Unknown(raw)` で受ける設計とも
+  噛み合わない。
+- `disallowed_types` は `serde_json::Value` の明示的な型注釈しか検出できず、
+  `serde_json::json!` や型推論の `Value` を止められなかった。allow も
+  crate / モジュール単位で広く、境界を強制できていなかった。
+- `disallowed_methods` は `Result::ok` / `Result::unwrap_or_default` を対象に
+  していたが、実質的な発火がほぼなかった。
 
-```rust
-#![allow(
-    clippy::disallowed_types,
-    reason = "elicitation payloads are Phase 2 typed; see docs/06-type-safety.md"
-)]
-```
-
-新設ファイルや既存ファイルでこれらの型を扱う際は、境界で型化する。
-ファイル単位の `#![allow(..., reason = "...")]` は型化が完了したモジュールから
-順次削除する。
+型安全性は **境界で型に変換し、内側では型だけを扱う** ことで守る。
+`serde_json::Value` を使う場合は `RawJson` にするか、境界である理由を
+コメントとレビューで明示する。clippy は標準 lint の範囲で補助する。
 
 ### 4.2 specta の型同期
 
@@ -247,4 +246,4 @@ UI 側で `status: string` のような独自型を作らず、生成型を使�
 
 ## 7. 適用状況と残課題
 
-`PermissionOptionKind` / `ToolCallKind` / `ToolCallStatus` / `AuditAction` / `EventType` 等の主要ドメイン値は `open_string_enum!` で型化済み（未知値は `Unknown(String)` 保持）、非構造化ペイロードは `RawJson`、主要 ID（`CommandId` / `NodeId` / `SessionId` / `EventId` / `ProjectId`）は newtype 化済みです。残る ID newtype 化やベースライン allow の削除は [`docs/backlog.md`](./backlog.md) で管理します。
+`PermissionOptionKind` / `ToolCallKind` / `ToolCallStatus` / `AuditAction` / `EventType` 等の主要ドメイン値は `open_string_enum!` で型化済み（未知値は `Unknown(String)` 保持）、非構造化ペイロードは `RawJson`、主要 ID（`CommandId` / `NodeId` / `SessionId` / `EventId` / `ProjectId`）は newtype 化済みです。残る ID newtype 化は [`docs/backlog.md`](./backlog.md) で管理します。

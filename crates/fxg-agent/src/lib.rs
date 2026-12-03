@@ -13,13 +13,6 @@
 //! - [`acp::registry`]: fetching and caching the ACP Registry (`registry.json`)
 //! - [`opencode`][]: `OpenCodeNativeDriver` (OpenCode v2 HTTP + SSE)
 
-// Migration baseline: remove this crate-level allow as Phase 1 of
-// `docs/proposals/2026-11-08-type-safety-plan.md` lands.
-#![allow(
-    clippy::wildcard_enum_match_arm,
-    reason = "type-safety migration baseline; see docs/06-type-safety.md"
-)]
-
 pub mod acp;
 pub mod auth;
 pub mod catalog;
