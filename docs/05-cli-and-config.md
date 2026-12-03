@@ -18,10 +18,14 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 - **プロセス**: `fxg node start|stop|restart|status` と
   `fxg hub start|stop|restart|status`。前景起動が既定で、`--detach` で
   バックグラウンド起動。単一マシンでも hub と node の 2 プロセスを起動する。
-- **常駐**: `fxg service install [node|hub]` は OS ログイン時の登録を行う。
-  Linux / macOS は登録時に即時起動し、Windows は次回ログオン時に起動する。
+  単一マシンで手早く起動したい場合は `fxg up` が `hub` と `node` の両方を
+  前景で起動・監視し、未ペアリングなら自動でローカルペアリングする。
+- **常駐**: `fxg service install [all|node|hub]`（省略時は `all`）は OS
+  ログイン時の登録を行う。
+  Linux / macOS は登録時に即時起動し（`all` の場合はローカルペアリングも試行する）、
+  Windows は次回ログオン時に起動する。
   unit が登録済みなら `node` / `hub` の `start` / `stop` / `restart` が
-  systemd / launchd / Task Scheduler に委譲する。
+  systemd / launchd / Task Scheduler に委譲する（`FXG_HOME` 指定時は委譲しない）。
 - **対象の指定**: フラグではなく位置引数（`fxg logs hub`、
   `fxg service install hub`）。
 - **緊急停止**: 全ノード一斉の kill switch はハブの Web UI /
@@ -31,8 +35,9 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 ### 1.2 コマンド群
 
 - `fxg`: サブコマンドを指定せずに実行するとヘルプを表示する（プロセスは起動しない）。
+- `fxg up`: 単一マシン向けにローカルの `hub` と `node` を前景でまとめて起動・ペアリングする。
 - `fxg hub web`: ハブのトークン付き URL を表示し、既定ブラウザで開く。
-- `fxg node ...`: ローカルノードの起動・停止・状態・ペアリング・解除。
+- `fxg node ...`: ローカルノードの起動・停止・状態・ペアリング（同一マシン上のハブとは `--local` で接続可能）・解除。
   ノードの接続先は `<state>/node/node.addr` だけで解決し、設定ファイルの
   アドレスは停止時の表示にだけ使う。
 - `fxg hub ...`: ハブの起動・停止・状態・Web アクセストークン・

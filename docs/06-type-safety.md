@@ -188,7 +188,7 @@ impl PermissionOptionKind {
 ### 4.1 clippy
 
 `clippy.toml` で `serde_json::Value` を `disallowed-types` に指定し、
-`mise run lint:errors` で次を有効化している。
+`Cargo.toml` の `[workspace.lints.clippy]` で次を有効化している（`mise run check:rust` / `cargo clippy --workspace --all-targets -- -D warnings` でエラー化）。
 
 - `clippy::disallowed_types`
 - `clippy::wildcard_enum_match_arm`
@@ -230,7 +230,7 @@ UI 側で `status: string` のような独自型を作らず、生成型を使�
 - [ ] `_ =>` で既定値に丸めていないか
 - [ ] DB に保存する場合、row 変換で enum になっているか
 - [ ] UI が生成型を使っているか（`JsonValue` / `unknown` を再定義していないか）
-- [ ] `mise run lint:errors` が通るか
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) が通るか
 
 ---
 

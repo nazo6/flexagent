@@ -28,7 +28,7 @@ UI のエラーバナー「Details」からは、このページの対応する�
 
 ## エラー処理の規約（開発者向け）
 
-1. `Result` を暗黙に捨てない。`mise run lint:errors` が
+1. `Result` を暗黙に捨てない。`Cargo.toml` (`[workspace.lints.clippy]`) の clippy ルールが
    `let _ =` / `map_err(|_|)` / `Result::ok` / `Result::unwrap_or_default` を禁止する。
    意図的に無視する場合は `fxg_protocol::discard_with!` に理由を書く。
 2. ユーザーに影響する失敗は、ログだけでなく状態（`StatusChanged(Error)` / エラー応答）として表面化する。

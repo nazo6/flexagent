@@ -24,7 +24,7 @@
 - **一時VM (`fxg internal stdio`) の出力分離**: 環境構築・プロビジョナー
   ログはすべて `stderr` (`>&2`) に出力し、`stdout`
   はプロトコル通信 (JSON Lines) 専用として保護する。
-- **CLI はライフサイクルのみ**: CLI (`fxg`) は `hub` / `node` / `service` /
+- **CLI はライフサイクルのみ**: CLI (`fxg`) は `up` / `hub` / `node` / `service` /
   `logs` / `doctor` と隠し `internal` だけを提供する。ノード操作は制御 API
   (`node.addr`、既定 `127.0.0.1:7860`) の loopback HTTP を使い、Local IPC
   (Named Pipe / UDS) は持たない。セッション・エージェント・Worktree の操作は
@@ -183,7 +183,7 @@
     ファイルでのみ使う。
   - `kind.starts_with(...)` / `status == "..."` のような文字列判定を書かない。
     enum のメソッド (`is_always()` など) を使う。
-  - `mise run lint:errors` を通す。残存する allow は型化完了時に削除する。
+  - `cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) を通す。残存する allow は型化完了時に削除する。
   - 詳細: [`docs/06-type-safety.md`](docs/06-type-safety.md)
 - **変更履歴 (Changelog) と設計提案 (Proposal) の記録**:
   - 複数クレートに跨がる設計変更や複数フェーズの実装計画は `docs/proposals/YYYY-MM-DD-title.md`
