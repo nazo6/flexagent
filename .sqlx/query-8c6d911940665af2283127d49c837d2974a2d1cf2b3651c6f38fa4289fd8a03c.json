@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO node_settings\n            (id, name, project_scan_dirs_json, revision, updated_at)\n        VALUES (1, ?, '[]', 1, ?)\n        ON CONFLICT(id) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8c6d911940665af2283127d49c837d2974a2d1cf2b3651c6f38fa4289fd8a03c"
+}

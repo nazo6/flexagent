@@ -96,11 +96,12 @@ async fn healthz() -> Response {
 async fn readyz(State(state): State<ControlState>) -> Response {
     match state.daemon.db().list_projects().await {
         Ok(_) => (StatusCode::OK, "ok").into_response(),
-        Err(err) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("database not ready: {err}"),
-        )
-            .into_response(),
+        Err(err) => {
+            // `readyz` is unauthenticated: log the cause and answer with a fixed
+            // body so the database error text does not leak.
+            tracing::warn!("readiness probe failed: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "database not ready").into_response()
+        }
     }
 }
 
@@ -130,7 +131,12 @@ async fn info(State(state): State<ControlState>) -> Response {
 }
 
 async fn count_sessions(db: &Db) -> Result<u64, fxg_db::DbError> {
-    let filter = fxg_db::queries::SessionFilter::default();
+    // "Sessions stored on this node" includes archived ones; only tombstones
+    // are excluded (by the filter).
+    let filter = fxg_db::queries::SessionFilter {
+        archive_state: fxg_protocol::common::ArchiveState::All,
+        ..Default::default()
+    };
     let page = db.list_session_page(&filter).await?;
     Ok(page.sessions.len() as u64)
 }

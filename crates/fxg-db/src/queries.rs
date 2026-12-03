@@ -183,11 +183,14 @@ pub async fn list_session_page(
 }
 
 /// SQL expression of the keyset sort key (matches [`SessionCursor::sort_key`]).
+///
+/// The pinned-first order is carried by the cursor's `pinned` flag, not by the
+/// sort key: pinned rows are still ordered by `updated_at` within their group.
 fn session_sort_key(filter: &SessionFilter) -> &'static str {
     if filter.archive_state == ArchiveState::Archived {
         "o.archived_at"
     } else {
-        "CASE WHEN o.pinned_at IS NOT NULL THEN o.pinned_at ELSE s.updated_at END"
+        "s.updated_at"
     }
 }
 
@@ -198,72 +201,94 @@ async fn fetch_session_page(
 ) -> Result<SessionPage, DbError> {
     // Per-project paging uses a window function so one request returns the first
     // N sessions of *every* project (a busy project can no longer fill the
-    // global limit and push the others off the first page).
+    // global limit and push the others off the first page). One extra row per
+    // project (`N + 1`) tells us whether that project has an older page without
+    // an additional probe query.
     let per_project_limit = filter
         .per_project_limit
         .filter(|_| filter.project_id.is_none());
     let archived_order = filter.archive_state == ArchiveState::Archived;
+    let limit = filter
+        .limit
+        .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX));
 
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT ");
     if per_project_limit.is_some() {
         builder.push("* FROM (SELECT ");
     }
     builder.push(SESSION_ROW_COLUMNS);
-    if per_project_limit.is_some() {
-        // The outer query needs the sort key and the rank as named columns.
-        builder.push(
-            ", CASE WHEN o.pinned_at IS NOT NULL THEN 1 ELSE 0 END AS is_pinned \
-             , o.archived_at AS ranked_archived_at \
-             , ROW_NUMBER() OVER (PARTITION BY s.project_id ORDER BY ",
-        );
+    if let Some(cap) = per_project_limit {
+        builder.push(", ROW_NUMBER() OVER (PARTITION BY s.project_id ORDER BY ");
         push_order_terms(&mut builder, archived_order);
         builder.push(") AS project_rank");
-    }
-    builder
-        .push(" FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id");
-    push_session_filters(&mut builder, filter);
-    if per_project_limit.is_some() {
+        builder.push(
+            " FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",
+        );
+        push_session_filters(&mut builder, filter);
         builder
             .push(") ranked WHERE ranked.project_rank <= ")
-            .push_bind(i64::from(per_project_limit.unwrap_or(1)));
-        // The inner window ordering already picked the first N per project; the
-        // outer sort restores the global order for display.
+            .push_bind(i64::from(cap) + 1);
+        // The inner window ordering already picked the first N (+1) per
+        // project; the outer sort restores the global order for display.
         if archived_order {
-            builder.push(" ORDER BY ranked.ranked_archived_at DESC, ranked.session_id ASC");
+            builder.push(" ORDER BY ranked.org_archived_at DESC, ranked.session_id ASC");
         } else {
             builder.push(
-                " ORDER BY ranked.is_pinned DESC, ranked.updated_at DESC, ranked.session_id ASC",
+                " ORDER BY (ranked.org_pinned_at IS NOT NULL) DESC, ranked.updated_at DESC, ranked.session_id ASC",
             );
         }
     } else {
+        builder.push(
+            " FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",
+        );
+        push_session_filters(&mut builder, filter);
         push_session_order(&mut builder, filter);
     }
-    limit_push(&mut builder, filter.limit, per_project_limit.is_some());
+    limit_push(&mut builder, filter.limit);
 
-    let mut rows = builder
-        .build_query_as::<SessionRow>()
-        .fetch_all(pool)
-        .await?;
-    let limit = filter
-        .limit
-        .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX));
-    let has_more = if per_project_limit.is_some() {
-        // The per-project window already bounds the result; `has_more` reflects
-        // whether the global limit cut anything.
-        false
+    let (sessions, projects_with_more, has_more) = if let Some(cap) = per_project_limit {
+        let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+        let rows = builder
+            .build_query_as::<RankedSessionRow>()
+            .fetch_all(pool)
+            .await?;
+        let mut projects_with_more = Vec::new();
+        let mut sessions = Vec::with_capacity(rows.len());
+        for row in rows {
+            let rank = usize::try_from(row.project_rank).unwrap_or(usize::MAX);
+            if rank > cap {
+                // The look-ahead row: the project has an older page.
+                projects_with_more.push(row.session.project_id.clone());
+                continue;
+            }
+            sessions.push(row.session.into_summary()?);
+        }
+        // The global limit still bounds the response. When it cuts rows, the
+        // per-project continuation falls back to an explicit probe because the
+        // cut rows may belong to projects without a look-ahead row.
+        let has_more = limit.is_some_and(|limit| sessions.len() > limit);
+        if let Some(limit) = limit {
+            sessions.truncate(limit);
+        }
+        (sessions, Some(projects_with_more), has_more)
     } else {
-        limit.is_some_and(|limit| rows.len() > limit)
+        let mut rows = builder
+            .build_query_as::<SessionRow>()
+            .fetch_all(pool)
+            .await?;
+        let has_more = limit.is_some_and(|limit| rows.len() > limit);
+        if let Some(limit) = limit {
+            rows.truncate(limit);
+        }
+        let sessions = rows
+            .into_iter()
+            .map(SessionRow::into_summary)
+            .collect::<Result<Vec<_>, _>>()?;
+        (sessions, None, has_more)
     };
-    if let Some(limit) = limit {
-        rows.truncate(limit);
-    }
 
-    let sessions = rows
-        .into_iter()
-        .map(SessionRow::into_summary)
-        .collect::<Result<Vec<_>, _>>()?;
     let project_cursors = if with_project_cursors {
-        project_cursors(pool, filter, &sessions, has_more).await?
+        project_cursors(pool, filter, &sessions, has_more, projects_with_more).await?
     } else {
         Vec::new()
     };
@@ -276,7 +301,7 @@ async fn fetch_session_page(
 }
 
 /// Appends `filter.limit` with the one-row `has_more` look-ahead.
-fn limit_push(builder: &mut QueryBuilder<Sqlite>, limit: Option<u32>, _ranked: bool) {
+fn limit_push(builder: &mut QueryBuilder<Sqlite>, limit: Option<u32>) {
     if let Some(limit) = limit {
         builder.push(" LIMIT ").push_bind(i64::from(limit) + 1);
     }
@@ -292,12 +317,13 @@ fn push_order_terms(builder: &mut QueryBuilder<Sqlite>, archived: bool) {
 }
 
 /// Cursor of one entry, matching the current ordering.
-fn cursor_of(filter: &SessionFilter, session: &SessionSummary) -> SessionCursor {
+///
+/// Shared with the REST handler so the cursor the API hands back and the
+/// cursor the SQL keyset predicate consumes can never drift apart.
+pub fn session_cursor(filter: &SessionFilter, session: &SessionSummary) -> SessionCursor {
     let pinned = session.pinned_at.is_some();
     let sort_key = if filter.archive_state == ArchiveState::Archived {
         session.archived_at.unwrap_or(session.updated_at)
-    } else if let Some(pinned_at) = session.pinned_at {
-        pinned_at
     } else {
         session.updated_at
     };
@@ -313,11 +339,17 @@ fn cursor_of(filter: &SessionFilter, session: &SessionSummary) -> SessionCursor 
 /// A project present in `sessions` gets an entry. Its `next_cursor` is the last
 /// session of that project in the page when the project has an older matching
 /// session, and `None` when it is fully loaded.
+///
+/// `projects_with_more` is the look-ahead result of the per-project window; a
+/// project listed there has an older page without a probe. When the global
+/// limit cut the page (`has_more`), the cut rows may belong to projects that
+/// had no look-ahead row, so those are probed explicitly.
 async fn project_cursors(
     pool: &SqlitePool,
     filter: &SessionFilter,
     sessions: &[SessionSummary],
     has_more: bool,
+    projects_with_more: Option<Vec<ProjectId>>,
 ) -> Result<Vec<ProjectSessionCursor>, DbError> {
     let mut project_ids: Vec<&ProjectId> = Vec::new();
     for session in sessions {
@@ -333,9 +365,12 @@ async fn project_cursors(
             .rev()
             .find(|session| &session.project_id == project_id)
             .expect("project is present in the page");
-        let last_cursor = cursor_of(filter, last);
+        let last_cursor = session_cursor(filter, last);
 
-        let has_older = if has_more {
+        let needs_probe = projects_with_more
+            .as_ref()
+            .map_or(has_more, |more| has_more || more.contains(project_id));
+        let has_older = if needs_probe {
             let mut probe = filter.clone();
             probe.project_id = Some(project_id.clone());
             probe.cursor = Some(last_cursor.clone());
@@ -450,7 +485,9 @@ fn push_session_filters(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilt
             .push_bind(pattern.clone())
             .push(" ESCAPE '\\' OR s.project_id LIKE ")
             .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR s.local_path LIKE ")
+            .push(" ESCAPE '\\' OR EXISTS (SELECT 1 FROM projects p WHERE p.project_id = s.project_id AND p.name LIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '\\') OR s.local_path LIKE ")
             .push_bind(pattern.clone())
             .push(" ESCAPE '\\' OR COALESCE(s.git_branch, '') LIKE ")
             .push_bind(pattern.clone())
@@ -1353,6 +1390,14 @@ impl SessionRow {
             pinned_at: self.org_pinned_at,
         })
     }
+}
+
+#[derive(sqlx::FromRow)]
+struct RankedSessionRow {
+    #[sqlx(flatten)]
+    session: SessionRow,
+    /// 1-based position within the project (`per_project_limit` window)
+    project_rank: i64,
 }
 
 #[derive(sqlx::FromRow)]

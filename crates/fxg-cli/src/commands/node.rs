@@ -113,7 +113,6 @@ impl NodeStartArgs {
             config.listen_addr_explicit = true;
         }
         config.allowed_hosts = config_file.allowed_hosts.clone();
-        config.allowed_origins = config_file.allowed_origins.clone();
         config.log = self.effective_log_config(config_file);
         config
     }

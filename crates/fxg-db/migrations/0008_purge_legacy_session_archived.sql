@@ -1,0 +1,14 @@
+-- Purge the retired `session_archived` events.
+--
+-- Archive used to be an event. `UnifiedEventPayload::SessionArchived` was
+-- removed in 0007 and its state moved to `session_organization`, but the old
+-- rows stay in the append-only log. Any reader that decodes a session's events
+-- (history API, WS replay, projection rebuild, and the node's outbox) would
+-- fail on them with `InvalidPayload`, so a session archived before the upgrade
+-- becomes unreadable.
+--
+-- The rows carry nothing that 0007 did not already copy, so dropping them is
+-- lossless. The `node_seq` gap left behind is harmless: sequence numbers are
+-- only compared for ordering and idempotency, and a session that was archived
+-- had already delivered the event everywhere it mattered.
+DELETE FROM session_events WHERE event_type = 'session_archived';

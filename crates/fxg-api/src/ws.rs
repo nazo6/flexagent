@@ -249,6 +249,15 @@ pub(crate) async fn handle_client_ws<B: ClientApiBackend>(backend: B, socket: We
                         );
                         break;
                     }
+                    // Archive / pin notifications are not part of the persisted
+                    // log, so they were dropped with the lag. Ask the client to
+                    // refetch the session list instead of leaving it stale.
+                    if send_ws_json(&mut sender, &ServerWsMessage::SessionsInvalidated)
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
