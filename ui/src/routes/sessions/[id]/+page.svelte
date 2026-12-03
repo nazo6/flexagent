@@ -25,6 +25,7 @@
   import type { DockLauncherId } from "#lib/dock/registry.ts";
   import { dock } from "#lib/stores/dock.svelte.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
+  import { workbench } from "#lib/workbench/store.svelte.ts";
   import { motion } from "#lib/motion.svelte.ts";
   import {
     provisioningLogLines,
@@ -168,12 +169,31 @@
   /** Ignore sub-pixel / rubber-band jitter when reading the scroll direction. */
   const HEADER_SCROLL_STEP_PX = 10;
   let lastUserItemKey: string | null = null;
+  /** Guards workbench writes while the session projection updates in place. */
+  let workbenchContextKey: string | null = null;
 
   // The workspace owns the dock state; the session only supplies tool context.
   // Switching sessions inside one workspace must not reset the active tool or
   // open file previews.
   $effect(() => {
     dock.setContext(dockContext);
+  });
+
+  // Keep the workbench layout pointed at this session's workspace and make its
+  // chat tab the active one. The layout still renders through the existing
+  // session page until the pane shell lands in Phase 1a.
+  $effect(() => {
+    const current = session;
+    const nextKey =
+      current === null
+        ? null
+        : `${current.node_id}\u0000${current.local_path}\u0000${current.session_id}`;
+    if (nextKey === workbenchContextKey) return;
+    workbenchContextKey = nextKey;
+    workbench.setContext(
+      current === null ? null : { nodeId: current.node_id, localPath: current.local_path },
+    );
+    if (current !== null) workbench.openChat(current.session_id);
   });
 
   // Mobile layers close on the system back gesture instead of leaving the
