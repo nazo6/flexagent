@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { untrack } from "svelte";
   import WorkspaceWorkbench from "#lib/components/workbench/WorkspaceWorkbench.svelte";
   import { Button } from "#lib/components/ui/button/index.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -88,7 +89,7 @@
     for (const session of sync.sessions) {
       if (session.node_id === nodeId) paths.add(session.local_path);
     }
-    workbench.pruneNodeWorkspaces(nodeId, paths);
+    untrack(() => workbench.pruneNodeWorkspaces(nodeId, paths));
   });
 
   $effect(() => {
@@ -101,7 +102,7 @@
       if (notFound) workbench.setContext(null);
       return;
     }
-    workbench.setContext({ nodeId, localPath });
+    untrack(() => workbench.setContext({ nodeId, localPath }));
   });
 
   const newSessionHref = $derived.by(() => {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { untrack } from "svelte";
   import WorkspaceWorkbench from "#lib/components/workbench/WorkspaceWorkbench.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
@@ -52,14 +53,24 @@
   // Keep the workbench pointed at this session's workspace and focus its chat
   // tab. The session route stays the deep-link entry point for notifications,
   // search hits, and fork links.
+  let appliedSessionKey: string | null = null;
   $effect(() => {
     const current = session;
-    if (current === null) {
-      workbench.setContext(null);
-      return;
-    }
-    workbench.setContext({ nodeId: current.node_id, localPath: current.local_path });
-    workbench.openChat(current.session_id);
+    const key =
+      current === null
+        ? null
+        : `${current.node_id}\u0000${current.local_path}\u0000${current.session_id}`;
+    if (key === appliedSessionKey) return;
+    appliedSessionKey = key;
+    // The workbench store is written here; do not subscribe this effect to it.
+    untrack(() => {
+      if (current === null) {
+        workbench.setContext(null);
+        return;
+      }
+      workbench.setContext({ nodeId: current.node_id, localPath: current.local_path });
+      workbench.openChat(current.session_id);
+    });
   });
 
   // Deep links may point at a session outside the loaded sidebar pages.

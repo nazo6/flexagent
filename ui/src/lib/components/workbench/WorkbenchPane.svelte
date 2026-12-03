@@ -114,8 +114,8 @@
     onactivate={activateTab}
     onclose={closeTab}
     onpin={(key) => workbench.pinTab(key)}
-    onsplitafter={(key) => workbench.splitPaneWithTab(leaf.id, "horizontal", key, "after")}
-    onsplitdown={(key) => workbench.splitPaneWithTab(leaf.id, "vertical", key, "after")}
+    onsplitafter={() => workbench.splitPaneWithTab(leaf.id, "horizontal", null, "after")}
+    onsplitdown={() => workbench.splitPaneWithTab(leaf.id, "vertical", null, "after")}
     onmaximize={() => workbench.toggleMaximize(leaf.id)}
     onjoin={() => workbench.joinPane(leaf.id)}
     onnewterminal={() => workbench.openNewTerminal(leaf.id)}
