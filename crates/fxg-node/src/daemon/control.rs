@@ -250,11 +250,9 @@ fn verify_token(options: &ControlOptions, headers: &HeaderMap) -> bool {
 }
 
 fn verify_host(options: &ControlOptions, headers: &HeaderMap) -> Option<Response> {
-    let host = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok());
-    let Some(host) = host else {
-        return Some((StatusCode::FORBIDDEN, "missing Host header").into_response());
+    let host = match headers.get(header::HOST).map(|value| value.to_str()) {
+        Some(Ok(host)) => host,
+        _ => return Some((StatusCode::FORBIDDEN, "missing Host header").into_response()),
     };
     let port = options.port;
     let loopback = [

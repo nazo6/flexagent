@@ -77,7 +77,11 @@ pub async fn update_organization(
         });
     }
 
-    let mut tx = pool.begin().await?;
+    // `BEGIN IMMEDIATE` takes the write lock before the reads. A deferred
+    // transaction would upgrade from a read snapshot on the INSERT and can fail
+    // with `SQLITE_BUSY_SNAPSHOT` when node sync commits in between (the busy
+    // timeout does not cover that upgrade, so it surfaced as a 500).
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     // The session must exist. A missing row here is a real 404, not "active".
     let exists = sqlx::query_scalar!(

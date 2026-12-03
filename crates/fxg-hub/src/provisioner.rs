@@ -685,7 +685,12 @@ async fn spawn_child(state: &HubState, request: SpawnRequest) -> Result<SpawnHan
                                     hub_protocol_version = PROTOCOL_VERSION,
                                     "ephemeral node protocol version mismatch; stopping it"
                                 );
-                                let _ = child.start_kill();
+                                if let Err(err) = child.start_kill() {
+                                    tracing::warn!(
+                                        node_id = pump_node_id,
+                                        "failed to stop the mismatched node: {err}"
+                                    );
+                                }
                                 break;
                             }
                         }

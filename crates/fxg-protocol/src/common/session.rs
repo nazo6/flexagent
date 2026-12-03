@@ -370,7 +370,10 @@ impl SessionCursor {
     /// Decodes an opaque `?cursor=` value (`None` when it is malformed).
     pub fn decode(raw: &str) -> Option<Self> {
         let mut parts = raw.splitn(3, ':');
-        let sort_key = parts.next()?.parse().ok()?;
+        let sort_key = match parts.next()?.parse() {
+            Ok(value) => value,
+            Err(_) => return None,
+        };
         let pinned = match parts.next()? {
             "0" => false,
             "1" => true,
