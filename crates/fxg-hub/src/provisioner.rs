@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use fxg_protocol::client_api::ProvisionerTestResponse;
 use fxg_protocol::common::{NodeLifecycleStatus, NodeProjectReport, PromptInput, SessionStatus};
-use fxg_protocol::node_hub::{HubToNodeMsg, NodeToHubMsg};
+use fxg_protocol::node_hub::{HubToNodeMsg, NodeToHubMsg, PROTOCOL_VERSION};
 use fxg_protocol::settings::ProvisionerDefinition;
 use fxg_protocol::util::uuid_v7;
 use fxg_protocol::{CommandId, NodeId};
@@ -671,6 +671,24 @@ async fn spawn_child(state: &HubState, request: SpawnRequest) -> Result<SpawnHan
                                 continue;
                             }
                         };
+                        if let NodeToHubMsg::NodeHello {
+                            protocol_version, ..
+                        } = &message
+                        {
+                            // The stdio transport bypasses the WS handshake, so
+                            // validate the version here before attaching: an old
+                            // ephemeral node must fail loudly, not half-work.
+                            if *protocol_version != PROTOCOL_VERSION {
+                                tracing::error!(
+                                    node_id = pump_node_id,
+                                    node_protocol_version = *protocol_version,
+                                    hub_protocol_version = PROTOCOL_VERSION,
+                                    "ephemeral node protocol version mismatch; stopping it"
+                                );
+                                let _ = child.start_kill();
+                                break;
+                            }
+                        }
                         if let NodeToHubMsg::NodeHello {
                             node_id: hello_node_id,
                             projects,

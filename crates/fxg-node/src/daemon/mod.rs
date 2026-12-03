@@ -63,8 +63,6 @@ pub struct DaemonConfig {
     pub listen_addr_explicit: bool,
     /// Hosts allowed in addition to the loopback family (`[node] allowed_hosts`)
     pub allowed_hosts: Vec<String>,
-    /// Origins allowed in addition to the same origin (`[node] allowed_origins`)
-    pub allowed_origins: Vec<String>,
     /// Whether this is an ephemeral VM / sandbox node (`--ephemeral`; reflected in
     /// NodeHello and the `nodes` row)
     pub ephemeral: bool,
@@ -83,7 +81,6 @@ impl DaemonConfig {
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
             allowed_hosts: Vec::new(),
-            allowed_origins: Vec::new(),
             ephemeral: false,
             paths,
             log: fxg_protocol::config::LogConfig::default(),
@@ -98,7 +95,6 @@ impl DaemonConfig {
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
             allowed_hosts: Vec::new(),
-            allowed_origins: Vec::new(),
             ephemeral: false,
             paths: Paths::resolve(env, Role::Node),
             log: fxg_protocol::config::LogConfig::default(),

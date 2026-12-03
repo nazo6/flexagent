@@ -2767,3 +2767,231 @@ async fn session_search_matches_metadata() {
         .expect("search");
     assert!(hits.is_empty());
 }
+
+#[tokio::test]
+async fn pinned_sessions_page_in_updated_at_order() {
+    use fxg_protocol::client_api::UpdateSessionOrganizationRequest;
+
+    let fixture = Fixture::new(Role::Node).await;
+    let ids = [
+        SessionId::from(uuid_v7()),
+        SessionId::from(uuid_v7()),
+        SessionId::from(uuid_v7()),
+    ];
+    let events = ids
+        .iter()
+        .enumerate()
+        .map(|(index, session_id)| SessionEventEnvelope {
+            event_id: fxg_protocol::EventId::from(uuid_v7()),
+            session_id: session_id.clone(),
+            node_seq: 1,
+            // ids[0] is the oldest, ids[2] the newest.
+            created_at: 1_000 + (index as i64) * 10,
+            payload: session_created_payload(),
+        })
+        .collect::<Vec<_>>();
+    fixture.db.append_events(&events).await.expect("append");
+    // Pin the *oldest* session: it must come first, and paging must still walk
+    // the remaining sessions by `updated_at` (the cursor's sort key).
+    fixture
+        .db
+        .update_session_organization(
+            &ids[0],
+            &UpdateSessionOrganizationRequest {
+                archived: None,
+                pinned: Some(true),
+            },
+        )
+        .await
+        .expect("pin");
+
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    loop {
+        let filter = SessionFilter {
+            limit: Some(1),
+            cursor: cursor.clone(),
+            ..SessionFilter::default()
+        };
+        let page = fixture.db.list_session_page(&filter).await.expect("page");
+        assert_eq!(page.sessions.len(), 1);
+        let session = &page.sessions[0];
+        seen.push(session.session_id.clone());
+        if !page.has_more {
+            break;
+        }
+        cursor = Some(fxg_db::queries::session_cursor(&filter, session));
+    }
+
+    assert_eq!(seen, vec![ids[0].clone(), ids[2].clone(), ids[1].clone()]);
+}
+
+#[tokio::test]
+async fn per_project_limit_reports_continuation_for_projects_with_older_rows() {
+    let fixture = Fixture::new(Role::Node).await;
+    let project_b = "other.example/project-b";
+    let entries = [
+        (PROJECT_ID, LOCAL_PATH, 1_000_i64, "a1"),
+        (project_b, "/tmp/other", 1_500, "b1"),
+        (PROJECT_ID, LOCAL_PATH, 2_000, "a2"),
+        (PROJECT_ID, LOCAL_PATH, 3_000, "a3"),
+    ];
+    for (project_id, local_path, created_at, title) in entries {
+        fixture
+            .db
+            .append_events(&[SessionEventEnvelope {
+                event_id: fxg_protocol::EventId::from(uuid_v7()),
+                session_id: SessionId::from(uuid_v7()),
+                node_seq: 1,
+                created_at,
+                payload: UnifiedEventPayload::SessionCreated {
+                    node_id: NODE_ID.into(),
+                    project_id: project_id.into(),
+                    project_name: project_id.to_owned(),
+                    local_path: local_path.to_owned(),
+                    git_branch: Some("main".to_owned()),
+                    is_worktree: false,
+                    agent_id: "opencode2".to_owned(),
+                    parent_session_id: None,
+                    title: title.to_owned(),
+                },
+            }])
+            .await
+            .expect("append");
+    }
+
+    let page = fixture
+        .db
+        .list_session_page(&SessionFilter {
+            limit: Some(10),
+            per_project_limit: Some(2),
+            ..SessionFilter::default()
+        })
+        .await
+        .expect("page");
+    assert_eq!(
+        page.sessions
+            .iter()
+            .map(|session| session.title.as_str())
+            .collect::<Vec<_>>(),
+        ["a3", "a2", "b1"]
+    );
+    assert!(!page.has_more, "the global limit did not cut anything");
+
+    let cursor_a = page
+        .project_cursors
+        .iter()
+        .find(|cursor| cursor.project_id.as_str() == PROJECT_ID)
+        .expect("project A cursor");
+    assert!(
+        cursor_a.next_cursor.is_some(),
+        "project A has a third session"
+    );
+    let cursor_b = page
+        .project_cursors
+        .iter()
+        .find(|cursor| cursor.project_id.as_str() == project_b)
+        .expect("project B cursor");
+    assert!(cursor_b.next_cursor.is_none(), "project B is fully loaded");
+
+    let a_page = fixture
+        .db
+        .list_session_page(&SessionFilter {
+            project_id: Some(PROJECT_ID.into()),
+            limit: Some(10),
+            cursor: cursor_a.next_cursor.clone(),
+            ..SessionFilter::default()
+        })
+        .await
+        .expect("project A continuation");
+    assert_eq!(
+        a_page
+            .sessions
+            .iter()
+            .map(|session| session.title.as_str())
+            .collect::<Vec<_>>(),
+        ["a1"]
+    );
+}
+
+#[tokio::test]
+async fn upgrade_purges_legacy_session_archived_events() {
+    use std::path::Path;
+    use std::str::FromStr;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("upgrade.db");
+    let url = format!("sqlite://{}", db_path.display());
+    let options = sqlx::sqlite::SqliteConnectOptions::from_str(&url)
+        .expect("options")
+        .create_if_missing(true);
+    let pool = sqlx::SqlitePool::connect_with(options)
+        .await
+        .expect("connect");
+
+    // Build a database that stopped at 0006 (before archive moved out of the
+    // event log), the way an upgraded install looks.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let old = dir.path().join("old-migrations");
+    std::fs::create_dir(&old).expect("old dir");
+    for entry in std::fs::read_dir(&source).expect("read migrations") {
+        let entry = entry.expect("entry");
+        let name = entry.file_name();
+        if name.to_string_lossy().as_ref() < "0007" {
+            std::fs::copy(entry.path(), old.join(&name)).expect("copy migration");
+        }
+    }
+    sqlx::migrate::Migrator::new(old.as_path())
+        .await
+        .expect("migrator")
+        .run(&pool)
+        .await
+        .expect("apply old migrations");
+
+    for sql in [
+        "INSERT INTO nodes (node_id, name, os, arch, version, last_seen_at, created_at) \
+         VALUES ('node-1', 'n', 'linux', 'x86', '0', 0, 0)",
+        "INSERT INTO projects (project_id, name, identity_kind, project_key, created_at, updated_at) \
+         VALUES ('local:test', 'test', 'local', NULL, 0, 0)",
+        "INSERT INTO sessions (session_id, project_id, node_id, local_path, agent_id, title, status, created_at, updated_at, archived_at) \
+         VALUES ('s1', 'local:test', 'node-1', '/tmp', 'test', 't', 'idle', 0, 0, 5)",
+        "INSERT INTO session_events (event_id, session_id, node_seq, event_type, payload_json, created_at) \
+         VALUES ('e1', 's1', 1, 'session_archived', '{\"type\":\"session_archived\",\"data\":{}}', 5)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.expect("seed row");
+    }
+
+    // The full migrator applies 0007 (carry over + drop the column), 0008
+    // (purge the retired event rows) and 0009 (drop dead settings columns).
+    sqlx::migrate::Migrator::new(source.as_path())
+        .await
+        .expect("migrator")
+        .run(&pool)
+        .await
+        .expect("apply upgrade");
+
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM session_events WHERE event_type = 'session_archived'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count");
+    assert_eq!(remaining, 0, "the retired event rows are purged");
+
+    // The archive state itself was carried over by 0007.
+    let archived_at: Option<i64> =
+        sqlx::query_scalar("SELECT archived_at FROM session_organization WHERE session_id = 's1'")
+            .fetch_one(&pool)
+            .await
+            .expect("organization");
+    assert_eq!(archived_at, Some(5));
+
+    // 0009 drops the node tray / VAPID columns.
+    let columns: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('node_settings')")
+            .fetch_all(&pool)
+            .await
+            .expect("columns");
+    assert!(!columns.iter().any(|name| name == "tray"));
+    assert!(!columns.iter().any(|name| name == "vapid_subject"));
+}

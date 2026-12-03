@@ -1261,6 +1261,10 @@ pub enum ServerWsMessage {
     Pong,
     /// Project list or node bindings changed (triggers a `GET /api/v1/projects` refresh).
     ProjectsUpdated,
+    /// The client missed non-persisted session notifications (archive / pin)
+    /// because its WS subscription lagged. It must refetch the session list;
+    /// replaying the persisted event log alone cannot restore them.
+    SessionsInvalidated,
     /// A draft was created, updated, or deleted in the connected store.
     ///
     /// Clients refresh the draft when `revision` is newer than their copy. The

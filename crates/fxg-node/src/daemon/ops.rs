@@ -905,13 +905,6 @@ impl DaemonState {
             &config.allowed_hosts,
             "allowed_hosts",
         );
-        let allowed_origins = sourced_list(
-            &env,
-            self.config().allowed_origins.clone(),
-            fxg_protocol::config::env_keys::NODE_ALLOWED_ORIGINS,
-            &config.allowed_origins,
-            "allowed_origins",
-        );
         let log = &self.config().log;
         let log_level = sourced_string(
             &env,
@@ -955,7 +948,6 @@ impl DaemonState {
                 node_id,
                 listen_addr,
                 allowed_hosts,
-                allowed_origins,
                 log_level,
                 log_file,
                 log_format,

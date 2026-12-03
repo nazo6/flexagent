@@ -18,6 +18,10 @@ pub enum DbError {
     /// Event payload in the DB cannot be decoded (data corruption)
     #[error("invalid event payload in database: {0}")]
     InvalidPayload(String),
+    /// The requested change is not allowed in the session's current state
+    /// (a client error, surfaced as `INVALID_STATE`)
+    #[error("invalid state: {0}")]
+    InvalidState(String),
     /// Attempted to append an event that must not be persisted
     /// (streaming chunks, keystrokes, etc.)
     #[error("event is not persistable: {0}")]

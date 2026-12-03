@@ -97,19 +97,7 @@ pub(crate) async fn list_sessions<B: ClientApiBackend>(
                 .sessions
                 .last()
                 .filter(|_| page.has_more)
-                .map(|session| {
-                    let pinned = session.pinned_at.is_some();
-                    let sort_key = match archive_state {
-                        ArchiveState::Archived => session.archived_at.unwrap_or(session.updated_at),
-                        _ => session.pinned_at.unwrap_or(session.updated_at),
-                    };
-                    SessionCursor {
-                        sort_key,
-                        pinned,
-                        session_id: session.session_id.clone(),
-                    }
-                    .encode()
-                });
+                .map(|session| fxg_db::queries::session_cursor(&filter, session).encode());
             let project_cursors = page
                 .project_cursors
                 .into_iter()

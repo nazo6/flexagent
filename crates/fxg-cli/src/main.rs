@@ -60,7 +60,7 @@ struct Fxg {
 enum Commands {
     /// Agent authentication (login / logout)
     Agents(commands::AgentsArgs),
-    /// Show local logs (node / hub / per-agent stderr)
+    /// Show local logs (node / hub)
     Logs(commands::LogsArgs),
     /// Check the local configuration, database, logs and toolchain
     Doctor(commands::DoctorArgs),

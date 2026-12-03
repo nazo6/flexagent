@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT name, project_scan_dirs_json, tray, vapid_subject, revision, updated_at\n          FROM node_settings\n         WHERE id = 1\n        ",
+  "query": "\n        SELECT name, project_scan_dirs_json, revision, updated_at\n          FROM node_settings\n         WHERE id = 1\n        ",
   "describe": {
     "columns": [
       {
@@ -26,30 +26,8 @@
         }
       },
       {
-        "name": "tray",
-        "ordinal": 2,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "node_settings",
-            "name": "tray"
-          }
-        }
-      },
-      {
-        "name": "vapid_subject",
-        "ordinal": 3,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "node_settings",
-            "name": "vapid_subject"
-          }
-        }
-      },
-      {
         "name": "revision",
-        "ordinal": 4,
+        "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +38,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 5,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -76,11 +54,9 @@
     "nullable": [
       false,
       false,
-      true,
-      true,
       false,
       false
     ]
   },
-  "hash": "472c61a7f073a9167132fce052531e5e548d62d1e50cc224015b7e842d7eaa9c"
+  "hash": "b03f67830383c9b9fa1d134a63b37102c25b304da441af3272cada12a385a44b"
 }

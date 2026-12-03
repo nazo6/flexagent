@@ -229,6 +229,7 @@ impl From<DbError> for ApiError {
             DbError::SessionNotFound(_) | DbError::NodeNotFound(_) => {
                 Self::not_found(err.to_string())
             }
+            DbError::InvalidState(message) => Self::bad_request(message.clone()),
             _ => Self::internal(err),
         }
     }

@@ -10,9 +10,6 @@ use usage::Args;
 pub struct LogsArgs {
     /// Target: node (default) or hub
     target: Option<String>,
-    /// Only show logs related to this session (node only; agent stderr)
-    #[usage(long)]
-    session: Option<String>,
     /// Follow appended log lines
     #[usage(short = 'f', long)]
     follow: bool,
@@ -30,13 +27,6 @@ impl usage::RunAsync for LogsArgs {
             Some("hub") => "hub",
             Some(other) => bail!("unknown target: {other} (node | hub)"),
         };
-
-        if self.session.is_some() {
-            bail!(
-                "`--session` is not available: agent stderr is shown in the hub Web UI \
-                 (the node has no product API)"
-            );
-        }
 
         let env = fxg_protocol::config::process_env;
         let role = if target == "hub" {

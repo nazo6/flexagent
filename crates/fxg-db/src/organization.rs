@@ -57,7 +57,18 @@ pub async fn update_organization(
     request: &UpdateSessionOrganizationRequest,
 ) -> Result<SessionOrganizationResponse, DbError> {
     if request.archived.is_none() && request.pinned.is_none() {
-        // Nothing to change: return the current state instead of writing.
+        // Nothing to change: return the current state instead of writing, but
+        // still verify the session exists (an empty PATCH on a missing session
+        // must be a 404, not a 200 with a phantom broadcast).
+        let exists = sqlx::query_scalar!(
+            r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL"#,
+            session_id.as_str(),
+        )
+        .fetch_optional(pool)
+        .await?;
+        if exists.is_none() {
+            return Err(DbError::SessionNotFound(session_id.to_string()));
+        }
         let (archived_at, pinned_at) = get_organization(pool, session_id).await?;
         return Ok(SessionOrganizationResponse {
             session_id: session_id.clone(),
@@ -109,8 +120,11 @@ pub async fn update_organization(
         pinned_at = None;
     }
     // Pinning an archived session without restoring it first is invalid.
+    // This is a typed state error (400 `INVALID_STATE`), not a payload error:
+    // a concurrent archive can land between the hub's pre-check and this
+    // transaction, and that race must not surface as a 500.
     if request.pinned == Some(true) && archived_at.is_some() && request.archived != Some(false) {
-        return Err(DbError::InvalidPayload(
+        return Err(DbError::InvalidState(
             "cannot pin an archived session; restore it first".to_owned(),
         ));
     }
@@ -345,5 +359,68 @@ mod tests {
         .await
         .expect_err("must reject");
         assert!(matches!(err, DbError::SessionNotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn an_empty_request_still_checks_existence() {
+        let (db, _dir) = test_db().await;
+        let err = update_organization(
+            db.pool(),
+            &session("missing"),
+            &UpdateSessionOrganizationRequest {
+                archived: None,
+                pinned: None,
+            },
+        )
+        .await
+        .expect_err("an empty patch must not invent a session");
+        assert!(matches!(err, DbError::SessionNotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn unarchive_only_when_the_message_is_newer_than_the_archive() {
+        let (db, _dir) = test_db().await;
+        insert_session(&db, "s1").await;
+        update_organization(
+            db.pool(),
+            &session("s1"),
+            &UpdateSessionOrganizationRequest {
+                archived: Some(true),
+                pinned: None,
+            },
+        )
+        .await
+        .expect("archive");
+        let (archived_at, _) = get_organization(db.pool(), &session("s1"))
+            .await
+            .expect("read");
+        let archived_at = archived_at.expect("archived");
+
+        // A replayed message from before (or exactly at) the archive time is a
+        // `ResyncRequest` artifact and must not resurrect the session.
+        assert!(
+            unarchive_if_message_is_newer(db.pool(), &session("s1"), archived_at - 1)
+                .await
+                .expect("older")
+                .is_none()
+        );
+        assert!(
+            unarchive_if_message_is_newer(db.pool(), &session("s1"), archived_at)
+                .await
+                .expect("boundary")
+                .is_none()
+        );
+        assert!(
+            unarchive_if_message_is_newer(db.pool(), &session("s1"), archived_at + 1)
+                .await
+                .expect("newer")
+                .is_some()
+        );
+        assert_eq!(
+            get_organization(db.pool(), &session("s1"))
+                .await
+                .expect("read"),
+            (None, None)
+        );
     }
 }
