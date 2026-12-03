@@ -73,6 +73,7 @@
         timeline={chatTimeline}
         items={chatItems}
         showDock={false}
+        showSidebarToggle={false}
       />
     {:else if activeTab === null || activeTab.kind === "welcome"}
       <WorkspaceWelcome

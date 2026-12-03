@@ -46,6 +46,8 @@
     onDeleted: () => void;
     /** Whether this header is inside the session dock shell. */
     showDock?: boolean;
+    /** Hide the desktop sidebar reopen button when the workbench bar owns it. */
+    showSidebarToggle?: boolean;
     /**
      * The chat transcript asked the compact action row to step out of the way.
      * Bindable so the row can bring itself back before its restore timer fires.
@@ -70,6 +72,7 @@
     onToggleTurns,
     onDeleted,
     showDock = true,
+    showSidebarToggle = true,
     actionsCollapsed = $bindable(false),
   }: Props = $props();
 
@@ -222,7 +225,7 @@
     </button>
 
     <!-- Desktop: restore the collapsed sidebar -->
-    {#if layoutState.sidebarCollapsed}
+    {#if layoutState.sidebarCollapsed && showSidebarToggle}
       <button
         type="button"
         class="hover:bg-accent text-muted-foreground hover:text-foreground relative hidden size-7 shrink-0 items-center justify-center rounded-md border lg:flex"

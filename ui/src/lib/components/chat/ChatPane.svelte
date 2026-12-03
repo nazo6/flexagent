@@ -47,6 +47,8 @@
     items: TimelineItem[];
     /** The session dock launchers are hidden when the pane shell owns tools. */
     showDock?: boolean;
+    /** The workbench bar owns the collapsed-sidebar button when it is visible. */
+    showSidebarToggle?: boolean;
     activeTool?: DockLauncherId | null;
     onToggleTool?: (id: DockLauncherId) => void;
   }
@@ -59,6 +61,7 @@
     timeline,
     items,
     showDock = true,
+    showSidebarToggle = true,
     activeTool = null,
     onToggleTool = () => {},
   }: Props = $props();
@@ -554,6 +557,7 @@
     onToggleTurns={() => (turnsOpen = !turnsOpen)}
     onDeleted={() => void goto("/")}
     {showDock}
+    {showSidebarToggle}
     bind:actionsCollapsed={headerCollapsed}
   />
 
