@@ -27,11 +27,13 @@
   import SessionActionsMenu from "#lib/components/session/SessionActionsMenu.svelte";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
+  import { workspaceRoute } from "#lib/workbench/route.ts";
   import PanelLeftCloseIcon from "@lucide/svelte/icons/panel-left-close";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import FolderIcon from "@lucide/svelte/icons/folder";
@@ -389,6 +391,8 @@
     subtitle: string | null;
     /** Whether this group can show "N more" from a per-project cursor */
     projectId: string | null;
+    /** Worktree groups can open a workspace workbench directly. */
+    workspace: { nodeId: string; localPath: string } | null;
     rows: SidebarRow[];
     pendingCount: number;
     runningCount: number;
@@ -520,6 +524,7 @@
             title: labels[bucket],
             subtitle: null,
             projectId: null,
+            workspace: null,
             rows: buildRows(list, nestForks),
             ...countsOf(list),
             hasSessions: true,
@@ -529,7 +534,16 @@
     }
 
     // Project / Worktree: group by a key, then show a header per key.
-    const groups = new Map<string, { title: string; subtitle: string | null; projectId: string }>();
+    const groups = new Map<
+      string,
+      {
+        title: string;
+        subtitle: string | null;
+        projectId: string;
+        nodeId?: string;
+        localPath?: string;
+      }
+    >();
     const members = new Map<string, SessionSummary[]>();
 
     if (viewMode === "project") {
@@ -552,8 +566,23 @@
         }
       }
     } else {
+      // Bindings first so a worktree with no sessions is still a workspace row.
+      for (const project of sync.projects) {
+        for (const binding of project.bindings) {
+          const key = `worktree:${project.project_id}:${binding.node_id}:${binding.local_path}`;
+          if (groups.has(key)) continue;
+          const branch = binding.git_branch ?? binding.local_path;
+          groups.set(key, {
+            title: binding.is_worktree ? branch : project.name,
+            subtitle: binding.is_worktree ? project.name : branch,
+            projectId: project.project_id,
+            nodeId: binding.node_id,
+            localPath: binding.local_path,
+          });
+        }
+      }
       for (const session of sessions) {
-        const key = `worktree:${session.project_id}:${session.local_path}`;
+        const key = `worktree:${session.project_id}:${session.node_id}:${session.local_path}`;
         if (!groups.has(key)) {
           const project = projectName(session.project_id);
           const branch = session.git_branch ?? session.local_path;
@@ -563,6 +592,8 @@
             title: session.is_worktree ? branch : project,
             subtitle: session.is_worktree ? project : branch,
             projectId: session.project_id,
+            nodeId: session.node_id,
+            localPath: session.local_path,
           });
         }
       }
@@ -573,7 +604,7 @@
         const sessionKey =
           viewMode === "project"
             ? `project:${session.project_id}`
-            : `worktree:${session.project_id}:${session.local_path}`;
+            : `worktree:${session.project_id}:${session.node_id}:${session.local_path}`;
         return sessionKey === key;
       });
       const total =
@@ -587,7 +618,9 @@
       // `Archived` hides projects with nothing archived.
       const dropEmpty = filtering && list.length === 0;
       const dropArchivedEmpty =
-        viewMode === "project" && list.length === 0 && activeTab === "archived" && total === 0;
+        activeTab === "archived" &&
+        list.length === 0 &&
+        (viewMode === "worktree" || (viewMode === "project" && total === 0));
       if (dropEmpty || dropArchivedEmpty) {
         groups.delete(key);
         continue;
@@ -614,7 +647,11 @@
           key,
           title: group.title,
           subtitle: group.subtitle,
-          projectId: viewMode === "project" ? group.projectId : null,
+          projectId: group.projectId,
+          workspace:
+            viewMode === "worktree" && group.nodeId !== undefined && group.localPath !== undefined
+              ? { nodeId: group.nodeId, localPath: group.localPath }
+              : null,
           rows: buildRows(list, nestForks),
           ...countsOf(list),
           hasSessions,
@@ -1072,6 +1109,17 @@
                 <span class="text-muted-foreground text-[11px]">
                   {group.rows.length}
                 </span>
+                {#if group.workspace !== null}
+                  <a
+                    href={workspaceRoute(group.workspace.nodeId, group.workspace.localPath)}
+                    onclick={handleLinkClick}
+                    class="hover:bg-accent text-muted-foreground/60 hover:text-foreground rounded p-0.5 transition-colors"
+                    title={m.workbench_open_workspace()}
+                    aria-label={m.workbench_open_workspace()}
+                  >
+                    <ExternalLinkIcon class="size-3" />
+                  </a>
+                {/if}
                 {#if group.projectId !== null}
                   <a
                     href={`/?project=${encodeURIComponent(group.projectId)}`}

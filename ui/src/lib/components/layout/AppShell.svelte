@@ -17,10 +17,15 @@
    * scrolls on these routes, so reserving a scrollbar gutter for it would only
    * leave dead space on the right.
    */
-  const SELF_SCROLLING_ROUTES = new Set(["/", "/sessions/[id]"]);
+  const SELF_SCROLLING_ROUTES = new Set([
+    "/",
+    "/sessions/[id]",
+    "/workspaces/[node_id]/[path_key]",
+  ]);
   const mainScrolls = $derived(!SELF_SCROLLING_ROUTES.has(page.route.id ?? ""));
-  /** Session pages render their own top chrome so mobile has a single header. */
-  const isSessionRoute = $derived(page.route.id === "/sessions/[id]");
+  /** Session and workbench pages render their own top chrome. */
+  const SELF_CHROME_ROUTES = new Set(["/sessions/[id]", "/workspaces/[node_id]/[path_key]"]);
+  const isSelfChromeRoute = $derived(SELF_CHROME_ROUTES.has(page.route.id ?? ""));
   const attentionCount = $derived(
     sync.sessions.filter((session) =>
       sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
@@ -51,14 +56,14 @@
 
   <div class="relative flex h-full flex-1 flex-col overflow-hidden" inert={drawerOpen}>
     {#if uiTraits.overlayNav}
-      {#if !isSessionRoute}
+      {#if !isSelfChromeRoute}
         <CompactTopBar {attentionCount} />
       {/if}
     {:else}
-      {#if layoutState.sidebarCollapsed && !isSessionRoute}
+      {#if layoutState.sidebarCollapsed && !isSelfChromeRoute}
         <SidebarReopen {attentionCount} />
       {/if}
-      {#if !isSessionRoute}
+      {#if !isSelfChromeRoute}
         <!-- Window Controls Overlay strip. Session pages use their own header
              as the title bar, so this only fills the strip for the shell routes
              and keeps the native controls off the content. -->

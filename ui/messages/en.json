@@ -1100,5 +1100,16 @@
   "shell_bucket_yesterday": "Yesterday",
   "shell_bucket_last_7_days": "Last 7 days",
   "shell_bucket_older": "Older",
-  "shell_load_more": "Load more"
+  "shell_load_more": "Load more",
+  "workbench_close_tab": "Close tab",
+  "workbench_loading": "Loading workspace…",
+  "workbench_new_session_here": "New session here",
+  "workbench_no_sessions": "No sessions in this workspace yet.",
+  "workbench_not_found": "This workspace is not registered on the selected node.",
+  "workbench_open_session": "Open session",
+  "workbench_open_workspace": "Open workspace",
+  "workbench_sessions": "Sessions",
+  "workbench_tab_welcome": "Workspace",
+  "workbench_unknown_view": "This view is not available in the workbench yet.",
+  "workbench_workspace": "Workspace"
 }
