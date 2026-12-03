@@ -12,7 +12,6 @@
 //! - **Session runtime**: agent sessions, PTY and git/worktree operations, all
 //!   driven by hub commands and Node RPC.
 
-mod auth;
 mod control;
 #[cfg(test)]
 mod control_tests;
@@ -36,9 +35,6 @@ use crate::error::NodeError;
 use crate::session::SessionEventBus;
 use crate::session_manager::{DriverFactory, SessionManager};
 
-/// Saves a token file with owner-only permissions (`0600` where supported).
-pub use auth::save as save_token_file;
-pub use auth::{generate_token, token_matches};
 pub use ops::AuditSource;
 pub use ops::WorktreeAddOutcome;
 pub use stdio::{StdioConfig, run_stdio};
@@ -53,7 +49,7 @@ pub struct DaemonConfig {
     pub node_id: String,
     /// Display name
     pub node_name: String,
-    /// Bind address of the local HTTP/WS server (default `127.0.0.1:7860`)
+    /// Bind address of the loopback control API (default `127.0.0.1:7860`)
     pub listen_addr: String,
     /// Whether `listen_addr` came from an explicit configuration (`--listen` /
     /// `[node] listen_addr` / `FXG_NODE_LISTEN_ADDR`).
@@ -61,8 +57,6 @@ pub struct DaemonConfig {
     /// When false and the default port is already in use, the daemon falls back
     /// to an ephemeral loopback port.
     pub listen_addr_explicit: bool,
-    /// Hosts allowed in addition to the loopback family (`[node] allowed_hosts`)
-    pub allowed_hosts: Vec<String>,
     /// Whether this is an ephemeral VM / sandbox node (`--ephemeral`; reflected in
     /// NodeHello and the `nodes` row)
     pub ephemeral: bool,
@@ -80,7 +74,6 @@ impl DaemonConfig {
             node_name: node_name.into(),
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
-            allowed_hosts: Vec::new(),
             ephemeral: false,
             paths,
             log: fxg_protocol::config::LogConfig::default(),
@@ -94,7 +87,6 @@ impl DaemonConfig {
             node_name: hostname(),
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
-            allowed_hosts: Vec::new(),
             ephemeral: false,
             paths: Paths::resolve(env, Role::Node),
             log: fxg_protocol::config::LogConfig::default(),
@@ -224,7 +216,7 @@ struct Inner {
     hello_refresh: tokio::sync::Notify,
 
     /// Process-local delivery counters exposed by diagnostics
-    diagnostics_counters: std::sync::Arc<fxg_api::DiagnosticsCounters>,
+    diagnostics_counters: std::sync::Arc<fxg_runtime::DiagnosticsCounters>,
     /// Shutdown sender used by `POST /api/v1/control/shutdown` (set at startup)
     shutdown_tx: std::sync::OnceLock<watch::Sender<bool>>,
 }
@@ -297,7 +289,8 @@ impl DaemonState {
             config.node_name = hostname();
         }
 
-        let token = auth::load_or_create(&paths.auth_token_path())?;
+        let token = fxg_runtime::auth::load_or_create_token(&paths.auth_token_path())
+            .map_err(|err| NodeError::io(paths.auth_token_path(), err))?;
         let bus = SessionEventBus::new(db.clone());
         // Reconcile the state of sessions lost when the previous daemon exited
         reconcile_stale_sessions(&bus).await?;
@@ -343,7 +336,7 @@ impl DaemonState {
                 hub_target: watch::channel(None).0,
                 sessions_truncated: std::sync::atomic::AtomicBool::new(false),
                 hello_refresh: tokio::sync::Notify::new(),
-                diagnostics_counters: std::sync::Arc::new(fxg_api::DiagnosticsCounters::new()),
+                diagnostics_counters: std::sync::Arc::new(fxg_runtime::DiagnosticsCounters::new()),
                 shutdown_tx: std::sync::OnceLock::new(),
             }),
         };
@@ -377,12 +370,12 @@ impl DaemonState {
     }
 
     /// Process-local delivery counters exposed by diagnostics.
-    pub fn diagnostics_counters(&self) -> &fxg_api::DiagnosticsCounters {
+    pub fn diagnostics_counters(&self) -> &fxg_runtime::DiagnosticsCounters {
         &self.inner.diagnostics_counters
     }
 
     /// Shared counter handle for spawned tasks.
-    pub fn diagnostics_counters_arc(&self) -> std::sync::Arc<fxg_api::DiagnosticsCounters> {
+    pub fn diagnostics_counters_arc(&self) -> std::sync::Arc<fxg_runtime::DiagnosticsCounters> {
         std::sync::Arc::clone(&self.inner.diagnostics_counters)
     }
 
@@ -546,22 +539,13 @@ impl DaemonState {
         &self.inner.config.node_id
     }
 
-    /// The current Web access token.
+    /// The current control API Bearer token.
     pub fn auth_token(&self) -> String {
         self.inner
             .token
             .read()
             .expect("auth token lock poisoned")
             .clone()
-    }
-
-    /// Regenerates the auth token and updates the file (`0600`) and the in-memory value.
-    pub fn rotate_auth_token(&self) -> Result<String, NodeError> {
-        let token = auth::generate_token();
-        auth::save(&self.inner.paths.auth_token_path(), &token)?;
-        *self.inner.token.write().expect("auth token lock poisoned") = token.clone();
-        tracing::info!("auth token rotated");
-        Ok(token)
     }
 
     /// Registers this node in the `nodes` table (upsert with online state).
@@ -766,7 +750,7 @@ pub struct NodeDaemon {
     shutdown_tx: watch::Sender<bool>,
     http_task: tokio::task::JoinHandle<()>,
     sync_task: Option<tokio::task::JoinHandle<()>>,
-    addr: Option<fxg_api::addr::AddressFile>,
+    addr: Option<fxg_runtime::AddressFile>,
 }
 
 impl std::fmt::Debug for NodeDaemon {
@@ -850,7 +834,7 @@ impl NodeDaemon {
         // Publish the bound address so `fxg node web` / `session new` can open the
         // Web UI even when the node was started with a `--listen` override.
         let addr_path = state.paths().addr_path();
-        let addr = match fxg_api::addr::AddressFile::publish(&addr_path, &http_addr.to_string()) {
+        let addr = match fxg_runtime::AddressFile::publish(&addr_path, &http_addr.to_string()) {
             Ok(addr) => Some(addr),
             Err(err) => {
                 tracing::warn!(
@@ -868,7 +852,7 @@ impl NodeDaemon {
         });
 
         // Request shutdown on Ctrl-C
-        fxg_api::shutdown::spawn_ctrl_c_handler(shutdown_tx.clone());
+        fxg_runtime::shutdown::spawn_ctrl_c_handler(shutdown_tx.clone());
 
         // Outbox sync worker (idle while unpaired; reconnects when the pairing changes)
         if let Err(err) = state.refresh_hub_target().await {
@@ -959,9 +943,9 @@ impl NodeDaemon {
         }
 
         let task_timeout = std::time::Duration::from_secs(3);
-        fxg_api::shutdown::await_shutdown_task("http", self.http_task, task_timeout).await;
+        fxg_runtime::shutdown::await_shutdown_task("http", self.http_task, task_timeout).await;
         if let Some(sync_task) = self.sync_task {
-            fxg_api::shutdown::await_shutdown_task("sync", sync_task, task_timeout).await;
+            fxg_runtime::shutdown::await_shutdown_task("sync", sync_task, task_timeout).await;
         }
         tracing::info!("fxg node start stopped");
     }
@@ -1272,7 +1256,7 @@ mod tests {
         // `fxg node restart` starts the replacement before the old process exits,
         // and the replacement can bind the same address.
         let replacement =
-            fxg_api::addr::AddressFile::publish(&addr_path, "127.0.0.1:7860").expect("publish");
+            fxg_runtime::AddressFile::publish(&addr_path, "127.0.0.1:7860").expect("publish");
 
         old.shutdown();
         old.wait().await;
@@ -1283,22 +1267,6 @@ mod tests {
         );
         assert!(replacement.withdraw().expect("withdraw replacement"));
         assert!(!addr_path.exists());
-    }
-
-    #[tokio::test]
-    async fn rotate_auth_token_persists_new_value() {
-        let (daemon, _dir) = start_test_daemon().await;
-        let before = daemon.state().auth_token();
-        let after = daemon.state().rotate_auth_token().expect("rotate");
-        assert_ne!(before, after);
-        assert_eq!(daemon.state().auth_token(), after);
-
-        let on_disk = std::fs::read_to_string(daemon.state().paths().auth_token_path())
-            .expect("read token file");
-        assert_eq!(on_disk.trim(), after);
-
-        daemon.shutdown();
-        daemon.wait().await;
     }
 
     #[tokio::test]
@@ -1357,7 +1325,7 @@ mod tests {
             .await
             .expect("register project");
         let path = workdir.to_string_lossy().into_owned();
-        let params = fxg_api::PtyOpenParams {
+        let params = fxg_pty::channel::PtyOpenParams {
             pty_id: "pty-a".to_owned(),
             node_id: daemon.state().node_id().into(),
             path: path.clone(),
@@ -1373,7 +1341,7 @@ mod tests {
         assert!(!first.attached);
         let second = daemon
             .state()
-            .pty_open(fxg_api::PtyOpenParams {
+            .pty_open(fxg_pty::channel::PtyOpenParams {
                 pty_id: "pty-b".to_owned(),
                 ..params
             })
@@ -1409,7 +1377,7 @@ mod tests {
             .resolve_and_register_project(&workdir)
             .await
             .expect("register project");
-        let params = fxg_api::PtyOpenParams {
+        let params = fxg_pty::channel::PtyOpenParams {
             pty_id: "pty-a".to_owned(),
             node_id: daemon.state().node_id().into(),
             path: workdir.to_string_lossy().into_owned(),
@@ -1428,7 +1396,7 @@ mod tests {
             .expect("open first");
         let second = daemon
             .state()
-            .pty_open(fxg_api::PtyOpenParams {
+            .pty_open(fxg_pty::channel::PtyOpenParams {
                 pty_id: "pty-b".to_owned(),
                 terminal_id: Some("tab-2".to_owned()),
                 ..params.clone()
@@ -1442,7 +1410,7 @@ mod tests {
 
         let reopened = daemon
             .state()
-            .pty_open(fxg_api::PtyOpenParams {
+            .pty_open(fxg_pty::channel::PtyOpenParams {
                 pty_id: "pty-c".to_owned(),
                 ..params
             })

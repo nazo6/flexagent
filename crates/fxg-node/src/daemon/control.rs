@@ -12,9 +12,9 @@
 //! - `POST /api/v1/control/shutdown` — graceful stop (`fxg node stop`)
 //!
 //! Everything binds to loopback. Authentication is a `Bearer` token from
-//! `<data>/node/auth_token`; the `Host` header is validated against the loopback
-//! family plus the configured `[node] allowed_hosts`. No cookies and no `Origin`
-//! checks are needed: no browser ever talks to this API.
+//! `<data>/node/auth_token`; the `Host` header is validated strictly against
+//! the loopback family (`localhost` / `127.0.0.1` / `[::1]`). No cookies and
+//! no `Origin` checks are needed: no browser ever talks to this API.
 
 use std::net::SocketAddr;
 
@@ -58,7 +58,6 @@ pub async fn serve(
 pub(crate) fn router(state: DaemonState, http_addr: SocketAddr) -> Router {
     let options = ControlOptions {
         port: http_addr.port(),
-        extra_allowed_hosts: state.config().allowed_hosts.clone(),
         token: state.auth_token(),
     };
     Router::new()
@@ -85,7 +84,6 @@ struct ControlState {
 #[derive(Clone)]
 struct ControlOptions {
     port: u16,
-    extra_allowed_hosts: Vec<String>,
     token: String,
 }
 
@@ -137,8 +135,7 @@ async fn count_sessions(db: &Db) -> Result<u64, fxg_db::DbError> {
         archive_state: fxg_protocol::common::ArchiveState::All,
         ..Default::default()
     };
-    let page = db.list_session_page(&filter).await?;
-    Ok(page.sessions.len() as u64)
+    db.count_sessions(&filter).await
 }
 
 async fn pairing(State(state): State<ControlState>) -> Response {
@@ -214,7 +211,7 @@ fn control_error(status: StatusCode, err: crate::error::NodeError) -> Response {
     (status, Json(body)).into_response()
 }
 
-/// Middleware: `Host` validation (loopback + configured hosts) and `Bearer` auth.
+/// Middleware: strict loopback `Host` validation and `Bearer` auth.
 ///
 /// No `Origin` check and no cookie: nothing in a browser talks to this API.
 async fn authenticate(
@@ -246,7 +243,7 @@ fn verify_token(options: &ControlOptions, headers: &HeaderMap) -> bool {
     let Some(provided) = value.strip_prefix("Bearer ") else {
         return false;
     };
-    super::token_matches(&options.token, provided.trim())
+    fxg_runtime::auth::token_matches(&options.token, provided.trim())
 }
 
 fn verify_host(options: &ControlOptions, headers: &HeaderMap) -> Option<Response> {
@@ -254,23 +251,7 @@ fn verify_host(options: &ControlOptions, headers: &HeaderMap) -> Option<Response
         Some(Ok(host)) => host,
         _ => return Some((StatusCode::FORBIDDEN, "missing Host header").into_response()),
     };
-    let port = options.port;
-    let loopback = [
-        format!("localhost:{port}"),
-        format!("127.0.0.1:{port}"),
-        format!("[::1]:{port}"),
-        "localhost".to_owned(),
-        "127.0.0.1".to_owned(),
-        "[::1]".to_owned(),
-    ];
-    if loopback
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(host))
-        || options
-            .extra_allowed_hosts
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(host))
-    {
+    if fxg_runtime::is_loopback_host(host, options.port) {
         None
     } else {
         Some((StatusCode::FORBIDDEN, format!("host not allowed: {host}")).into_response())

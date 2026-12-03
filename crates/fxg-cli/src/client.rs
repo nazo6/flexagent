@@ -109,7 +109,7 @@ impl NodeClient {
     }
 
     async fn from_base(base: String) -> Result<Self> {
-        let token = fxg_api::auth::load_or_create_token(&token_path())
+        let token = fxg_runtime::auth::load_or_create_token(&token_path())
             .context("failed to load <data>/node/auth_token")?;
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))

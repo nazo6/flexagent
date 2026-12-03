@@ -1,0 +1,21 @@
+[package]
+name = "fxg-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "FlexAgent shared process runtime utilities (tokens, address files, shutdown, diagnostics counters, host validation)"
+repository.workspace = true
+
+[dependencies]
+fs4 = { workspace = true }
+fxg-protocol = { workspace = true }
+rand = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

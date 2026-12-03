@@ -16,10 +16,10 @@ dunce = { workspace = true }
 fs4 = { workspace = true }
 futures-util = { workspace = true }
 fxg-agent = { workspace = true }
-fxg-api = { workspace = true }
 fxg-db = { workspace = true }
 fxg-protocol = { workspace = true }
 fxg-pty = { workspace = true }
+fxg-runtime = { workspace = true }
 gix-quote = "0.10.2"
 mime_guess = { workspace = true }
 rand = { workspace = true }

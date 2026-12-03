@@ -112,7 +112,6 @@ impl NodeStartArgs {
             config.listen_addr = replace_port(&config.listen_addr, port, "127.0.0.1");
             config.listen_addr_explicit = true;
         }
-        config.allowed_hosts = config_file.allowed_hosts.clone();
         config.log = self.effective_log_config(config_file);
         config
     }

@@ -853,7 +853,7 @@ use fxg_protocol::SecretId;
 use fxg_protocol::config::{NodeConfig, process_env};
 use fxg_protocol::settings::{
     ConfigSource, NodeBootstrapView, NodeSettingsSnapshot, SecretSummary, SourcedValue,
-    UpsertSecretRequest, sourced_bool, sourced_list, sourced_option, sourced_string,
+    UpsertSecretRequest, sourced_bool, sourced_option, sourced_string,
 };
 
 impl DaemonState {
@@ -898,13 +898,6 @@ impl DaemonState {
             Some(NodeConfig::DEFAULT_LISTEN_ADDR),
             Some("--listen"),
         );
-        let allowed_hosts = sourced_list(
-            &env,
-            self.config().allowed_hosts.clone(),
-            fxg_protocol::config::env_keys::NODE_ALLOWED_HOSTS,
-            &config.allowed_hosts,
-            "allowed_hosts",
-        );
         let log = &self.config().log;
         let log_level = sourced_string(
             &env,
@@ -947,7 +940,6 @@ impl DaemonState {
                 data_dir,
                 node_id,
                 listen_addr,
-                allowed_hosts,
                 log_level,
                 log_file,
                 log_format,
@@ -983,7 +975,7 @@ impl DaemonState {
 // Operations driven by the hub (Node RPC / commands)
 // ----------------------------------------------------------------------
 
-use fxg_api::PtyChannelError;
+use fxg_pty::channel::PtyChannelError;
 
 impl DaemonState {
     /// Rejects a request addressed to another node.
@@ -1004,8 +996,8 @@ impl DaemonState {
     /// the hub cannot open a PTY in an arbitrary directory.
     pub async fn pty_open(
         &self,
-        params: fxg_api::PtyOpenParams,
-    ) -> Result<fxg_api::PtyOpenOutcome, PtyChannelError> {
+        params: fxg_pty::channel::PtyOpenParams,
+    ) -> Result<fxg_pty::channel::PtyOpenOutcome, PtyChannelError> {
         self.ensure_local_node(params.node_id.as_str())
             .map_err(|err| PtyChannelError::not_found(err.to_string()))?;
         let path = self
@@ -1039,7 +1031,7 @@ impl DaemonState {
             }),
         )
         .await;
-        Ok(fxg_api::PtyOpenOutcome {
+        Ok(fxg_pty::channel::PtyOpenOutcome {
             pty_id: opened.info.pty_id,
             path: opened.info.path.to_string_lossy().into_owned(),
             attached: opened.attached,

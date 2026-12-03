@@ -536,13 +536,6 @@ boolean |
 /**  Agent-specific value preserved as-is (e.g. `{ type, value }`) */
 RawJson;
 
-/**  Kind of endpoint (`GET /api/v1/system/info`). */
-export type ConnectionRole =
-/**  Connected to the hub (`fxg hub start`) */
-"hub" |
-/**  Connected to the node's local web server (`fxg node start`) */
-"local_node";
-
 /**  `POST /api/v1/sessions/:id/control` request. */
 export type ControlSessionRequest = {
 	/**  Correlation ID assigned by the client */
@@ -1170,7 +1163,7 @@ export type HubBootstrapView = {
 	log_no_color: SourcedValue<boolean>,
 };
 
-/**  State of the node ⇔ hub link (`GET /api/v1/system/info`). */
+/**  State of the node ⇔ hub link (`GET /api/v1/control/info`). */
 export type HubLinkState =
 /**  No pairing (the node runs standalone / local only) */
 "standalone" |
@@ -1260,18 +1253,6 @@ export type KillSwitchResponse = {
 	notified_nodes: number,
 };
 
-/**
- *  `GET /api/v1/meta` response (endpoint metadata that needs no authentication).
- *
- *  `GET /api/v1/system/info` requires authentication, so an unauthenticated Web UI
- *  determines the endpoint kind from this endpoint and switches the token dialog
- *  correctly (hub / local node) (design: `docs/03` §3.1).
- */
-export type MetaResponse = {
-	/**  Kind of endpoint */
-	role: ConnectionRole,
-};
-
 /**  Information about an ACP SessionMode. */
 export type ModeInfo = {
 	/**  Mode ID (e.g. `code`, `plan`) */
@@ -1288,10 +1269,8 @@ export type NodeBootstrapView = {
 	data_dir: SourcedValue<string>,
 	/**  Node ID */
 	node_id: SourcedValue<string>,
-	/**  Local HTTP/WS bind address */
+	/**  Local HTTP bind address (loopback control API) */
 	listen_addr: SourcedValue<string>,
-	/**  Extra allowed `Host` values (DNS rebinding defense) */
-	allowed_hosts: SourcedValue<string[]>,
 	/**  Log level */
 	log_level: SourcedValue<string>,
 	/**  Log file destination (empty when disabled) */
@@ -2160,14 +2139,6 @@ success: boolean;
 error?: ErrorInfo | null;
 /**  Target session ID (optional) */
 session_id: SessionId | null } |
-/**  Synchronization state notification (drives the sync badge in the UI). */
-{ op: "system_status";
-/**  Node ⇔ hub link state (when connected to a local node) */
-hub_link: HubLinkStatus;
-/**  Number of unsynced outbox events */
-unsynced_event_count: number;
-/**  Last synchronization time (Unix epoch ms) */
-last_synced_at: number | null } |
 /**  Error notification. */
 { op: "error";
 /**  Structured error */
@@ -2562,22 +2533,12 @@ data_b64: string };
 
 /**  `GET /api/v1/system/info` response. */
 export type SystemInfoResponse = {
-	/**  Kind of endpoint */
-	role: ConnectionRole,
-	/**  Node ID when connected to a local node (`None` on the hub) */
-	node_id: NodeId | null,
 	/**  fxg binary version */
 	version: string,
 	/**  VAPID public key for Web Push */
 	vapid_public_key: string | null,
-	/**  Number of unsynced outbox events (paired local node only; `None` while standalone) */
-	unsynced_event_count: number | null,
-	/**  Node ⇔ hub link state (local node only) */
-	hub_link: HubLinkStatus | null,
-	/**  Last successful synchronization time (Unix epoch ms; local node only) */
-	last_synced_at: number | null,
 	/**
-	 *  Latest cursor of the source `session_events` store.
+	 *  Latest cursor of the hub `session_events` store.
 	 *
 	 *  A client that has no timeline state yet subscribes from this cursor so
 	 *  the initial WS replay does not resend the full history. Chat history is
