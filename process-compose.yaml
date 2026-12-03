@@ -6,22 +6,6 @@ processes:
     shutdown:
       signal: 2
       timeout_seconds: 15
-    readiness_probe:
-      http_get:
-        host: 127.0.0.1
-        port: 8081
-        path: /readyz
-      initial_delay_seconds: 2
-      period_seconds: 2
-      timeout_seconds: 2
-      failure_threshold: 150
 
   ui:
     command: pnpm --dir ui run dev
-    readiness_probe:
-      http_get:
-        host: 127.0.0.1
-        port: 5173
-        path: /
-      initial_delay_seconds: 1
-      period_seconds: 2
