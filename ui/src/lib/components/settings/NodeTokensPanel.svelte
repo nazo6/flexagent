@@ -19,8 +19,6 @@
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { toast } from "svelte-sonner";
 
-  const isHub = $derived(sync.connection.role === "hub");
-
   const tokens = createResource<NodeTokenSummary[]>(() => sync.connection.client.nodeTokens(), {
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -41,7 +39,7 @@
   let revokeBusy = $state(false);
 
   onMount(() => {
-    if (isHub) void tokens.refresh();
+    void tokens.refresh();
   });
 
   async function submitIssue(event: SubmitEvent): Promise<void> {
@@ -104,24 +102,19 @@
           <Button
             variant="outline"
             size="sm"
-            disabled={!isHub || tokens.loading}
+            disabled={tokens.loading}
             onclick={() => void tokens.refresh()}
           >
             <RefreshCwIcon />
             {m.common_refresh()}
           </Button>
-          <Button size="sm" disabled={!isHub} onclick={() => (issueOpen = true)}>
+          <Button size="sm" onclick={() => (issueOpen = true)}>
             {m.settings_issue_token()}
           </Button>
         </div>
       </div>
 
-      {#if !isHub}
-        <p class="text-muted-foreground text-[13px]">
-          {m.settings_node_pairing_hub_only()}
-          <code>{sync.connection.origin}</code>
-        </p>
-      {:else if (tokens.data ?? []).length === 0}
+      {#if (tokens.data ?? []).length === 0}
         <p class="text-muted-foreground text-[13px]">
           {tokens.loading ? m.common_loading() : m.settings_no_node_tokens()}
         </p>

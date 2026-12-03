@@ -49,8 +49,8 @@ export function isBrowserTab(tab: string): tab is BrowserSettingsTab {
   return BROWSER_TAB_SET.has(tab);
 }
 
-export function resolveSettingsScope(ref: SettingsScopeRef, isHub: boolean): SettingsScope {
-  return ref === "current" ? (isHub ? "hub" : "node") : ref;
+export function resolveSettingsScope(ref: SettingsScopeRef): SettingsScope {
+  return ref === "current" ? "hub" : ref;
 }
 
 export function hubSettingsPath(tab: HubSettingsTab = "general"): string {
@@ -68,30 +68,25 @@ export function browserSettingsPath(tab: BrowserSettingsTab = "appearance"): str
   return `/settings/browser/${tab}`;
 }
 
-/** Pick the default target node ID for the current connection mode. */
+/** Pick the default online node ID. */
 export function resolveDefaultNodeId(
-  isHub: boolean,
   nodes: readonly { node_id: string; is_online: boolean }[],
-  systemNodeId?: string | null,
 ): string | null {
-  if (!isHub) {
-    return systemNodeId && systemNodeId !== "" ? systemNodeId : null;
-  }
   return nodes.find((node) => node.is_online)?.node_id ?? null;
 }
 
-/** Default settings destination for the current connection mode. */
-export function settingsHomePath(isHub: boolean, nodeId?: string | null): string {
-  return isHub ? hubSettingsPath("general") : nodeSettingsPath("general", nodeId);
+/** Default settings destination (Hub General). */
+export function settingsHomePath(): string {
+  return hubSettingsPath("general");
 }
 
 /** Build the target URL for a `(scope, tab)` pair (used by search results and deep links). */
 export function settingsPathForTarget(
   scopeRef: SettingsScopeRef,
   tab: SettingsTabId,
-  ctx: { isHub: boolean; nodeId?: string | null },
+  ctx: { nodeId?: string | null },
 ): string {
-  const scope = resolveSettingsScope(scopeRef, ctx.isHub);
+  const scope = resolveSettingsScope(scopeRef);
   switch (scope) {
     case "hub":
       return hubSettingsPath(isHubTab(tab) ? tab : "general");

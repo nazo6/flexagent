@@ -15,12 +15,11 @@
   import GaugeIcon from "@lucide/svelte/icons/gauge";
 
   /**
-   * Node to edit. The settings page passes the selected node when connected to
-   * the hub; defaults to the local node.
+   * Node to edit.
    */
   let { nodeId = "" }: { nodeId?: string } = $props();
 
-  const targetNode = $derived(nodeId !== "" ? nodeId : (sync.connection.systemInfo?.node_id ?? ""));
+  const targetNode = $derived(nodeId);
 
   let snapshot = $state<NodeSettingsSnapshot | null>(null);
   let loading = $state(false);

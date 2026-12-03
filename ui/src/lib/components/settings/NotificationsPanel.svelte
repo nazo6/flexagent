@@ -14,7 +14,6 @@
   import { toast } from "svelte-sonner";
   import BellIcon from "@lucide/svelte/icons/bell";
   import BellOffIcon from "@lucide/svelte/icons/bell-off";
-  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
 
   let { vapidSubjectHref }: { vapidSubjectHref?: string } = $props();
 
@@ -23,11 +22,7 @@
   let pushBusy = $state(false);
 
   const roleLabel = $derived(
-    connection.role === "hub"
-      ? m.connection_role_hub()
-      : connection.role === "local_node"
-        ? m.connection_role_local_node()
-        : m.connection_role_disconnected(),
+    connection.authenticated ? m.connection_role_hub() : m.connection_role_disconnected(),
   );
   const originLabel = $derived(connection.origin || m.connection_same_origin());
 
@@ -147,7 +142,7 @@
         {/if}
       </Button>
 
-      {#if vapidSubjectHref && connection.role !== null}
+      {#if vapidSubjectHref && connection.authenticated}
         <Button href={vapidSubjectHref} variant="ghost" size="sm">
           {m.settings_notifications_vapid_link()}
         </Button>
@@ -155,33 +150,3 @@
     </div>
   {/if}
 </Card>
-
-{#if connection.availableTargets.length > 0}
-  <Card class="gap-3 p-5">
-    <div class="flex flex-col gap-1">
-      <h2 class="text-sm font-semibold">{m.settings_notifications_other_targets_title()}</h2>
-      <p class="text-muted-foreground text-[13px]">
-        {m.settings_notifications_other_targets_note()}
-      </p>
-    </div>
-    <ul class="divide-border divide-y text-[13px]">
-      {#each connection.availableTargets as target (target.id)}
-        <li class="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-          <div class="min-w-0">
-            <div class="truncate font-medium">{target.label}</div>
-            <div class="text-muted-foreground truncate text-[12px]">{target.url}</div>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onclick={() => connection.switchTo(target.id)}
-          >
-            <ExternalLinkIcon class="size-3.5" />
-            {m.settings_notifications_open_target()}
-          </Button>
-        </li>
-      {/each}
-    </ul>
-  </Card>
-{/if}
