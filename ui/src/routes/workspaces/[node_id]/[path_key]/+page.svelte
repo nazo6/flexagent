@@ -79,6 +79,8 @@
       workbench.setContext(null);
       return;
     }
+    // Do not create a persisted layout for a path that is not a workspace.
+    if (binding === null && workspaceSessions.length === 0) return;
     workbench.setContext({ nodeId, localPath });
   });
 
