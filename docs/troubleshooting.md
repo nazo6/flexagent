@@ -194,7 +194,7 @@ UI のエラーバナー「Details」からは、このページの対応する�
 ## SYNC_BACKLOG
 
 - **原因**: ハブへの Outbox 同期が遅延 / 失敗している。
-- **確認**: `system/info` の `unsynced_event_count`、ハブへの接続状態。
+- **確認**: `fxg node status`（制御 API `control/info`）の `unsynced_event_count`、ハブへの接続状態。
 - **復旧**: 接続を復旧すると自動再送される。ローカルのイベントは失われない。
 
 ## DB_CORRUPT
