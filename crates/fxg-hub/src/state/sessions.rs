@@ -1,6 +1,6 @@
 //! Session lifecycle operations and their node / project resolution helpers.
 
-use fxg_api::{ApiError, ClientInfo};
+use crate::api::{ApiError, ClientInfo};
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{
     CreateSessionRequest, CreateSessionResponse, RespondElicitationRequest,
@@ -108,7 +108,7 @@ impl HubState {
 }
 
 impl HubState {
-    pub(super) async fn create_session_impl(
+    pub(crate) async fn create_session_impl(
         &self,
         request: CreateSessionRequest,
         client: ClientInfo,
@@ -361,7 +361,7 @@ impl HubState {
         })
     }
 
-    pub(super) async fn respond_permission_impl(
+    pub(crate) async fn respond_permission_impl(
         &self,
         session_id: &str,
         request_id: &str,
@@ -421,7 +421,7 @@ impl HubState {
         }
     }
 
-    pub(super) async fn respond_elicitation_impl(
+    pub(crate) async fn respond_elicitation_impl(
         &self,
         session_id: &str,
         elicitation_id: &str,
@@ -479,7 +479,7 @@ impl HubState {
         }
     }
 
-    pub(super) async fn resume_session_impl(
+    pub(crate) async fn resume_session_impl(
         &self,
         session_id: &str,
         request: ResumeSessionRequest,
@@ -574,7 +574,7 @@ impl HubState {
         fxg_protocol::discard_with!(
             self.inner
                 .client_events
-                .send(fxg_api::ClientEvent::SessionOrganizationChanged {
+                .send(crate::api::ClientEvent::SessionOrganizationChanged {
                     session_id: response.session_id.clone(),
                     archived_at: response.archived_at,
                     pinned_at: response.pinned_at,
@@ -588,7 +588,7 @@ impl HubState {
     ///
     /// Organization metadata is hub-owned: no node RPC is involved, so an
     /// offline node or a discarded ephemeral VM can be organized immediately.
-    pub(super) async fn update_session_organization_impl(
+    pub(crate) async fn update_session_organization_impl(
         &self,
         session_id: &str,
         request: UpdateSessionOrganizationRequest,
@@ -637,7 +637,7 @@ impl HubState {
         fxg_protocol::discard_with!(
             self.inner
                 .client_events
-                .send(fxg_api::ClientEvent::SessionOrganizationChanged {
+                .send(crate::api::ClientEvent::SessionOrganizationChanged {
                     session_id: response.session_id.clone(),
                     archived_at: response.archived_at,
                     pinned_at: response.pinned_at,
@@ -647,7 +647,7 @@ impl HubState {
         Ok(response)
     }
 
-    pub(super) async fn rename_session_impl(
+    pub(crate) async fn rename_session_impl(
         &self,
         session_id: &str,
         request: SessionRenameRequest,
@@ -682,7 +682,7 @@ impl HubState {
         })
     }
 
-    pub(super) async fn delete_session_impl(
+    pub(crate) async fn delete_session_impl(
         &self,
         session_id: &str,
         client: ClientInfo,

@@ -120,7 +120,7 @@ impl usage::RunAsync for DoctorArgs {
         };
         checks.push(("database".to_owned(), db_ok.0, db_ok.1));
 
-        let log_file = fxg_api::resolve_log_file(&node.log_path());
+        let log_file = fxg_runtime::resolve_log_file(&node.log_path());
         checks.push((
             "logs".to_owned(),
             true,

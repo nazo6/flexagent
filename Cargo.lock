@@ -1395,32 +1395,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fxg-api"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "base64 0.23.1",
- "fs4",
- "futures-util",
- "fxg-db",
- "fxg-protocol",
- "fxg-ui-assets",
- "http",
- "rand 0.10.3",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tower",
- "tracing",
- "web-push-native",
-]
-
-[[package]]
 name = "fxg-cli"
 version = "0.1.0"
 dependencies = [
@@ -1430,11 +1404,11 @@ dependencies = [
  "dirs 7.0.0",
  "dunce",
  "fxg-agent",
- "fxg-api",
  "fxg-db",
  "fxg-hub",
  "fxg-node",
  "fxg-protocol",
+ "fxg-runtime",
  "libc",
  "opener",
  "reqwest",
@@ -1467,26 +1441,30 @@ dependencies = [
 name = "fxg-hub"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "axum",
  "base64 0.23.1",
  "dirs 7.0.0",
+ "fs4",
  "futures-util",
- "fxg-api",
  "fxg-db",
  "fxg-protocol",
  "fxg-pty",
+ "fxg-runtime",
+ "fxg-ui-assets",
  "http",
  "http-body-util",
+ "rand 0.10.3",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tower",
  "tracing",
+ "web-push-native",
 ]
 
 [[package]]
@@ -1502,11 +1480,11 @@ dependencies = [
  "fs4",
  "futures-util",
  "fxg-agent",
- "fxg-api",
  "fxg-db",
  "fxg-hub",
  "fxg-protocol",
  "fxg-pty",
+ "fxg-runtime",
  "gix-quote",
  "http-body-util",
  "mime_guess",
@@ -1560,6 +1538,19 @@ dependencies = [
  "which",
  "win32job",
  "windows",
+]
+
+[[package]]
+name = "fxg-runtime"
+version = "0.1.0"
+dependencies = [
+ "fs4",
+ "fxg-protocol",
+ "rand 0.10.3",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

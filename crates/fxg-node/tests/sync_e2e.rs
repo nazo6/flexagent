@@ -27,7 +27,6 @@ use fxg_agent::{
     ActiveSessionHandle, AgentDriver, AgentLaunchSpec, DriverEvent, DriverKind,
     StartSessionRequest, StartedSession,
 };
-use fxg_api::auth::{generate_token, hash_token};
 use fxg_db::Db;
 use fxg_hub::Hub;
 use fxg_hub::state::HubOptions;
@@ -41,6 +40,7 @@ use fxg_protocol::common::{
 use fxg_protocol::events::UnifiedEventPayload;
 use fxg_protocol::paths::{Paths, Role};
 use fxg_protocol::{CommandId, NodeId};
+use fxg_runtime::auth::{generate_token, hash_token};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -227,7 +227,7 @@ async fn seed_pairing(home: &Path, server_url: &str, token: &str) {
     )
     .await
     .expect("pairing url");
-    fxg_node::daemon::save_token_file(&paths.node_token_path(), token).expect("token file");
+    fxg_runtime::auth::save_token(&paths.node_token_path(), token).expect("token file");
 }
 
 /// Starts a test node.
@@ -562,7 +562,7 @@ async fn hub_commands_permissions_and_kill_switch() {
     )
     .await
     .expect("node db");
-    let client_token = fxg_api::auth::load_or_create_token(
+    let client_token = fxg_runtime::auth::load_or_create_token(
         &Paths::portable(server_home.path(), Role::Hub).auth_token_path(),
     )
     .expect("Web access token");
@@ -977,7 +977,7 @@ async fn hub_resumes_stopped_session() {
     )
     .await
     .expect("node db");
-    let client_token = fxg_api::auth::load_or_create_token(
+    let client_token = fxg_runtime::auth::load_or_create_token(
         &Paths::portable(server_home.path(), Role::Hub).auth_token_path(),
     )
     .expect("Web access token");
@@ -1161,7 +1161,7 @@ async fn hub_archives_and_deletes_session() {
     )
     .await
     .expect("node db");
-    let client_token = fxg_api::auth::load_or_create_token(
+    let client_token = fxg_runtime::auth::load_or_create_token(
         &Paths::portable(server_home.path(), Role::Hub).auth_token_path(),
     )
     .expect("Web access token");
@@ -1537,7 +1537,7 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
         .await
         .expect("resolve project");
 
-    let client_token = fxg_api::auth::load_or_create_token(
+    let client_token = fxg_runtime::auth::load_or_create_token(
         &Paths::portable(server_home.path(), Role::Hub).auth_token_path(),
     )
     .expect("Web access token");

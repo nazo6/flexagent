@@ -13,7 +13,7 @@
 //! - On idle timeout / when all sessions end, sends `DrainAndShutdown` and discards the child
 //!   process (VM/container) after `DrainComplete`
 
-use fxg_api::{ApiError, ClientEvent};
+use crate::api::{ApiError, ClientEvent};
 use fxg_protocol::paths::Paths;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
@@ -1007,7 +1007,7 @@ async fn record_provisioning_lifecycle(
     drained: bool,
 ) {
     let session_id = state.provisioners().session_id(node_id);
-    let client = fxg_api::ClientInfo {
+    let client = crate::api::ClientInfo {
         ip: "hub".to_owned(),
         user_agent: None,
         auth_subject: "system:provisioner".to_owned(),

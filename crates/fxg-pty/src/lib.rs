@@ -22,6 +22,7 @@
     reason = "type-safety migration baseline; see docs/06-type-safety.md"
 )]
 
+pub mod channel;
 pub mod error;
 pub mod proc;
 pub mod pty;

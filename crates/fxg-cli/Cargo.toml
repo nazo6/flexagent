@@ -17,11 +17,11 @@ anyhow = { workspace = true }
 dirs.workspace = true
 dunce.workspace = true
 fxg-agent = { workspace = true }
-fxg-api = { workspace = true }
 fxg-db = { workspace = true }
 fxg-hub = { workspace = true }
 fxg-node = { workspace = true }
 fxg-protocol = { workspace = true }
+fxg-runtime = { workspace = true }
 libc.workspace = true
 opener = "0.9.0"
 reqwest = { workspace = true }

@@ -30,8 +30,9 @@ impl HubClient {
     /// hub always wrote it at startup).
     pub async fn local(env: EnvLookup<'_>) -> Result<Self> {
         let base = local_hub_base(env)?;
-        let token = fxg_api::auth::load_token(&Paths::resolve(env, Role::Hub).auth_token_path())
-            .context("failed to load the hub's auth_token")?;
+        let token =
+            fxg_runtime::auth::load_token(&Paths::resolve(env, Role::Hub).auth_token_path())
+                .context("failed to load the hub's auth_token")?;
         Ok(Self::new(base, token))
     }
 

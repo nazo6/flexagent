@@ -174,10 +174,8 @@ pub struct NodeBootstrapView {
     pub data_dir: SourcedValue<String>,
     /// Node ID
     pub node_id: SourcedValue<String>,
-    /// Local HTTP/WS bind address
+    /// Local HTTP bind address (loopback control API)
     pub listen_addr: SourcedValue<String>,
-    /// Extra allowed `Host` values (DNS rebinding defense)
-    pub allowed_hosts: SourcedValue<Vec<String>>,
     /// Log level
     pub log_level: SourcedValue<String>,
     /// Log file destination (empty when disabled)
@@ -696,37 +694,37 @@ mod tests {
 
     #[test]
     fn sourced_list_attributes_layers() {
-        let env = env_from(&[(env_keys::NODE_ALLOWED_HOSTS, "a.test, b.test")]);
+        let env = env_from(&[(env_keys::HUB_ALLOWED_HOSTS, "a.test, b.test")]);
         let value = sourced_list(
             &env,
             vec!["a.test".to_owned(), "b.test".to_owned()],
-            env_keys::NODE_ALLOWED_HOSTS,
+            env_keys::HUB_ALLOWED_HOSTS,
             &["a.test".to_owned(), "b.test".to_owned()],
-            "node.allowed_hosts",
+            "hub.allowed_hosts",
         );
         assert_eq!(value.source, ConfigSource::Env);
         assert_eq!(
             value.source_detail.as_deref(),
-            Some(env_keys::NODE_ALLOWED_HOSTS)
+            Some(env_keys::HUB_ALLOWED_HOSTS)
         );
 
         let env = env_from(&[]);
         let value = sourced_list(
             &env,
             vec!["a.test".to_owned()],
-            env_keys::NODE_ALLOWED_HOSTS,
+            env_keys::HUB_ALLOWED_HOSTS,
             &["a.test".to_owned()],
-            "node.allowed_hosts",
+            "hub.allowed_hosts",
         );
         assert_eq!(value.source, ConfigSource::ConfigFile);
-        assert_eq!(value.source_detail.as_deref(), Some("node.allowed_hosts"));
+        assert_eq!(value.source_detail.as_deref(), Some("hub.allowed_hosts"));
 
         let value = sourced_list(
             &env,
             Vec::new(),
-            env_keys::NODE_ALLOWED_HOSTS,
+            env_keys::HUB_ALLOWED_HOSTS,
             &[],
-            "node.allowed_hosts",
+            "hub.allowed_hosts",
         );
         assert_eq!(value.source, ConfigSource::Default);
         assert!(value.value.is_empty());

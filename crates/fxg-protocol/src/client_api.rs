@@ -1,10 +1,9 @@
-//! API type definitions for Client (PWA / Browser / CLI) <-> Server (or Local Node).
+//! API type definitions for Client (PWA / Browser / CLI) <-> Hub (`fxg hub start`).
 //!
-//! The hub (`fxg hub start`, `:8080`) and the node's local web server
-//! (`fxg node start`, `127.0.0.1:7860`) implement exactly the same API paths and
-//! WebSocket format (design: `docs/03-protocol-and-api.md` §3). The UI connects
-//! to either of them with the same types and the same code, without caring about
-//! the endpoint URL.
+//! Design: `docs/03-protocol-and-api.md` §3. The hub serves the only
+//! client-facing surface (Web UI / REST / Client WS / PTY WS). The node exposes
+//! only the loopback lifecycle control types ([`NodeControlInfo`] /
+//! [`NodeControlPairing`]).
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -20,18 +19,7 @@ use crate::events::{SessionEventBatch, SessionEventEnvelope};
 use crate::settings::{CustomAgentConfig, ProjectIdentity};
 use crate::{CommandId, DraftId, NodeId, ProjectId, SecretId, SessionId};
 
-/// Kind of endpoint (`GET /api/v1/system/info`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-#[specta(collect)]
-pub enum ConnectionRole {
-    /// Connected to the hub (`fxg hub start`)
-    Hub,
-    /// Connected to the node's local web server (`fxg node start`)
-    LocalNode,
-}
-
-/// State of the node ⇔ hub link (`GET /api/v1/system/info`).
+/// State of the node ⇔ hub link (`GET /api/v1/control/info`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 #[specta(collect)]
@@ -125,21 +113,11 @@ pub struct NodeControlPairing {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
 pub struct SystemInfoResponse {
-    /// Kind of endpoint
-    pub role: ConnectionRole,
-    /// Node ID when connected to a local node (`None` on the hub)
-    pub node_id: Option<NodeId>,
     /// fxg binary version
     pub version: String,
     /// VAPID public key for Web Push
     pub vapid_public_key: Option<String>,
-    /// Number of unsynced outbox events (paired local node only; `None` while standalone)
-    pub unsynced_event_count: Option<u64>,
-    /// Node ⇔ hub link state (local node only)
-    pub hub_link: Option<HubLinkStatus>,
-    /// Last successful synchronization time (Unix epoch ms; local node only)
-    pub last_synced_at: Option<i64>,
-    /// Latest cursor of the source `session_events` store.
+    /// Latest cursor of the hub `session_events` store.
     ///
     /// A client that has no timeline state yet subscribes from this cursor so
     /// the initial WS replay does not resend the full history. Chat history is
@@ -171,18 +149,6 @@ pub struct DiagnosticsResponse {
     pub node_log: Option<String>,
     /// Component health and delivery counters
     pub health: SystemStatus,
-}
-
-/// `GET /api/v1/meta` response (endpoint metadata that needs no authentication).
-///
-/// `GET /api/v1/system/info` requires authentication, so an unauthenticated Web UI
-/// determines the endpoint kind from this endpoint and switches the token dialog
-/// correctly (hub / local node) (design: `docs/03` §3.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[specta(collect)]
-pub struct MetaResponse {
-    /// Kind of endpoint
-    pub role: ConnectionRole,
 }
 
 /// Error response body shared by REST and WS.
@@ -1242,15 +1208,6 @@ pub enum ServerWsMessage {
         error: Option<ErrorInfo>,
         /// Target session ID (optional)
         session_id: Option<SessionId>,
-    },
-    /// Synchronization state notification (drives the sync badge in the UI).
-    SystemStatus {
-        /// Node ⇔ hub link state (when connected to a local node)
-        hub_link: HubLinkStatus,
-        /// Number of unsynced outbox events
-        unsynced_event_count: u64,
-        /// Last synchronization time (Unix epoch ms)
-        last_synced_at: Option<i64>,
     },
     /// Error notification.
     Error {
