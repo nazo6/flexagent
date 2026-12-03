@@ -177,7 +177,7 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 - 変更は Client WS の `DraftChanged { draft_id, revision, deleted }` で接続中のクライアントへ通知する。本文は通知に載せず、`GET /api/v1/drafts/:id` で再取得する。
 - `session_id` に外部キーは張らない。下書きはセッションより長生きし、セッションなし下書きも持つため。
 - 添付は v1 ではメタデータのみ保存し、実体は端末に残す。
-- v1 では node ⇔ hub の下書き複製を行わない。ハブ接続とノード直結で下書きは独立する。
+- v1 では node ⇔ hub の下書き複製を行わない。ハブとノードで下書きは独立する。
 
 ## 2. 正データと派生カラム
 
@@ -220,10 +220,9 @@ Truth）とするため、テーブル上の以下のカラムは
 - **共通クレート `fxg-db`**:
   単一スキーマ・単一マイグレーションセット・単一のクエリ層を持ち、
   実行ロール（`Node` / `Hub`）パラメータで挙動（Outbox 送信 / 中継 / Push
-  等）だけを分岐させます。 ローカルWeb UI（`http://localhost:7860`）が `node.db`
-  を読む際も、ハブWeb UIが `hub.db`
-  を読む際も、同じJSONレスポンス型（`SessionDetail`,
-  `SessionEvent`）を返却できます。
+  等）だけを分岐させます。ハブ Web UI が `hub.db` を読む場合も、CLI と
+  ノードの制御 API が `node.db` を読む場合も、同じ JSON レスポンス型
+  (`SessionDetail`, `SessionEvent`) を返却できます。
 - **ノードの自己登録**: ノードは起動時に `nodes` テーブルへ自分自身の行を upsert
   し、 プロジェクト解決結果を `projects` / `project_node_bindings` へ upsert
   します （ハブへの `NodeHello` 報告と同一の情報源）。

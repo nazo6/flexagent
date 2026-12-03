@@ -206,7 +206,7 @@ prune します。`sessions` は最大 1000 件で、超過時は
 | エージェント   | `ListAgents` / `ProbeAgentConfig` / `ManageAgent` / `ImportSession`                                                 |
 | 設定           | `GetNodeSettings` / `UpdateNodeSettings` / `UpdateAgentSettings` / `UpdatePairing` / `ClearPairing` / `TestPairing` |
 | 秘密           | `GetSecrets` / `UpsertSecret` / `DeleteSecret`                                                                      |
-| セッション     | `ResumeSession` / `RenameSession` / `ArchiveSession` / `DeleteSession`                                              |
+| セッション     | `ResumeSession` / `RenameSession` / `DeleteSession`                                                                 |
 | ターミナル     | `ListTerminals`                                                                                                     |
 
 成功時は `NodeRpcOutcome::Ok { response }`、失敗時は
@@ -217,8 +217,9 @@ prune します。`sessions` は最大 1000 件で、超過時は
 
 ## 3. Client API
 
-ハブと各ノードのローカル Web サーバーは、同じ API パスと WebSocket 形式を
-実装します。型の正は `crates/fxg-protocol/src/client_api.rs` です。
+Client API はハブだけが実装します。ノードは loopback の制御 API（§4）だけを
+待ち受け、製品 API のパスは 404 になります。型の正は
+`crates/fxg-protocol/src/client_api.rs` です。
 
 ### 3.0 セキュリティ
 

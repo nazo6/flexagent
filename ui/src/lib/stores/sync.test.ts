@@ -710,12 +710,92 @@ describe("SyncStore sidebar browsing", () => {
       sessions: [makeSessionSummary("sess-2", 1)],
       next_cursor: null,
     });
-    await store.loadMoreSidebar("local:node-1:demo", "archived");
+    await store.loadMoreSidebar("local:node-1:demo");
     expect(store.sidebarSessions.map((session) => session.session_id)).toEqual([
       "sess-1",
       "sess-2",
     ]);
     expect(store.sidebarHasMore("local:node-1:demo")).toBe(false);
+    store.stop();
+  });
+
+  it("replays the filters on continuation and drops a stale page", async () => {
+    const { store, sessionsFn } = createStore();
+    sessionsFn.mockResolvedValueOnce({
+      sessions: [makeSessionSummary("sess-1", 1)],
+      next_cursor: "global-1",
+      project_cursors: [],
+    });
+    await store.refreshSidebar({
+      archiveState: "archived",
+      query: "auth",
+      nodeId: "node-1",
+      perProjectLimit: 5,
+      limit: 200,
+    });
+
+    // A continuation must repeat the filter set the cursor was built with,
+    // otherwise it appends rows that do not match and skips matching ones.
+    let resolveOld: (value: SessionListResponse) => void = () => {};
+    sessionsFn.mockReturnValueOnce(
+      new Promise<SessionListResponse>((resolve) => {
+        resolveOld = resolve;
+      }),
+    );
+    const stale = store.loadMoreSidebarPage();
+    expect(sessionsFn).toHaveBeenLastCalledWith({
+      archiveState: "archived",
+      q: "auth",
+      nodeId: "node-1",
+      agentId: null,
+      status: null,
+      perProjectLimit: 5,
+      limit: 200,
+      cursor: "global-1",
+    });
+
+    // A new tab / search wins while the old page is in flight.
+    sessionsFn.mockResolvedValueOnce({
+      sessions: [makeSessionSummary("fresh", 1)],
+      next_cursor: null,
+    });
+    await store.refreshSidebar({ archiveState: "active" });
+    resolveOld({
+      sessions: [makeSessionSummary("stale", 1)],
+      next_cursor: null,
+    });
+    await stale;
+
+    expect(store.sidebarSessions.map((session) => session.session_id)).toEqual(["fresh"]);
+    store.stop();
+  });
+
+  it("patches a sidebar row when a status change arrives over WS", async () => {
+    const { store, sessionsFn } = createStore();
+    sessionsFn.mockResolvedValueOnce({
+      sessions: [makeSessionSummary("sess-1", 1)],
+      next_cursor: null,
+    });
+    await store.refreshSidebar({ archiveState: "active" });
+
+    store.start();
+    await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    MockWebSocket.instances[0].emitMessage({
+      op: "event_batch",
+      cursor: 2,
+      events: [
+        {
+          event_id: "ev-2",
+          session_id: "sess-1",
+          node_seq: 2,
+          created_at: 500,
+          payload: { type: "status_changed", data: { status: "running", error_message: null } },
+        },
+      ],
+    });
+
+    await vi.waitFor(() => expect(store.sidebarSessions[0]?.status).toBe("running"));
+    expect(store.sidebarSessions[0]?.updated_at).toBe(500);
     store.stop();
   });
 });

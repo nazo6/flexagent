@@ -34,9 +34,11 @@
   Client WS 向けのイベントフォワーダ・Web Push 送出・`PushService` /
   `RunningTurns` を削除。`fxg-api` 依存は `addr` / `shutdown` / PTY 型 /
   診断カウンタだけになった。
-- `fxg-cli`: `session` / `agents` / `web` サブコマンドと `tray` モジュール
-  （909 行）を削除。`client.rs` を制御 API 専用の薄いクライアントへ縮小。
+- `fxg-cli`: `session` / `web` サブコマンドと `tray` モジュール（909 行）を
+  削除。`client.rs` を制御 API 専用の薄いクライアントへ縮小。
   `fxg node pair|unpair|status|stop` は制御 API を使う。
+  `fxg agents login|logout` は残す: `terminal` 方式の認証は対話シェルが要り、
+  Web UI からは実行できないため。
 - `ui`: `ConnectionRole` / ローカルノード分岐は残るが、ハブ接続のみが実際の経路。
   生成 bindings を再生成。
 
