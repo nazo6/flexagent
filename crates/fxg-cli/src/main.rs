@@ -70,6 +70,9 @@ enum Commands {
     /// Start and manage the hub (node sync and remote access)
     #[usage(help_heading = "Main commands", display_order = 1)]
     Hub(commands::HubArgs),
+    /// Start both the local hub and local node together on this machine
+    #[usage(help_heading = "Main commands", display_order = 2)]
+    Up(commands::UpArgs),
     /// Manage the OS login autostart service
     Service(commands::ServiceArgs),
     /// Internal commands invoked by Git, provisioners, or system integrations
@@ -152,6 +155,7 @@ fn cli_no_color(command: &Commands) -> bool {
             InternalCommands::Stdio(stdio) => stdio.logging_options().no_color,
             _ => false,
         },
+        Commands::Up(up) => up.no_color(),
         _ => false,
     }
 }

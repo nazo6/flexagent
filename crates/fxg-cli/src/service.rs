@@ -59,6 +59,17 @@ impl ServiceTarget {
     }
 }
 
+/// Scope of `fxg service install|uninstall [all|node|hub]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceScope {
+    /// Both the hub and the local node (single-machine setup)
+    All,
+    /// Local node only (`fxg node start`)
+    Node,
+    /// Hub only (`fxg hub start`)
+    Hub,
+}
+
 /// Service action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceAction {
@@ -68,20 +79,102 @@ pub enum ServiceAction {
     Uninstall,
 }
 
-/// Run `fxg service <action> [node|hub]`.
-pub async fn run(action: ServiceAction, target: ServiceTarget) -> Result<()> {
-    run_sync(action, target)
+/// Run `fxg service <action> [all|node|hub]`.
+pub async fn run(action: ServiceAction, scope: ServiceScope) -> Result<()> {
+    if action == ServiceAction::Install
+        && std::env::var_os(fxg_protocol::paths::ENV_FXG_HOME).is_some()
+    {
+        bail!(
+            "refusing to register an OS service while {} is set; unset it and run with the installed binary",
+            fxg_protocol::paths::ENV_FXG_HOME
+        );
+    }
+
+    match scope {
+        ServiceScope::Node => run_sync(action, ServiceTarget::Node),
+        ServiceScope::Hub => run_sync(action, ServiceTarget::Hub),
+        ServiceScope::All => match action {
+            ServiceAction::Install => {
+                run_sync(ServiceAction::Install, ServiceTarget::Hub)?;
+                run_sync(ServiceAction::Install, ServiceTarget::Node)?;
+                pair_after_service_install().await;
+                Ok(())
+            }
+            ServiceAction::Uninstall => {
+                let node_result = run_sync(ServiceAction::Uninstall, ServiceTarget::Node);
+                let hub_result = run_sync(ServiceAction::Uninstall, ServiceTarget::Hub);
+                match (node_result, hub_result) {
+                    (Ok(()), _) | (_, Ok(())) => Ok(()),
+                    (Err(node_err), Err(hub_err)) => {
+                        bail!("failed to uninstall services: node: {node_err:#}; hub: {hub_err:#}")
+                    }
+                }
+            }
+        },
+    }
 }
 
-/// Synchronous core of `fxg service <action> [node|hub]`.
+#[cfg(not(windows))]
+async fn pair_after_service_install() {
+    use std::time::{Duration, Instant};
+
+    let env = fxg_protocol::config::process_env;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match crate::commands::ensure_local_pairing(&env, false).await {
+            Ok(crate::commands::LocalPairingOutcome::Paired { hub_url }) => {
+                println!("paired local node with {hub_url}");
+                return;
+            }
+            Ok(crate::commands::LocalPairingOutcome::AlreadyPaired { hub_url }) => {
+                println!("local node is already paired with {hub_url}");
+                return;
+            }
+            Ok(crate::commands::LocalPairingOutcome::PairedElsewhere { hub_url }) => {
+                println!(
+                    "note: local node is already paired with {hub_url}; run `fxg node pair --local` to switch"
+                );
+                return;
+            }
+            Err(err) if Instant::now() < deadline => {
+                tracing::debug!("waiting for installed services before local pairing: {err}");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Err(err) => {
+                eprintln!(
+                    "note: services installed, but automatic local pairing could not complete yet ({err:#}); run `fxg node pair --local` once both are ready"
+                );
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+async fn pair_after_service_install() {
+    println!(
+        "note: after signing in (or starting hub and node), run `fxg node pair --local` to pair them"
+    );
+}
+
+/// Synchronous core for a single [`ServiceTarget`].
 pub fn run_sync(action: ServiceAction, target: ServiceTarget) -> Result<()> {
     let exe = std::env::current_exe().context("failed to resolve the fxg executable path")?;
     platform_run(action, target, target.name(), &exe)
 }
 
-/// Whether the service is registered (for `node status` / `hub status` and the tray).
-#[cfg(windows)]
+/// Whether the service is registered (for `node status` / `hub status`).
+///
+/// Portable `FXG_HOME` runs never delegate to the global OS service unit.
 pub fn is_installed(target: ServiceTarget) -> bool {
+    if std::env::var_os(fxg_protocol::paths::ENV_FXG_HOME).is_some() {
+        return false;
+    }
+    platform_is_installed(target)
+}
+
+#[cfg(windows)]
+fn platform_is_installed(target: ServiceTarget) -> bool {
     let name = target.name();
     task_exists(name)
         || startup_script_path(name)
@@ -91,7 +184,7 @@ pub fn is_installed(target: ServiceTarget) -> bool {
 
 /// Whether the service is registered (whether the systemd unit file exists).
 #[cfg(target_os = "linux")]
-pub fn is_installed(target: ServiceTarget) -> bool {
+fn platform_is_installed(target: ServiceTarget) -> bool {
     unit_path(target.name())
         .map(|path| path.exists())
         .unwrap_or(false)
@@ -99,7 +192,7 @@ pub fn is_installed(target: ServiceTarget) -> bool {
 
 /// Whether the service is registered (whether the LaunchAgent plist exists).
 #[cfg(target_os = "macos")]
-pub fn is_installed(target: ServiceTarget) -> bool {
+fn platform_is_installed(target: ServiceTarget) -> bool {
     plist_path(target.name())
         .map(|path| path.exists())
         .unwrap_or(false)

@@ -10,7 +10,10 @@
 //! hub, that file matches the hub token, so authentication works as-is.
 
 use anyhow::{Context, Result, bail};
-use fxg_protocol::client_api::{ApiErrorResponse, RotateAuthTokenResponse};
+use fxg_protocol::client_api::{
+    ApiErrorResponse, IssueNodeTokenRequest, IssueNodeTokenResponse, NodeTokensResponse,
+    RotateAuthTokenResponse,
+};
 use fxg_protocol::config::{EnvLookup, HubConfig};
 use fxg_protocol::paths::{Paths, Role};
 
@@ -90,6 +93,22 @@ impl HubClient {
     /// `GET /api/v1/nodes`
     pub async fn nodes(&self) -> Result<fxg_protocol::client_api::NodesResponse> {
         self.get("/api/v1/nodes").await
+    }
+
+    /// `GET /api/v1/nodes/tokens`
+    pub async fn node_tokens(&self) -> Result<NodeTokensResponse> {
+        self.get("/api/v1/nodes/tokens").await
+    }
+
+    /// `POST /api/v1/nodes/tokens`
+    pub async fn issue_node_token(&self, node_id: &str) -> Result<IssueNodeTokenResponse> {
+        self.post(
+            "/api/v1/nodes/tokens",
+            &IssueNodeTokenRequest {
+                node_id: node_id.into(),
+            },
+        )
+        .await
     }
 
     /// `POST /api/v1/system/shutdown`

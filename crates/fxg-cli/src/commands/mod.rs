@@ -14,6 +14,7 @@ mod internal;
 mod logs;
 mod node;
 mod service;
+mod up;
 
 pub use agents::*;
 pub use doctor::*;
@@ -22,6 +23,7 @@ pub use internal::*;
 pub use logs::*;
 pub use node::*;
 pub use service::*;
+pub use up::*;
 
 use anyhow::Result;
 
