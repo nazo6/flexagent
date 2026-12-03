@@ -18,7 +18,7 @@ fxg-pty = { path = "crates/fxg-pty" }
 fxg-runtime = { path = "crates/fxg-runtime" }
 fxg-ui-assets = { path = "crates/fxg-ui-assets" }
 
-agent-client-protocol = { version = "5.0.0", features = ["process", "unstable_session_fork", "unstable_subagents"] }
+agent-client-protocol = { version = "5.0.0", features = ["process", "unstable_session_fork"] }
 anyhow = "1.0.104"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["ws"] }
