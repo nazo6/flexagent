@@ -3,6 +3,7 @@
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import WorkspaceWorkbench from "#lib/components/workbench/WorkspaceWorkbench.svelte";
+  import { Button } from "#lib/components/ui/button/index.ts";
   import { m } from "#lib/paraglide/messages.js";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
@@ -17,6 +18,8 @@
    * list is paginated), so fall back to `GET /api/v1/sessions/:id`.
    */
   let fallbackSession = $state<{ id: string; session: SessionSummary } | null>(null);
+  let missingSessionId = $state<string | null>(null);
+  const sessionMissing = $derived(missingSessionId === sessionId);
   const session = $derived(
     sync.sessions.find((entry) => entry.session_id === sessionId) ??
       (fallbackSession?.id === sessionId ? fallbackSession.session : null),
@@ -79,6 +82,7 @@
     if (!id) return;
     if (sync.sessions.some((entry) => entry.session_id === id)) return;
     if (fallbackSession?.id === id) return;
+    if (sessionMissing) return;
     let cancelled = false;
     void sync.connection.client
       .sessionDetail(id)
@@ -86,7 +90,7 @@
         if (!cancelled) fallbackSession = { id, session: detail.session };
       })
       .catch(() => {
-        /* The page keeps its loading state. */
+        if (!cancelled) missingSessionId = id;
       });
     return () => {
       cancelled = true;
@@ -111,10 +115,22 @@
 </svelte:head>
 
 {#if session === null}
-  <div class="text-muted-foreground flex h-full items-center justify-center gap-2 p-6 text-[13px]">
-    <LoaderCircleIcon class="size-4 animate-spin" />
-    {m.session_title_fallback()}
-  </div>
+  {#if sessionMissing}
+    <div class="flex h-full items-center justify-center p-6">
+      <div class="flex max-w-md flex-col items-center gap-3 text-center">
+        <h1 class="text-[16px] font-semibold">{m.session_not_found()}</h1>
+        <p class="text-muted-foreground font-mono text-[11px] break-all">{sessionId}</p>
+        <Button href="/projects" variant="outline" size="sm">{m.shell_projects()}</Button>
+      </div>
+    </div>
+  {:else}
+    <div
+      class="text-muted-foreground flex h-full items-center justify-center gap-2 p-6 text-[13px]"
+    >
+      <LoaderCircleIcon class="size-4 animate-spin" />
+      {m.session_title_fallback()}
+    </div>
+  {/if}
 {:else}
   <WorkspaceWorkbench
     {projectName}
