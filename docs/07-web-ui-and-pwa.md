@@ -1,6 +1,6 @@
 # 07. Web UI / Android PWA (`ui/`) 設計
 
-PC ブラウザ、ローカル直結 (`node.addr`、既定 `localhost:7860`)、および Android スマートフォン（ホーム画面追加 PWA）のすべてを単一のレスポンシブ SPA で提供します。
+PC ブラウザと Android スマートフォン（ホーム画面追加 PWA）の両方を、ハブが配信する単一のレスポンシブ SPA で提供します。ノードは Web UI を配信しません。
 
 ---
 
@@ -190,5 +190,5 @@ HTTP アドレスで直接開かれることが多いため、使えない機能
   `Requires HTTPS or localhost (secure context)` と表示して購読ボタンを無効化する。
   Notification API 自体が無い環境では権限を「拒否」ではなく「未要求」として扱う。
 - 制限を解除するには、TLS リバースプロキシで HTTPS 配信するか `localhost` で開く。
-  HTTP のまま公開する場合も、ハブ / ノードは LAN / VPN の内側に限定する
+  HTTP のまま公開する場合も、ハブは LAN / VPN の内側に限定する
   （[`docs/01-architecture-and-sync.md`](./01-architecture-and-sync.md) §7）。

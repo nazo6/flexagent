@@ -186,6 +186,23 @@ export class SyncStore {
   /** Incremented on every sidebar fetch so a stale response is discarded. */
   #sidebarSeq = 0;
   /**
+   * Increments when a live event can change the sidebar's *membership*
+   * (a session was created). Projection-only changes (title, status) are
+   * patched in place instead, so a status change does not collapse the pages
+   * the reader loaded with "Show more".
+   */
+  sidebarRevision = $state(0);
+  /** The last sidebar query, replayed for continuation requests. */
+  #sidebarParams: {
+    archiveState: "active" | "archived" | "all";
+    query?: string;
+    nodeId?: string | null;
+    agentId?: string | null;
+    statuses?: string[];
+    perProjectLimit?: number | null;
+    limit?: number;
+  } | null = null;
+  /**
    * Increments whenever a session's archive / pin state changes.
    *
    * The sidebar re-queries when it changes: rows move between tabs and the
@@ -630,6 +647,9 @@ export class SyncStore {
     perProjectLimit?: number | null;
     limit?: number;
   }): Promise<void> {
+    // Remember the query so "Show more" repeats exactly the same filter set:
+    // the cursor encodes the filters it was built with.
+    this.#sidebarParams = params;
     const seq = ++this.#sidebarSeq;
     this.sidebarLoading = true;
     try {
@@ -665,15 +685,21 @@ export class SyncStore {
    * Used by the Worktree / Time views, which are not grouped by project and
    * therefore have no per-project cursor to continue from.
    */
-  async loadMoreSidebarPage(archiveState: "active" | "archived" | "all"): Promise<void> {
+  async loadMoreSidebarPage(): Promise<void> {
+    const params = this.#sidebarParams;
     const cursor = this.#sidebarNextCursor;
-    if (cursor === null || this.sidebarLoading) return;
+    if (params === null || cursor === null || this.sidebarLoading) return;
     const seq = this.#sidebarSeq;
     this.sidebarLoading = true;
     try {
       const page = await this.connection.client.sessions({
-        archiveState,
-        limit: SESSION_PAGE_SIZE,
+        archiveState: params.archiveState,
+        q: params.query?.trim() || null,
+        nodeId: params.nodeId ?? null,
+        agentId: params.agentId ?? null,
+        status: params.statuses?.length ? params.statuses.join(",") : null,
+        perProjectLimit: params.perProjectLimit ?? null,
+        limit: params.limit ?? SESSION_PAGE_SIZE,
         cursor,
       });
       if (seq !== this.#sidebarSeq) return;
@@ -687,29 +713,35 @@ export class SyncStore {
         this.#sidebarCursors.set(projectCursor.project_id, projectCursor.next_cursor ?? null);
       }
     } catch (error) {
+      if (seq !== this.#sidebarSeq) return;
       this.sidebarError = errorMessage(error);
       this.#warn("sessions", error);
     } finally {
-      this.sidebarLoading = false;
+      if (seq === this.#sidebarSeq) this.sidebarLoading = false;
     }
   }
 
   /** Appends one project's next sidebar page. */
-  async loadMoreSidebar(
-    projectId: string,
-    archiveState: "active" | "archived" | "all",
-  ): Promise<void> {
+  async loadMoreSidebar(projectId: string): Promise<void> {
+    const params = this.#sidebarParams;
+    if (params === null) return;
     if (this.#sidebarLoadingMore.get(projectId)) return;
     const cursor = this.#sidebarCursors.get(projectId);
     if (cursor === null) return;
+    const seq = this.#sidebarSeq;
     this.#sidebarLoadingMore.set(projectId, true);
     try {
       const page = await this.connection.client.sessions({
-        archiveState,
+        archiveState: params.archiveState,
+        q: params.query?.trim() || null,
+        nodeId: params.nodeId ?? null,
+        agentId: params.agentId ?? null,
+        status: params.statuses?.length ? params.statuses.join(",") : null,
         limit: SESSION_PAGE_SIZE,
         projectId,
         cursor: cursor ?? null,
       });
+      if (seq !== this.#sidebarSeq) return;
       if (!page.sessions.length) {
         this.#sidebarCursors.set(projectId, null);
         return;
@@ -721,6 +753,7 @@ export class SyncStore {
       ];
       this.#sidebarCursors.set(projectId, page.next_cursor ?? null);
     } catch (error) {
+      if (seq !== this.#sidebarSeq) return;
       this.sidebarError = errorMessage(error);
       this.#warn("sessions", error);
     } finally {
@@ -1214,6 +1247,9 @@ export class SyncStore {
     const result = await this.connection.client.updateSessionOrganization(sessionId, change);
     this.#patchOrganization(sessionId, result);
     this.organizationSeq += 1;
+    // Project counts feed the "Show N more" labels; archive / pin moves rows
+    // between the active and archived counts.
+    this.#queueProjectsRefresh();
     return result;
   }
 
@@ -1307,6 +1343,14 @@ export class SyncStore {
       case "projects_updated":
         this.#queueProjectsRefresh();
         break;
+      case "sessions_invalidated":
+        // The server lagged and dropped archive / pin notifications that are
+        // not in the event log; refetch the projections and the sidebar.
+        this.organizationSeq += 1;
+        this.sidebarRevision += 1;
+        this.#queueSessionsRefresh();
+        this.#queueProjectsRefresh();
+        break;
       case "draft_changed":
         this.draftChangeSeq += 1;
         void composerDrafts
@@ -1318,6 +1362,7 @@ export class SyncStore {
         // unarchive on the next prompt); apply them without refetching the list.
         this.#patchOrganization(message.session_id, message);
         this.organizationSeq += 1;
+        this.#queueProjectsRefresh();
         break;
       default:
         console.warn("[fxg] unknown client ws message", message);
@@ -1333,6 +1378,22 @@ export class SyncStore {
     this.sidebarSessions = this.sidebarSessions.map((session) =>
       session.session_id === sessionId ? { ...session, ...patch } : session,
     );
+  }
+
+  /**
+   * Patch a session and advance its `updated_at` to the event time.
+   *
+   * The hub projection uses `updated_at = MAX(updated_at, event.created_at)`;
+   * mirroring that keeps the sidebar's client-side ordering stable without a
+   * refetch.
+   */
+  #patchSessionAt(sessionId: string, at: number, patch: Partial<SessionSummary>): void {
+    const merge = (session: SessionSummary): SessionSummary =>
+      session.session_id === sessionId
+        ? { ...session, ...patch, updated_at: Math.max(session.updated_at, at) }
+        : session;
+    this.sessions = this.sessions.map(merge);
+    this.sidebarSessions = this.sidebarSessions.map(merge);
   }
 
   /**
@@ -1375,10 +1436,29 @@ export class SyncStore {
       }
       switch (event.payload.type) {
         case "session_created":
+          // A new session can join the sidebar's filtered list; the query is
+          // server-side, so ask again instead of duplicating the filter here.
+          this.sidebarRevision += 1;
           sessionsDirty = true;
           projectsDirty = true;
           break;
+        case "session_title_changed":
+          this.#patchSessionAt(event.session_id, event.created_at, {
+            title: event.payload.data.title,
+          });
+          sessionsDirty = true;
+          break;
+        case "session_agent_bound":
+          this.#patchSession(event.session_id, {
+            agent_session_id: event.payload.data.agent_session_id,
+          });
+          break;
         case "status_changed":
+          this.#patchSessionAt(event.session_id, event.created_at, {
+            status: event.payload.data.status,
+          });
+          sessionsDirty = true;
+          break;
         case "capabilities_updated":
           sessionsDirty = true;
           break;
@@ -1396,6 +1476,9 @@ export class SyncStore {
           this.provisioningLogs.delete(event.session_id);
           this.#forgetSessionReadState(event.session_id);
           this.sessions = this.sessions.filter(
+            (session) => session.session_id !== event.session_id,
+          );
+          this.sidebarSessions = this.sidebarSessions.filter(
             (session) => session.session_id !== event.session_id,
           );
           if (

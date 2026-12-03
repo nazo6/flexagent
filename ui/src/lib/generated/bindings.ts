@@ -1292,8 +1292,6 @@ export type NodeBootstrapView = {
 	listen_addr: SourcedValue<string>,
 	/**  Extra allowed `Host` values (DNS rebinding defense) */
 	allowed_hosts: SourcedValue<string[]>,
-	/**  Extra allowed WebSocket `Origin` values (CSWSH defense) */
-	allowed_origins: SourcedValue<string[]>,
 	/**  Log level */
 	log_level: SourcedValue<string>,
 	/**  Log file destination (empty when disabled) */
@@ -1375,10 +1373,6 @@ export type NodeSettings = {
 	name: string,
 	/**  Directories scanned by `fxg project scan` when no directory is given */
 	project_scan_dirs: string[],
-	/**  Tray residency on start-up (`None` = default: disabled) */
-	tray: boolean | null,
-	/**  Web Push contact claim (`mailto:` / `https:`) for standalone node Web Push */
-	vapid_subject: string | null,
 	/**  Optimistic-lock revision */
 	revision: number,
 	/**  Last update time (Unix epoch ms) */
@@ -2182,6 +2176,12 @@ error: ErrorInfo } |
 { op: "pong" } |
 /**  Project list or node bindings changed (triggers a `GET /api/v1/projects` refresh). */
 { op: "projects_updated" } |
+/**
+ *  The client missed non-persisted session notifications (archive / pin)
+ *  because its WS subscription lagged. It must refetch the session list;
+ *  replaying the persisted event log alone cannot restore them.
+ */
+{ op: "sessions_invalidated" } |
 /**
  *  A draft was created, updated, or deleted in the connected store.
  *
@@ -3098,10 +3098,6 @@ export type UpdateNodeSettingsRequest = {
 	name: string,
 	/**  Default project scan directories */
 	project_scan_dirs: string[],
-	/**  Tray residency */
-	tray: boolean | null,
-	/**  Web Push contact claim (`mailto:` / `https:`) */
-	vapid_subject: string | null,
 	/**  Revision the client observed (`REVISION_MISMATCH` on conflict) */
 	expected_revision: number,
 };

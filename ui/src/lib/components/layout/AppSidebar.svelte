@@ -191,14 +191,19 @@
    * `Archived` / `All` tabs to a few rows per project.
    */
   function refreshSidebar(): void {
+    // The per-project preview belongs to the Project view: Worktree / Time
+    // re-bucket the rows, so a per-project cap would hide sessions behind a
+    // "Show N more" affordance those views do not render.
+    const perProjectLimit =
+      viewMode === "project" && activeTab !== "active" ? PER_PROJECT_PREVIEW : null;
     void sync.refreshSidebar({
       archiveState: activeTab,
       query: searchQuery,
       nodeId: filterNodeId,
       agentId: filterAgentId,
       statuses: filterStatus ? [filterStatus] : [],
-      perProjectLimit: activeTab === "active" ? null : PER_PROJECT_PREVIEW,
-      limit: activeTab === "active" ? ACTIVE_TAB_LIMIT : 200,
+      perProjectLimit,
+      limit: ACTIVE_TAB_LIMIT,
     });
   }
 
@@ -213,12 +218,16 @@
     const status = filterStatus;
     // Archive / pin changes move rows between tabs and change the pinned order.
     const organizationRevision = sync.organizationSeq;
+    // A new session can join the filtered list; projection-only changes are
+    // patched in place instead (see the sync store).
+    const sidebarRevision = sync.sidebarRevision;
     void tab;
     void query;
     void nodeId;
     void agentId;
     void status;
     void organizationRevision;
+    void sidebarRevision;
     if (searchTimer !== null) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       searchTimer = null;
@@ -268,6 +277,35 @@
     saveTab(tab);
   }
 
+  /** Arrow keys move between the archive tabs (roving tabindex). */
+  function onTablistKeydown(event: KeyboardEvent): void {
+    const order: SidebarTab[] = ["active", "archived", "all"];
+    const index = order.indexOf(activeTab);
+    let next: number;
+    switch (event.key) {
+      case "ArrowRight":
+        next = (index + 1) % order.length;
+        break;
+      case "ArrowLeft":
+        next = (index - 1 + order.length) % order.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = order.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    selectTab(order[next]);
+    const buttons = (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+      '[role="tab"]',
+    );
+    buttons[next]?.focus();
+  }
+
   const filterCount = $derived(
     (filterNodeId !== null ? 1 : 0) +
       (filterAgentId !== null ? 1 : 0) +
@@ -282,7 +320,9 @@
 
   /** Node / agent options come from the loaded projections. */
   const agentOptions = $derived(
-    [...new Set(sync.sidebarSessions.map((session) => session.agent_id))].toSorted(),
+    // Derive from the unfiltered list: deriving from `sidebarSessions` would
+    // shrink the choices to the current filter, making the others unreachable.
+    [...new Set(sync.sessions.map((session) => session.agent_id))].toSorted(),
   );
 
   const filteredSessions = $derived(sync.sidebarSessions);
@@ -902,12 +942,21 @@
     </div>
 
     <!-- Archive tabs: Active / Archived / All -->
-    <div class="mt-2 flex items-center gap-0.5" role="tablist" aria-label={m.shell_projects()}>
+    <div
+      class="mt-2 flex items-center gap-0.5"
+      role="tablist"
+      aria-label={m.shell_projects()}
+      tabindex="-1"
+      onkeydown={onTablistKeydown}
+    >
       {#each [{ id: "active" as SidebarTab, label: m.shell_tab_active() }, { id: "archived" as SidebarTab, label: m.shell_tab_archived() }, { id: "all" as SidebarTab, label: m.shell_tab_all() }] as tab (tab.id)}
         <button
           type="button"
+          id={`sidebar-tab-${tab.id}`}
           role="tab"
           aria-selected={activeTab === tab.id}
+          aria-controls="sidebar-sessions"
+          tabindex={activeTab === tab.id ? 0 : -1}
           class={cn(
             "flex-1 rounded-md px-1.5 py-1 text-[11px] font-semibold transition-colors select-none",
             activeTab === tab.id
@@ -923,7 +972,12 @@
   </div>
 
   <!-- Session list (grouped by project) -->
-  <div class="scrollbar-thin flex-1 overflow-y-auto p-2">
+  <div
+    id="sidebar-sessions"
+    class="scrollbar-thin flex-1 overflow-y-auto p-2"
+    role="tabpanel"
+    aria-labelledby={`sidebar-tab-${activeTab}`}
+  >
     <!-- Attention is a filter over the list, not a second copy of it: the
          same session must not appear twice. -->
     {#if needsAttentionSessions.length > 0 && searchQuery.trim() === ""}
@@ -1072,7 +1126,7 @@
               type="button"
               class="text-muted-foreground hover:text-foreground hover:bg-accent flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] select-none disabled:opacity-60"
               disabled={sync.sidebarLoading}
-              onclick={() => void sync.loadMoreSidebarPage(activeTab)}
+              onclick={() => void sync.loadMoreSidebarPage()}
             >
               {#if sync.sidebarLoading}
                 <LoaderCircleIcon class="size-3 animate-spin" />
@@ -1097,7 +1151,7 @@
     type="button"
     class="text-muted-foreground hover:text-foreground hover:bg-accent flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] select-none disabled:opacity-60"
     disabled={sync.sidebarLoadingMore(projectId)}
-    onclick={() => void sync.loadMoreSidebar(projectId, activeTab)}
+    onclick={() => void sync.loadMoreSidebar(projectId)}
   >
     {#if sync.sidebarLoadingMore(projectId)}
       <LoaderCircleIcon class="size-3 animate-spin" />
@@ -1258,22 +1312,26 @@
                 <!-- Delete / rename menu -->
                 <SessionActionsMenu {session} align="end" iconClass="size-3.5" />
 
-                <!-- Pin button -->
-                <button
-                  type="button"
-                  class={cn(
-                    "hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors",
-                    isPinned && "text-signal",
-                  )}
-                  title={isPinned ? m.shell_unpin() : m.shell_pin()}
-                  onclick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void sync.pinSession(session.session_id, !isPinned);
-                  }}
-                >
-                  <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
-                </button>
+                <!-- Pin button. Archiving always unpins and pinning an archived
+                     session is rejected, so archived rows do not offer it. -->
+                {#if !isArchived}
+                  <button
+                    type="button"
+                    class={cn(
+                      "hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors",
+                      isPinned && "text-signal",
+                    )}
+                    title={isPinned ? m.shell_unpin() : m.shell_pin()}
+                    aria-label={isPinned ? m.shell_unpin() : m.shell_pin()}
+                    onclick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void sync.pinSession(session.session_id, !isPinned);
+                    }}
+                  >
+                    <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
+                  </button>
+                {/if}
               </div>
             </div>
           </a>

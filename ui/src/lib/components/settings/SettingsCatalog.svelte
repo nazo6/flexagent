@@ -7,7 +7,6 @@
   import { Card } from "#lib/components/ui/card/index.ts";
   import { Input } from "#lib/components/ui/input/index.ts";
   import { Label } from "#lib/components/ui/label/index.ts";
-  import * as Select from "#lib/components/ui/select/index.ts";
   import type {
     NodeSettingsSnapshot,
     SecretSummary,
@@ -35,8 +34,6 @@
   let nodeForm = $state({
     name: "",
     project_scan_dirs: "",
-    tray: "" as "" | "true" | "false",
-    vapid_subject: "",
     revision: 0,
   });
 
@@ -115,8 +112,6 @@
     nodeForm = {
       name: nodeSnapshot.node.name,
       project_scan_dirs: nodeSnapshot.node.project_scan_dirs.join("\n"),
-      tray: nodeSnapshot.node.tray === null ? "" : nodeSnapshot.node.tray ? "true" : "false",
-      vapid_subject: nodeSnapshot.node.vapid_subject ?? "",
       revision: nodeSnapshot.node.revision,
     };
   }
@@ -140,8 +135,6 @@
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => line !== ""),
-      tray: nodeForm.tray === "" ? null : nodeForm.tray === "true",
-      vapid_subject: nodeForm.vapid_subject.trim() === "" ? null : nodeForm.vapid_subject.trim(),
       expected_revision: nodeForm.revision,
     };
     try {
@@ -228,12 +221,6 @@
     }
   }
 
-  function trayLabel(value: string): string {
-    if (value === "true") return "Enabled";
-    if (value === "false") return "Disabled";
-    return "Default";
-  }
-
   function sourceBadge(source: string): string {
     return source.replaceAll("_", " ");
   }
@@ -310,11 +297,6 @@
                 label: "Allowed hosts",
                 value: nodeSnapshot.bootstrap.allowed_hosts.value.join(", ") || "-",
                 source: nodeSnapshot.bootstrap.allowed_hosts.source,
-              },
-              {
-                label: "Allowed origins",
-                value: nodeSnapshot.bootstrap.allowed_origins.value.join(", ") || "-",
-                source: nodeSnapshot.bootstrap.allowed_origins.source,
               },
               {
                 label: "Log level",
@@ -431,36 +413,6 @@
           <div class="grid gap-1.5">
             <Label for="node-name">Display name</Label>
             <Input id="node-name" bind:value={nodeForm.name} />
-          </div>
-          <div class="grid gap-1.5">
-            <Label for="node-tray">Tray</Label>
-            <Select.Root
-              type="single"
-              value={nodeForm.tray === "" ? "default" : nodeForm.tray}
-              onValueChange={(value) =>
-                (nodeForm.tray = value === "default" ? "" : (value as "true" | "false"))}
-            >
-              <Select.Trigger id="node-tray" size="sm" class="w-full text-[13px]">
-                <span>{trayLabel(nodeForm.tray)}</span>
-              </Select.Trigger>
-              <Select.Content>
-                <Select.Item value="default" label="Default" class="text-[13px]">
-                  Default
-                </Select.Item>
-                <Select.Item value="true" label="Enabled" class="text-[13px]">Enabled</Select.Item>
-                <Select.Item value="false" label="Disabled" class="text-[13px]">
-                  Disabled
-                </Select.Item>
-              </Select.Content>
-            </Select.Root>
-          </div>
-          <div class="grid gap-1.5 sm:col-span-2">
-            <Label for="node-vapid-subject">VAPID subject</Label>
-            <Input
-              id="node-vapid-subject"
-              placeholder="mailto:admin@example.com"
-              bind:value={nodeForm.vapid_subject}
-            />
           </div>
           <div class="grid gap-1.5 sm:col-span-2">
             <Label for="node-scan">Project scan directories (one per line)</Label>
