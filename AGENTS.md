@@ -13,18 +13,22 @@
   を用い、ハブ (`hub.db`) へは Store-and-Forward (Outbox パターン)
   で非同期同期する。ストリーミング途中のチャンクはメモリで即時配信し、DBへは
   ストリーム境界またはターン完了時に完成イベント (`is_complete = true`) のみを保存する。
-- **同一プロトコル・同一API**:
+- **クライアント面はハブのみ**:
+  - Web UI / PWA / REST / Client WS / Push はハブ (`:8080`) だけが提供する。
+    ノードは待受としては loopback の制御 API
+    (`/healthz` / `/readyz` / `/api/v1/control/*`) のみを持ち、製品 API を
+    持たない (設計: [`docs/proposals/2026-11-30-hub-only-client-surface.md`](docs/proposals/2026-11-30-hub-only-client-surface.md))。
   - Node ⇔ Hub 間通信は、常駐ノード (Outbound WS) も一時VMノード
     (`fxg internal stdio` の JSON Lines) も同一の `NodeToHubMsg` /
-    `HubToNodeMsg` を使用する。
-  - Client ⇔ Hub (`:8080`) と Client ⇔ Local Node (`127.0.0.1:7860`) は同一の
-    REST API / WebSocket フォーマットを提供する。
+    `HubToNodeMsg` を使用する。ノードはアウトバウンド接続しかしない。
 - **一時VM (`fxg internal stdio`) の出力分離**: 環境構築・プロビジョナー
   ログはすべて `stderr` (`>&2`) に出力し、`stdout`
   はプロトコル通信 (JSON Lines) 専用として保護する。
-- **通信経路の一本化**: CLI (`fxg`) はローカルノードのループバック HTTP/WS
-  (`node.addr`、既定 `127.0.0.1:7860`) のみを使用し、Local IPC (Named Pipe /
-  UDS) は持たない。
+- **CLI はライフサイクルのみ**: CLI (`fxg`) は `up` / `hub` / `node` / `service` /
+  `logs` / `doctor` と隠し `internal` だけを提供する。ノード操作は制御 API
+  (`node.addr`、既定 `127.0.0.1:7860`) の loopback HTTP を使い、Local IPC
+  (Named Pipe / UDS) は持たない。セッション・エージェント・Worktree の操作は
+  ハブ Web UI で行う。
 - **Windows ファーストクラス対応**:
   - PTY とプロビジョナーの子プロセスは **Windows Job Object (`win32job`)**
     にバインドし、親終了時にプロセスツリーごと確実に終了させる。ACP
@@ -38,7 +42,8 @@
     `agent_settings` / `custom_agents` / `project_path_links` は `node.db`、
     `hub_settings` / `provisioners` は `hub.db`)。ノード ⇔ ハブ間で設定を
     同期・マージしない。
-  - `node.toml` / `hub.toml` は待受アドレス・許可リスト・ログ・セキュリティ境界のみを扱う。
+  - `node.toml` / `hub.toml` は待受アドレス・ログ・セキュリティ境界（ハブの
+    `allowed_hosts` / `allowed_origins` 等）のみを扱う。
   - 設定・データ・実行時状態・ログ・キャッシュは OS 標準ルート
     (`dirs`) 配下に置き、`node` / `hub` のロール別に分ける
     (詳細は [`docs/05-cli-and-config.md`](docs/05-cli-and-config.md) §2.1)。
@@ -48,12 +53,14 @@
     解決し、表示名は自動導出する。Worktree の作成先は
     `<data>/node/worktrees/{project}/{branch}` に固定。
 - **セキュリティ原則**:
-  - `fxg node start` のローカルHTTP/WSは既定で `127.0.0.1:7860` にバインドする
+  - `fxg node start` の制御 API は既定で `127.0.0.1:7860` にバインドする
     （`--listen` / `--port` / `node.toml` / `FXG_NODE_LISTEN_ADDR` で明示的に変更可能）。
-  - 全HTTP/WSエンドポイントでトークン認証 (`Bearer` または
+  - ハブの全 HTTP/WS エンドポイントでトークン認証 (`Bearer` または
     `HttpOnly; SameSite=Strict` Cookie)、`Host` ヘッダ検証 (DNS
     Rebinding対策)、WS `Origin` ヘッダ検証 (CSWSH対策) を強制する。
-    例外は `GET /api/v1/meta` / `GET /healthz` / `GET /readyz` のみ。
+    例外は `GET /healthz` / `GET /readyz` のみ。
+  - ノードの制御 API は loopback バインド + loopback `Host` 検証 + `Bearer` 認証
+    (`Origin` と Cookie は不要)。認証免除は `GET /healthz` / `GET /readyz` のみ。
 
 ## 2. ワークスペース・技術スタック
 
@@ -62,15 +69,16 @@
     `ui/src/lib/generated/bindings.ts` へTS型を自動生成)
   - `fxg-db`: SQLite (`sqlx`, WAL, FTS5 `tokenize='trigram'`) による `hub.db`
     / `node.db` 管理
-  - `fxg-pty`: ConPTY / Unix PTY (`portable-pty`)、Windows Job Object 管理
+  - `fxg-pty`: ConPTY / Unix PTY (`portable-pty`)、Windows Job Object 管理、PTY 中継チャネル型
+  - `fxg-runtime`: ハブ / ノード / CLI 共通ランタイム基盤 (listen addr 解決・Host/Origin 検証・認証トークン・診断カウンタ・ログ解決・shutdown)
   - `fxg-agent`: `AgentDriver` トレイト、`AcpDriver`（`agent-client-protocol`）、
     `OpenCodeNativeDriver` (Tier 3, OpenCode v2 HTTP/SSE)、`AgentCatalog` /
     `AgentExtension`（`acp::extensions`）、ACP Registry（custom 定義の import
     用）、ローカル PATH 実行
-  - `fxg-node`: ノード (ループバック HTTP/WS、Outbox 同期、Git
+  - `fxg-node`: ノード (ループバック HTTP 制御 API、Outbox 同期、Git
     Worktree 管理、ACP ネイティブ Fork/Resume)
-  - `fxg-hub`: ハブ (Axum、Node Hub、VAPID Web Push、Stdio
-    Provisioner、監査ログ)
+  - `fxg-hub`: ハブ (Axum Client REST/WS/PTY WS・静的UI配信・Node Hub・VAPID Web Push・Stdio
+    Provisioner・監査ログ)
   - `fxg-cli`: `fxg` バイナリエントリポイント (セッション開始時に Web UI
     をブラウザで自動オープン)
 - **Frontend (`ui/`)**:
@@ -175,7 +183,7 @@
     ファイルでのみ使う。
   - `kind.starts_with(...)` / `status == "..."` のような文字列判定を書かない。
     enum のメソッド (`is_always()` など) を使う。
-  - `mise run lint:errors` を通す。残存する allow は型化完了時に削除する。
+  - `cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) を通す。残存する allow は型化完了時に削除する。
   - 詳細: [`docs/06-type-safety.md`](docs/06-type-safety.md)
 - **変更履歴 (Changelog) と設計提案 (Proposal) の記録**:
   - 複数クレートに跨がる設計変更や複数フェーズの実装計画は `docs/proposals/YYYY-MM-DD-title.md`

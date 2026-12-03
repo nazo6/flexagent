@@ -15,6 +15,7 @@
 //! - `queries`: client-facing query layer shared by Local Node / Central Server
 //! - `registration`: upsert for node self-registration and project binding
 //! - `audit`: audit log recording
+//! - `organization`: session archive / pin metadata (hub-owned, not event log)
 //! - `push`: Web Push subscription management
 //! - `searchable`: FTS5 `searchable_text` generation logic
 //!
@@ -32,6 +33,7 @@ pub mod audit;
 pub mod drafts;
 pub mod error;
 pub mod events;
+pub mod organization;
 pub mod outbox;
 pub mod push;
 pub mod queries;

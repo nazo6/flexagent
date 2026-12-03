@@ -7,7 +7,11 @@ import { sync } from "#lib/stores/app.svelte.ts";
 
 const COLLAPSED_PROJECTS_KEY = "fxg:sidebar_collapsed_projects";
 
-function project(projectId: string, hasSessions: boolean): ProjectSummary {
+function project(
+  projectId: string,
+  hasSessions: boolean,
+  counts: { active?: number; archived?: number } = {},
+): ProjectSummary {
   return {
     project_id: projectId,
     name: projectId,
@@ -16,6 +20,8 @@ function project(projectId: string, hasSessions: boolean): ProjectSummary {
     created_at: 0,
     updated_at: 0,
     has_sessions: hasSessions,
+    active_session_count: hasSessions ? (counts.active ?? 1) : 0,
+    archived_session_count: counts.archived ?? 0,
     bindings: [],
   };
 }
@@ -38,6 +44,7 @@ function session(
     created_at: 0,
     updated_at: 0,
     archived_at: null,
+    pinned_at: null,
     ...overrides,
   };
 }
@@ -47,6 +54,9 @@ function seed(projects: ProjectSummary[], sessions: SessionSummary[] = []): HTML
   sync.projects = projects;
   sync.nodes = [];
   sync.sessions = sessions;
+  // The sidebar renders its own server-driven list; seed it too so the tests
+  // do not depend on a network round-trip.
+  sync.sidebarSessions = sessions;
   const target = document.createElement("div");
   document.body.appendChild(target);
   return target;
@@ -75,11 +85,11 @@ describe("AppSidebar project groups", () => {
     }
   });
 
-  it("offers to load the first page of a project that has unloaded sessions", () => {
-    const target = seed([project("busy-project", true)]);
+  it("offers to load the rest of a project that has unloaded sessions", () => {
+    const target = seed([project("busy-project", true, { active: 1 })]);
     const { component, text } = render(target);
     try {
-      expect(text).toContain("Load sessions");
+      expect(text).toContain("Show 1 more");
       expect(text).not.toContain("Start a session");
     } finally {
       unmount(component);
@@ -90,7 +100,7 @@ describe("AppSidebar project groups", () => {
 describe("AppSidebar attention filter", () => {
   it("lists a session once and filters down to the sessions that need attention", () => {
     const target = seed(
-      [project("alpha-app", true)],
+      [project("alpha-app", true, { active: 2 })],
       [
         session({
           session_id: "waiting",
@@ -136,7 +146,9 @@ describe("AppSidebar project collapse", () => {
     );
     header?.click();
     flushSync();
-    expect(localStorage.getItem(COLLAPSED_PROJECTS_KEY)).toBe('["alpha-app"]');
+    // Collapse state is keyed by group so the Worktree / Time views cannot
+    // collide with project entries.
+    expect(localStorage.getItem(COLLAPSED_PROJECTS_KEY)).toBe('["project:alpha-app"]');
     unmount(first.component);
 
     const second = render(target);
@@ -152,7 +164,7 @@ describe("AppSidebar selection", () => {
   it("marks the open session as the current page with a surface beyond color", () => {
     localStorage.clear();
     const target = seed(
-      [project("selection-app", true)],
+      [project("selection-app", true, { active: 2 })],
       [
         session({
           session_id: "open",
@@ -184,6 +196,111 @@ describe("AppSidebar selection", () => {
       const other = target.querySelector<HTMLAnchorElement>('a[href="/sessions/other"]');
       expect(other?.getAttribute("aria-current")).toBeNull();
       expect(other?.className).not.toContain("bg-selection");
+    } finally {
+      unmount(component);
+    }
+  });
+});
+
+describe("AppSidebar views", () => {
+  it("groups by worktree when the view is Worktree", () => {
+    localStorage.clear();
+    localStorage.setItem(
+      "fxg:sidebar_view",
+      JSON.stringify({ mode: "worktree", nestForks: false }),
+    );
+    const target = seed(
+      [project("multi-wt", true, { active: 2 })],
+      [
+        session({
+          session_id: "main",
+          project_id: "multi-wt",
+          title: "Main branch work",
+          status: "idle",
+          updated_at: 2,
+          local_path: "/repo",
+          git_branch: "main",
+        }),
+        session({
+          session_id: "feature",
+          project_id: "multi-wt",
+          title: "Feature branch work",
+          status: "idle",
+          updated_at: 1,
+          local_path: "/repo-wt",
+          git_branch: "feat/x",
+          is_worktree: true,
+        }),
+      ],
+    );
+    const { component, text } = render(target);
+    try {
+      // Two separate group headers instead of one project header.
+      expect(text).toContain("feat/x");
+      expect(text).toContain("main");
+      expect(occurrences(text, "Main branch work")).toBe(1);
+      expect(occurrences(text, "Feature branch work")).toBe(1);
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("indents a forked session under its parent when nesting is on", () => {
+    localStorage.clear();
+    localStorage.setItem("fxg:sidebar_view", JSON.stringify({ mode: "project", nestForks: true }));
+    const target = seed(
+      [project("fork-app", true, { active: 2 })],
+      [
+        session({
+          session_id: "parent",
+          project_id: "fork-app",
+          title: "Parent session",
+          status: "idle",
+          updated_at: 2,
+        }),
+        session({
+          session_id: "child",
+          project_id: "fork-app",
+          title: "Forked session",
+          status: "idle",
+          updated_at: 1,
+          parent_session_id: "parent",
+        }),
+      ],
+    );
+    const { component } = render(target);
+    try {
+      const parentLink = target.querySelector<HTMLAnchorElement>('a[href="/sessions/parent"]');
+      const childLink = target.querySelector<HTMLAnchorElement>('a[href="/sessions/child"]');
+      const parentItem = parentLink?.closest("li");
+      const childItem = childLink?.closest("li");
+      expect(parentItem?.getAttribute("style")).toBeNull();
+      expect(childItem?.getAttribute("style")).toContain("margin-left");
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("keeps a forked session at the root when its parent is not in the list", () => {
+    localStorage.clear();
+    localStorage.setItem("fxg:sidebar_view", JSON.stringify({ mode: "project", nestForks: true }));
+    const target = seed(
+      [project("orphan-app", true, { active: 1 })],
+      [
+        session({
+          session_id: "orphan",
+          project_id: "orphan-app",
+          title: "Orphan fork",
+          status: "idle",
+          updated_at: 1,
+          parent_session_id: "missing-parent",
+        }),
+      ],
+    );
+    const { component } = render(target);
+    try {
+      const link = target.querySelector<HTMLAnchorElement>('a[href="/sessions/orphan"]');
+      expect(link?.closest("li")?.getAttribute("style")).toBeNull();
     } finally {
       unmount(component);
     }

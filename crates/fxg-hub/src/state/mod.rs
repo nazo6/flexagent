@@ -1,4 +1,4 @@
-//! Shared state and Client API backend implementation for the hub (`fxg hub`).
+//! Shared state and Client API operations for the hub (`fxg hub`).
 //!
 //! Design: `docs/01-architecture-and-sync.md` §2.2 and §3.1, `docs/03-protocol-and-api.md` §3.
 //!
@@ -9,21 +9,22 @@
 //! - this module: `HubState` core (construction, DB / hub / push accessors, audit)
 //! - `settings`: hub settings, secrets and project profiles
 //! - `sessions`: session lifecycle operations and their resolution helpers
-//! - `api_impl`: `ClientApiBackend` implementation (relay, PTY, server-only operations)
+//! - `api_impl`: client API operations (relay, PTY, hub-only operations)
 
 use std::sync::Arc;
 
-use fxg_api::push::{PushService, RunningTurns};
-use fxg_api::{ApiError, ClientApiBackend, ClientEvent, ClientInfo, auth};
 use fxg_db::Db;
 use fxg_protocol::NodeId;
 use fxg_protocol::node_hub::{NodeRpcRequest, NodeRpcResponse};
 use fxg_protocol::paths::{Paths, Role};
+use fxg_runtime::{DiagnosticsCounters, auth};
 use tokio::sync::{broadcast, watch};
 
+use crate::api::{ApiError, ClientEvent, ClientInfo};
 use crate::error::HubError;
 use crate::hub::NodeHub;
 use crate::provisioner::ProvisionerManager;
+use crate::push::{PushService, RunningTurns};
 
 /// Broadcast capacity for Client WS / Node Hub delivery.
 const CLIENT_EVENT_CAPACITY: usize = 2048;
@@ -60,7 +61,7 @@ struct HubInner {
     /// Sessions whose current turn has been observed as `Running` (completion notifications).
     running_turns: RunningTurns,
     provisioners: ProvisionerManager,
-    diagnostics_counters: std::sync::Arc<fxg_api::DiagnosticsCounters>,
+    diagnostics_counters: std::sync::Arc<DiagnosticsCounters>,
     /// Shutdown sender used by `POST /api/v1/system/shutdown` (set at startup)
     shutdown_tx: std::sync::OnceLock<watch::Sender<bool>>,
 }
@@ -105,7 +106,7 @@ impl HubState {
         let running_turns = RunningTurns::from_session_ids(
             db.list_session_ids(&fxg_db::SessionFilter {
                 statuses: vec![fxg_protocol::common::SessionStatus::Running],
-                include_archived: true,
+                archive_state: fxg_protocol::common::ArchiveState::All,
                 ..fxg_db::SessionFilter::default()
             })
             .await?
@@ -123,7 +124,7 @@ impl HubState {
                 push,
                 running_turns,
                 provisioners,
-                diagnostics_counters: std::sync::Arc::new(fxg_api::DiagnosticsCounters::new()),
+                diagnostics_counters: std::sync::Arc::new(DiagnosticsCounters::new()),
                 shutdown_tx: std::sync::OnceLock::new(),
             }),
         })
@@ -164,13 +165,26 @@ impl HubState {
     }
 
     /// Process-local delivery counters exposed by diagnostics.
-    pub fn diagnostics_counters(&self) -> &fxg_api::DiagnosticsCounters {
+    pub fn diagnostics_counters(&self) -> &DiagnosticsCounters {
         &self.inner.diagnostics_counters
     }
 
     /// Shared counter handle for spawned tasks.
-    pub fn diagnostics_counters_arc(&self) -> std::sync::Arc<fxg_api::DiagnosticsCounters> {
+    pub fn diagnostics_counters_arc(&self) -> std::sync::Arc<DiagnosticsCounters> {
         std::sync::Arc::clone(&self.inner.diagnostics_counters)
+    }
+
+    /// Subscribes to live events for Client WS.
+    pub fn subscribe_client_events(&self) -> broadcast::Receiver<ClientEvent> {
+        self.inner.client_events.subscribe()
+    }
+
+    /// Broadcasts a process-local client event to connected WebSocket clients.
+    pub fn publish_client_event(&self, event: ClientEvent) {
+        fxg_protocol::discard_with!(
+            self.inner.client_events.send(event),
+            "broadcast a client event"
+        );
     }
 
     /// Startup options.
@@ -216,4 +230,4 @@ impl HubState {
 
 mod api_impl;
 mod sessions;
-mod settings;
+pub(crate) mod settings;

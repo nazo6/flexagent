@@ -31,7 +31,7 @@ pub mod actions {
     /// Session resumed (resume a stopped session)
     pub const SESSION_RESUME: AuditAction = AuditAction::SessionResume;
     /// Session archived/restored
-    pub const SESSION_ARCHIVE: AuditAction = AuditAction::SessionArchive;
+    pub const SESSION_ORGANIZATION_UPDATE: AuditAction = AuditAction::SessionOrganizationUpdate;
     /// Session deleted (purge of event bodies)
     pub const SESSION_DELETE: AuditAction = AuditAction::SessionDelete;
     /// Session renamed

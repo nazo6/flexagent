@@ -94,7 +94,7 @@ impl DaemonState {
             .await?;
         if let Some(token) = token {
             let path = self.paths().node_token_path();
-            super::save_token_file(&path, token)?;
+            fxg_runtime::auth::save_token(&path, token).map_err(|err| NodeError::io(&path, err))?;
         }
         self.register_pairing_secret().await;
         self.record_audit(

@@ -1,10 +1,9 @@
-//! API type definitions for Client (PWA / Browser / CLI) <-> Server (or Local Node).
+//! API type definitions for Client (PWA / Browser / CLI) <-> Hub (`fxg hub start`).
 //!
-//! The hub (`fxg hub start`, `:8080`) and the node's local web server
-//! (`fxg node start`, `127.0.0.1:7860`) implement exactly the same API paths and
-//! WebSocket format (design: `docs/03-protocol-and-api.md` §3). The UI connects
-//! to either of them with the same types and the same code, without caring about
-//! the endpoint URL.
+//! Design: `docs/03-protocol-and-api.md` §3. The hub serves the only
+//! client-facing surface (Web UI / REST / Client WS / PTY WS). The node exposes
+//! only the loopback lifecycle control types ([`NodeControlInfo`] /
+//! [`NodeControlPairing`]).
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -20,18 +19,7 @@ use crate::events::{SessionEventBatch, SessionEventEnvelope};
 use crate::settings::{CustomAgentConfig, ProjectIdentity};
 use crate::{CommandId, DraftId, NodeId, ProjectId, SecretId, SessionId};
 
-/// Kind of endpoint (`GET /api/v1/system/info`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-#[specta(collect)]
-pub enum ConnectionRole {
-    /// Connected to the hub (`fxg hub start`)
-    Hub,
-    /// Connected to the node's local web server (`fxg node start`)
-    LocalNode,
-}
-
-/// State of the node ⇔ hub link (`GET /api/v1/system/info`).
+/// State of the node ⇔ hub link (`GET /api/v1/control/info`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 #[specta(collect)]
@@ -84,25 +72,52 @@ impl HubLinkStatus {
     }
 }
 
+/// `GET /api/v1/control/info` response of a node's loopback control API.
+///
+/// The node serves no product API (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`
+/// §4). The control API only covers lifecycle concerns: liveness, version, the
+/// hub link state, the Outbox backlog and pairing. `fxg node status` and
+/// `fxg node pair` read it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct NodeControlInfo {
+    /// Node ID (as registered in `node.db`)
+    pub node_id: NodeId,
+    /// fxg version
+    pub version: String,
+    /// Node ⇔ hub link state
+    pub hub_link: HubLinkStatus,
+    /// Number of Outbox events not yet acknowledged by the hub
+    pub unsynced_event_count: u64,
+    /// Last successful synchronization time (Unix epoch ms)
+    pub last_synced_at: Option<i64>,
+    /// Number of sessions stored on this node
+    pub session_count: u64,
+}
+
+/// `GET /api/v1/control/pairing` response (and the result of updating it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct NodeControlPairing {
+    /// Hub address (HTTP origin) when a pairing exists
+    pub hub_url: Option<String>,
+    /// Whether a pairing token is stored on this node
+    pub token_configured: bool,
+    /// Pairing revision (optimistic lock)
+    pub revision: u64,
+    /// Current link state
+    pub connection: HubLinkStatus,
+}
+
 /// `GET /api/v1/system/info` response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
 pub struct SystemInfoResponse {
-    /// Kind of endpoint
-    pub role: ConnectionRole,
-    /// Node ID when connected to a local node (`None` on the hub)
-    pub node_id: Option<NodeId>,
     /// fxg binary version
     pub version: String,
     /// VAPID public key for Web Push
     pub vapid_public_key: Option<String>,
-    /// Number of unsynced outbox events (paired local node only; `None` while standalone)
-    pub unsynced_event_count: Option<u64>,
-    /// Node ⇔ hub link state (local node only)
-    pub hub_link: Option<HubLinkStatus>,
-    /// Last successful synchronization time (Unix epoch ms; local node only)
-    pub last_synced_at: Option<i64>,
-    /// Latest cursor of the source `session_events` store.
+    /// Latest cursor of the hub `session_events` store.
     ///
     /// A client that has no timeline state yet subscribes from this cursor so
     /// the initial WS replay does not resend the full history. Chat history is
@@ -134,18 +149,6 @@ pub struct DiagnosticsResponse {
     pub node_log: Option<String>,
     /// Component health and delivery counters
     pub health: SystemStatus,
-}
-
-/// `GET /api/v1/meta` response (endpoint metadata that needs no authentication).
-///
-/// `GET /api/v1/system/info` requires authentication, so an unauthenticated Web UI
-/// determines the endpoint kind from this endpoint and switches the token dialog
-/// correctly (hub / local node) (design: `docs/03` §3.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[specta(collect)]
-pub struct MetaResponse {
-    /// Kind of endpoint
-    pub role: ConnectionRole,
 }
 
 /// Error response body shared by REST and WS.
@@ -890,25 +893,34 @@ pub struct ResumeSessionResponse {
     pub context_restored: bool,
 }
 
-/// `POST /api/v1/sessions/:id/archive` request.
+/// `PATCH /api/v1/sessions/:id/organization` request.
 ///
-/// Archiving only hides or restores the session in the listing; the event log is
-/// kept (erasing conversation bodies is done by `DELETE /api/v1/sessions/:id`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+/// Omitted fields are left unchanged. Archiving a pinned session unpins it in
+/// the same transaction; pinning an archived session is rejected.
+///
+/// This endpoint exists only on the hub: the node has no client-facing surface
+/// (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
-pub struct SessionArchiveRequest {
-    /// `true` = archive, `false` = restore
-    pub archived: bool,
+pub struct UpdateSessionOrganizationRequest {
+    /// `Some(true)` = archive, `Some(false)` = restore, `None` = unchanged
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    /// `Some(true)` = pin, `Some(false)` = unpin, `None` = unchanged
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
 }
 
-/// `POST /api/v1/sessions/:id/archive` response.
+/// `PATCH /api/v1/sessions/:id/organization` response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
-pub struct SessionArchiveResponse {
+pub struct SessionOrganizationResponse {
     /// Target session ID
     pub session_id: SessionId,
-    /// Archive time (Unix epoch ms). `None` when restored
+    /// Archive time (Unix epoch ms). `None` when active
     pub archived_at: Option<i64>,
+    /// Pin time (Unix epoch ms). `None` when not pinned
+    pub pinned_at: Option<i64>,
 }
 
 /// `POST /api/v1/sessions/:id/title` request.
@@ -1173,6 +1185,18 @@ pub enum ServerWsMessage {
         /// A single log line
         line: String,
     },
+    /// A session's archive / pin state changed in the connected store.
+    ///
+    /// Carries only the new values so clients can move the row between the
+    /// sidebar tabs (and re-sort by pin) without refetching the list.
+    SessionOrganizationChanged {
+        /// Target session ID
+        session_id: SessionId,
+        /// Archive time (Unix epoch ms). `None` when active
+        archived_at: Option<i64>,
+        /// Pin time (Unix epoch ms). `None` when not pinned
+        pinned_at: Option<i64>,
+    },
     /// Result of a command (correlated back to the requesting client).
     CommandResult {
         /// Correlation ID
@@ -1185,15 +1209,6 @@ pub enum ServerWsMessage {
         /// Target session ID (optional)
         session_id: Option<SessionId>,
     },
-    /// Synchronization state notification (drives the sync badge in the UI).
-    SystemStatus {
-        /// Node ⇔ hub link state (when connected to a local node)
-        hub_link: HubLinkStatus,
-        /// Number of unsynced outbox events
-        unsynced_event_count: u64,
-        /// Last synchronization time (Unix epoch ms)
-        last_synced_at: Option<i64>,
-    },
     /// Error notification.
     Error {
         /// Structured error
@@ -1203,6 +1218,10 @@ pub enum ServerWsMessage {
     Pong,
     /// Project list or node bindings changed (triggers a `GET /api/v1/projects` refresh).
     ProjectsUpdated,
+    /// The client missed non-persisted session notifications (archive / pin)
+    /// because its WS subscription lagged. It must refetch the session list;
+    /// replaying the persisted event log alone cannot restore them.
+    SessionsInvalidated,
     /// A draft was created, updated, or deleted in the connected store.
     ///
     /// Clients refresh the draft when `revision` is newer than their copy. The

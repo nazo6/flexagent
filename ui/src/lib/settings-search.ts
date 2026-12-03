@@ -86,13 +86,6 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   },
 
   { scope: "node", tab: "general", label: "Display name", keywords: "name label node title" },
-  { scope: "node", tab: "general", label: "Tray", keywords: "tray menu bar background" },
-  {
-    scope: "node",
-    tab: "general",
-    label: "VAPID subject",
-    keywords: "vapid push notification contact email mailto",
-  },
   {
     scope: "node",
     tab: "general",
@@ -100,12 +93,6 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     keywords: "projects scan folders directories workspace",
   },
   { scope: "node", tab: "general", label: "Secrets", keywords: "secret key value environment env" },
-  {
-    scope: "node",
-    tab: "general",
-    label: "Web access token",
-    keywords: "token auth login password regenerate",
-  },
 
   { scope: "hub", tab: "general", label: "Hub settings", keywords: "hub settings central server" },
   {
@@ -198,7 +185,7 @@ export function searchSettings(query: string): SettingsSearchEntry[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") return [];
   return SETTINGS_SEARCH_ENTRIES.filter((entry) => {
-    const haystack = `${entry.label} ${entry.keywords} ${SETTINGS_TAB_LABELS[entry.tab]} ${SETTINGS_SCOPE_LABELS[entry.scope === "current" ? "node" : entry.scope]}`;
+    const haystack = `${entry.label} ${entry.keywords} ${SETTINGS_TAB_LABELS[entry.tab]} ${SETTINGS_SCOPE_LABELS[entry.scope === "current" ? "hub" : entry.scope]}`;
     return haystack.toLowerCase().includes(needle);
   });
 }

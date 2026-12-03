@@ -321,6 +321,19 @@ export type ApiErrorResponse = {
 	error: ErrorInfo,
 };
 
+/**
+ *  Which sessions `GET /api/v1/sessions` returns by archive state.
+ *
+ *  The three values mirror the sidebar's `Active` / `Archived` / `All` tabs.
+ */
+export type ArchiveState =
+/**  Not archived (the default listing) */
+"active" |
+/**  Archived only */
+"archived" |
+/**  Both */
+"all";
+
 /**  Metadata of a file attached to a user message. */
 export type AttachmentMeta = {
 	/**  File name */
@@ -522,13 +535,6 @@ ConfigOptionChoice |
 boolean |
 /**  Agent-specific value preserved as-is (e.g. `{ type, value }`) */
 RawJson;
-
-/**  Kind of endpoint (`GET /api/v1/system/info`). */
-export type ConnectionRole =
-/**  Connected to the hub (`fxg hub start`) */
-"hub" |
-/**  Connected to the node's local web server (`fxg node start`) */
-"local_node";
 
 /**  `POST /api/v1/sessions/:id/control` request. */
 export type ControlSessionRequest = {
@@ -1157,7 +1163,7 @@ export type HubBootstrapView = {
 	log_no_color: SourcedValue<boolean>,
 };
 
-/**  State of the node ⇔ hub link (`GET /api/v1/system/info`). */
+/**  State of the node ⇔ hub link (`GET /api/v1/control/info`). */
 export type HubLinkState =
 /**  No pairing (the node runs standalone / local only) */
 "standalone" |
@@ -1247,18 +1253,6 @@ export type KillSwitchResponse = {
 	notified_nodes: number,
 };
 
-/**
- *  `GET /api/v1/meta` response (endpoint metadata that needs no authentication).
- *
- *  `GET /api/v1/system/info` requires authentication, so an unauthenticated Web UI
- *  determines the endpoint kind from this endpoint and switches the token dialog
- *  correctly (hub / local node) (design: `docs/03` §3.1).
- */
-export type MetaResponse = {
-	/**  Kind of endpoint */
-	role: ConnectionRole,
-};
-
 /**  Information about an ACP SessionMode. */
 export type ModeInfo = {
 	/**  Mode ID (e.g. `code`, `plan`) */
@@ -1275,12 +1269,8 @@ export type NodeBootstrapView = {
 	data_dir: SourcedValue<string>,
 	/**  Node ID */
 	node_id: SourcedValue<string>,
-	/**  Local HTTP/WS bind address */
+	/**  Local HTTP bind address (loopback control API) */
 	listen_addr: SourcedValue<string>,
-	/**  Extra allowed `Host` values (DNS rebinding defense) */
-	allowed_hosts: SourcedValue<string[]>,
-	/**  Extra allowed WebSocket `Origin` values (CSWSH defense) */
-	allowed_origins: SourcedValue<string[]>,
 	/**  Log level */
 	log_level: SourcedValue<string>,
 	/**  Log file destination (empty when disabled) */
@@ -1289,6 +1279,41 @@ export type NodeBootstrapView = {
 	log_format: SourcedValue<string>,
 	/**  Whether ANSI colors are disabled */
 	log_no_color: SourcedValue<boolean>,
+};
+
+/**
+ *  `GET /api/v1/control/info` response of a node's loopback control API.
+ *
+ *  The node serves no product API (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`
+ *  §4). The control API only covers lifecycle concerns: liveness, version, the
+ *  hub link state, the Outbox backlog and pairing. `fxg node status` and
+ *  `fxg node pair` read it.
+ */
+export type NodeControlInfo = {
+	/**  Node ID (as registered in `node.db`) */
+	node_id: NodeId,
+	/**  fxg version */
+	version: string,
+	/**  Node ⇔ hub link state */
+	hub_link: HubLinkStatus,
+	/**  Number of Outbox events not yet acknowledged by the hub */
+	unsynced_event_count: number,
+	/**  Last successful synchronization time (Unix epoch ms) */
+	last_synced_at: number | null,
+	/**  Number of sessions stored on this node */
+	session_count: number,
+};
+
+/**  `GET /api/v1/control/pairing` response (and the result of updating it). */
+export type NodeControlPairing = {
+	/**  Hub address (HTTP origin) when a pairing exists */
+	hub_url: string | null,
+	/**  Whether a pairing token is stored on this node */
+	token_configured: boolean,
+	/**  Pairing revision (optimistic lock) */
+	revision: number,
+	/**  Current link state */
+	connection: HubLinkStatus,
 };
 
 /**  ID of a node (resident daemon or ephemeral VM). */
@@ -1327,10 +1352,6 @@ export type NodeSettings = {
 	name: string,
 	/**  Directories scanned by `fxg project scan` when no directory is given */
 	project_scan_dirs: string[],
-	/**  Tray residency on start-up (`None` = default: disabled) */
-	tray: boolean | null,
-	/**  Web Push contact claim (`mailto:` / `https:`) for standalone node Web Push */
-	vapid_subject: string | null,
 	/**  Optimistic-lock revision */
 	revision: number,
 	/**  Last update time (Unix epoch ms) */
@@ -1632,6 +1653,15 @@ export type ProjectSummary = {
 	 *  the loaded page, which it cannot decide from the session list alone.
 	 */
 	has_sessions: boolean,
+	/**
+	 *  Number of non-deleted, non-archived sessions
+	 *
+	 *  Lets the sidebar render a project header (and "show more") while only
+	 *  the first few rows per project are loaded.
+	 */
+	active_session_count?: number,
+	/**  Number of non-deleted, archived sessions */
+	archived_session_count?: number,
 	/**  Local path bindings for each participating node */
 	bindings: ProjectBindingSummary[],
 };
@@ -2086,6 +2116,19 @@ delta: StreamDeltaPayload } |
 session_id: SessionId;
 /**  A single log line */
 line: string } |
+/**
+ *  A session's archive / pin state changed in the connected store.
+ *
+ *  Carries only the new values so clients can move the row between the
+ *  sidebar tabs (and re-sort by pin) without refetching the list.
+ */
+{ op: "session_organization_changed";
+/**  Target session ID */
+session_id: SessionId;
+/**  Archive time (Unix epoch ms). `None` when active */
+archived_at: number | null;
+/**  Pin time (Unix epoch ms). `None` when not pinned */
+pinned_at: number | null } |
 /**  Result of a command (correlated back to the requesting client). */
 { op: "command_result";
 /**  Correlation ID */
@@ -2096,14 +2139,6 @@ success: boolean;
 error?: ErrorInfo | null;
 /**  Target session ID (optional) */
 session_id: SessionId | null } |
-/**  Synchronization state notification (drives the sync badge in the UI). */
-{ op: "system_status";
-/**  Node ⇔ hub link state (when connected to a local node) */
-hub_link: HubLinkStatus;
-/**  Number of unsynced outbox events */
-unsynced_event_count: number;
-/**  Last synchronization time (Unix epoch ms) */
-last_synced_at: number | null } |
 /**  Error notification. */
 { op: "error";
 /**  Structured error */
@@ -2112,6 +2147,12 @@ error: ErrorInfo } |
 { op: "pong" } |
 /**  Project list or node bindings changed (triggers a `GET /api/v1/projects` refresh). */
 { op: "projects_updated" } |
+/**
+ *  The client missed non-persisted session notifications (archive / pin)
+ *  because its WS subscription lagged. It must refetch the session list;
+ *  replaying the persisted event log alone cannot restore them.
+ */
+{ op: "sessions_invalidated" } |
 /**
  *  A draft was created, updated, or deleted in the connected store.
  *
@@ -2125,25 +2166,6 @@ draft_id: DraftId;
 revision: number;
 /**  Whether the draft was deleted (tombstone) */
 deleted: boolean };
-
-/**
- *  `POST /api/v1/sessions/:id/archive` request.
- *
- *  Archiving only hides or restores the session in the listing; the event log is
- *  kept (erasing conversation bodies is done by `DELETE /api/v1/sessions/:id`).
- */
-export type SessionArchiveRequest = {
-	/**  `true` = archive, `false` = restore */
-	archived: boolean,
-};
-
-/**  `POST /api/v1/sessions/:id/archive` response. */
-export type SessionArchiveResponse = {
-	/**  Target session ID */
-	session_id: SessionId,
-	/**  Archive time (Unix epoch ms). `None` when restored */
-	archived_at: number | null,
-};
 
 /**  Session control action (`ControlSession` command). */
 export type SessionControlAction =
@@ -2325,6 +2347,16 @@ export type SessionListResponse = {
 	project_cursors?: ProjectSessionCursor[],
 };
 
+/**  `PATCH /api/v1/sessions/:id/organization` response. */
+export type SessionOrganizationResponse = {
+	/**  Target session ID */
+	session_id: SessionId,
+	/**  Archive time (Unix epoch ms). `None` when active */
+	archived_at: number | null,
+	/**  Pin time (Unix epoch ms). `None` when not pinned */
+	pinned_at: number | null,
+};
+
 /**  `POST /api/v1/sessions/:id/title` request. */
 export type SessionRenameRequest = {
 	/**  New display title */
@@ -2407,10 +2439,18 @@ export type SessionSummary = {
 	/**
 	 *  Archive time (Unix epoch ms). `None` means not archived.
 	 *
-	 *  Archived sessions are excluded from the default listing (they are only
-	 *  returned when `include_archived` is set).
+	 *  Comes from `session_organization`, not from the event log: archiving is
+	 *  how the user organizes the list, not execution history. Archived
+	 *  sessions are excluded from `archive_state = active`.
 	 */
 	archived_at: number | null,
+	/**
+	 *  Pin time (Unix epoch ms). `None` means not pinned.
+	 *
+	 *  Pinned sessions sort first in the `active` / `all` listings. An archived
+	 *  session is never pinned (archiving unpins in the same transaction).
+	 */
+	pinned_at: number | null,
 };
 
 /**
@@ -2493,22 +2533,12 @@ data_b64: string };
 
 /**  `GET /api/v1/system/info` response. */
 export type SystemInfoResponse = {
-	/**  Kind of endpoint */
-	role: ConnectionRole,
-	/**  Node ID when connected to a local node (`None` on the hub) */
-	node_id: NodeId | null,
 	/**  fxg binary version */
 	version: string,
 	/**  VAPID public key for Web Push */
 	vapid_public_key: string | null,
-	/**  Number of unsynced outbox events (paired local node only; `None` while standalone) */
-	unsynced_event_count: number | null,
-	/**  Node ⇔ hub link state (local node only) */
-	hub_link: HubLinkStatus | null,
-	/**  Last successful synchronization time (Unix epoch ms; local node only) */
-	last_synced_at: number | null,
 	/**
-	 *  Latest cursor of the source `session_events` store.
+	 *  Latest cursor of the hub `session_events` store.
 	 *
 	 *  A client that has no timeline state yet subscribes from this cursor so
 	 *  the initial WS replay does not resend the full history. Chat history is
@@ -2786,17 +2816,6 @@ export type UnifiedEventPayload =
 	/**  Who resolved it (`cli` / `web` / `android_push`) */
 	resolved_by: string,
 } } |
-/**
- *  A change of the session's archive state (hidden from / restored to the list).
- *
- *  Archiving is a reversible visibility flag; the event log and conversation
- *  content are kept (a permanent erase is
- *  [`UnifiedEventPayload::SessionDeleted`]).
- */
-{ type: "session_archived"; data: {
-	/**  `true` = archived, `false` = restored */
-	archived: boolean,
-} } |
 /**  Change of the session approval policy (`ask` / `auto_allow_all`). */
 { type: "session_permission_policy_changed"; data: {
 	/**  New policy */
@@ -3040,10 +3059,6 @@ export type UpdateNodeSettingsRequest = {
 	name: string,
 	/**  Default project scan directories */
 	project_scan_dirs: string[],
-	/**  Tray residency */
-	tray: boolean | null,
-	/**  Web Push contact claim (`mailto:` / `https:`) */
-	vapid_subject: string | null,
 	/**  Revision the client observed (`REVISION_MISMATCH` on conflict) */
 	expected_revision: number,
 };
@@ -3056,6 +3071,22 @@ export type UpdatePairingRequest = {
 	token: string | null,
 	/**  Revision the client observed (`REVISION_MISMATCH` on conflict) */
 	expected_revision: number,
+};
+
+/**
+ *  `PATCH /api/v1/sessions/:id/organization` request.
+ *
+ *  Omitted fields are left unchanged. Archiving a pinned session unpins it in
+ *  the same transaction; pinning an archived session is rejected.
+ *
+ *  This endpoint exists only on the hub: the node has no client-facing surface
+ *  (design: `docs/proposals/2026-11-30-hub-only-client-surface.md`).
+ */
+export type UpdateSessionOrganizationRequest = {
+	/**  `Some(true)` = archive, `Some(false)` = restore, `None` = unchanged */
+	archived?: boolean | null,
+	/**  `Some(true)` = pin, `Some(false)` = unpin, `None` = unchanged */
+	pinned?: boolean | null,
 };
 
 /**  `PUT /api/v1/{nodes/{node_id}/|hub/}secrets/{secret_id}` request (write-only). */

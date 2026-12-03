@@ -36,7 +36,7 @@ use crate::{CommandId, NodeId, ProjectId, SecretId, SessionId};
 /// The node and the hub must come from the same `fxg` release. A node
 /// with a mismatching protocol version is rejected at `NodeHello`; backward
 /// compatibility shims are intentionally not provided.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 /// Synchronization state of a session held by the node (reported in `NodeHello`).
 ///
 /// The hub compares it with `last_node_seq` in its own DB and returns
@@ -284,13 +284,6 @@ pub enum NodeRpcRequest {
         session_id: SessionId,
         /// New title
         title: String,
-    },
-    /// Archive or restore a session.
-    ArchiveSession {
-        /// Target session ID
-        session_id: SessionId,
-        /// `true` = archive, `false` = restore
-        archived: bool,
     },
     /// Delete a session and purge its event bodies.
     DeleteSession {
@@ -550,11 +543,6 @@ pub enum NodeRpcResponse {
     Renamed {
         /// Title after the rename
         title: String,
-    },
-    /// Session archive result (`ArchiveSession`).
-    Archive {
-        /// Archive time on success (Unix epoch ms). `None` when restored
-        archived_at: Option<i64>,
     },
     /// Session delete result (`DeleteSession`).
     Delete,

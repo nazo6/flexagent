@@ -1,7 +1,7 @@
 # 03. プロトコル・API仕様 (`fxg-protocol`)
 
 `crates/fxg-protocol` は、Node ⇔ Hub（WebSocket / Stdio）と
-Client ⇔ Hub / Local Node（HTTP / WebSocket）で共有する型を定義します。
+Client ⇔ Hub（HTTP / WebSocket）、およびノードの制御 API で共有する型を定義します。
 型・enum・フィールドの正はソースと生成済み bindings です。
 
 - プロトコル型: [`crates/fxg-protocol/src/`](../crates/fxg-protocol/src/)
@@ -76,7 +76,6 @@ Client ⇔ Hub / Local Node（HTTP / WebSocket）で共有する型を定義し�
 | `TurnEnded`                                  | 正常終了以外のターン終了理由。                                                                          |
 | `CompactionUpdated`                          | コンテキスト圧縮の進行状況。                                                                            |
 | `StatusChanged`                              | セッション状態。`sessions.status`。                                                                     |
-| `SessionArchived`                            | アーカイブ / 復元。`sessions.archived_at`。                                                             |
 | `SessionReverted`                            | 会話を戻した境界（`up_to_node_seq` / `files`）。UI は境界以降を非表示にする。                           |
 | `SessionDeleted`                             | 削除 tombstone。本文イベントと承認 / 質問をパージする。                                                 |
 
@@ -207,7 +206,7 @@ prune します。`sessions` は最大 1000 件で、超過時は
 | エージェント   | `ListAgents` / `ProbeAgentConfig` / `ManageAgent` / `ImportSession`                                                 |
 | 設定           | `GetNodeSettings` / `UpdateNodeSettings` / `UpdateAgentSettings` / `UpdatePairing` / `ClearPairing` / `TestPairing` |
 | 秘密           | `GetSecrets` / `UpsertSecret` / `DeleteSecret`                                                                      |
-| セッション     | `ResumeSession` / `RenameSession` / `ArchiveSession` / `DeleteSession`                                              |
+| セッション     | `ResumeSession` / `RenameSession` / `DeleteSession`                                                                 |
 | ターミナル     | `ListTerminals`                                                                                                     |
 
 成功時は `NodeRpcOutcome::Ok { response }`、失敗時は
@@ -218,17 +217,20 @@ prune します。`sessions` は最大 1000 件で、超過時は
 
 ## 3. Client API
 
-ハブと各ノードのローカル Web サーバーは、同じ API パスと WebSocket 形式を
-実装します。型の正は `crates/fxg-protocol/src/client_api.rs` です。
+Client API はハブだけが実装します。ノードは loopback の制御 API（§4）だけを
+待ち受け、製品 API のパスは 404 になります。型の正は
+`crates/fxg-protocol/src/client_api.rs` です。
 
 ### 3.0 セキュリティ
 
+クライアント面（REST / Client WS / PTY WS / Push）は**ハブのみ**が提供します。
+ノードは loopback の制御 API だけを待ち受けます（[§4](#4-cli--node-制御-api)）。
+
 - `Authorization: Bearer <auth_token>` または
-  `Cookie: fxg_session_<role>=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`。
-  Cookie 名はロール別 (`fxg_session_node` / `fxg_session_hub`) で、サーバー側に
-  セッションの有効期限はない（トークンを再生成するまで有効）。ブラウザ側の
+  `Cookie: fxg_session_hub=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`。
+  サーバー側にセッションの有効期限はなく、トークンを再生成するまで有効。ブラウザ側の
   セッション Cookie ではなく `Max-Age` 付きで永続化する。
-- 認証不要: `GET /api/v1/meta`、`GET /healthz`、`GET /readyz`。
+- 認証不要: `GET /healthz`、`GET /readyz`。
 - `Host` ヘッダ検証（DNS Rebinding 対策）と、WebSocket の `Origin` 検証
   （CSWSH 対策）。
 - 監査ログは、セッション起動、承認 / 質問の解決、kill switch、ノード停止、
@@ -239,21 +241,20 @@ prune します。`sessions` は最大 1000 件で、超過時は
 ### 3.1 REST API
 
 以下はリソースごとの概要です。パス・リクエスト / レスポンス型の正は
-`crates/fxg-api/src/` と `crates/fxg-protocol/src/client_api.rs` です。
+`crates/fxg-hub/src/api/` と `crates/fxg-protocol/src/client_api.rs` です。
 
 #### システム / 認証
 
-| Method / Path                        | 内容                                                                                                                                                                        |
-| :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/meta`                   | 認証不要。`role`（`hub` / `local_node`）を返す。                                                                                                                            |
-| `GET /api/v1/system/info`            | `role` / `version` / `vapid_public_key` / `node_id` / `unsynced_event_count`（ノードのスタンドアロン時は `null`） / `hub_link` / `last_synced_at` / `latest_event_cursor`。 |
-| `GET /healthz` / `GET /readyz`       | 認証不要の liveness / readiness。                                                                                                                                           |
-| `GET /api/v1/diagnostics`            | エージェント stderr、ログパス、コンポーネントヘルス、配信カウンタ。                                                                                                         |
-| `POST /api/v1/auth/login` / `logout` | トークン入力と Cookie 発行 / 失効。                                                                                                                                         |
-| `POST /api/v1/auth/rotate-token`     | クライアント認証トークンを再生成。                                                                                                                                          |
-| `GET/PATCH /api/v1/hub/settings`     | ハブ設定（VAPID subject）。                                                                                                                                                 |
-| `POST /api/v1/system/kill-switch`    | `{ reason }`。全ノードへ `KillAllSessions` を配信し、`{ notified_nodes }` を返す。                                                                                          |
-| `POST /api/v1/system/shutdown`       | ハブ / ノードの graceful shutdown。                                                                                                                                         |
+| Method / Path                        | 内容                                                                                   |
+| :----------------------------------- | :------------------------------------------------------------------------------------- |
+| `GET /api/v1/system/info`            | `version` / `vapid_public_key` / `latest_event_cursor`。                               |
+| `GET /healthz` / `GET /readyz`       | 認証不要の liveness / readiness。                                                      |
+| `GET /api/v1/diagnostics`            | エージェント stderr、ログパス、コンポーネントヘルス、配信カウンタ。                    |
+| `POST /api/v1/auth/login` / `logout` | トークン入力と Cookie 発行 / 失効。                                                    |
+| `POST /api/v1/auth/rotate-token`     | クライアント認証トークンを再生成。                                                     |
+| `GET/PATCH /api/v1/hub/settings`     | ハブ設定（VAPID subject）。                                                            |
+| `POST /api/v1/system/kill-switch`    | `{ reason }`。全ノードへ `KillAllSessions` を配信し、`{ notified_nodes }` を返す。     |
+| `POST /api/v1/system/shutdown`       | ハブの graceful shutdown。ノードは制御 API の `POST /api/v1/control/shutdown` を使う。 |
 
 #### プロジェクト / Worktree / ノード
 
@@ -301,8 +302,7 @@ prune します。`sessions` は最大 1000 件で、超過時は
 
 | Method / Path                                                  | 内容                                               |
 | :------------------------------------------------------------- | :------------------------------------------------- |
-| `GET /api/v1/agents`                                           | ローカルノード専用。`{ agents, registry }`。       |
-| `GET /api/v1/nodes/:node_id/agents`                            | 指定ノードのカタログ。ハブではこちらを使う。       |
+| `GET /api/v1/nodes/:node_id/agents`                            | 指定ノードのカタログと Registry。                  |
 | `POST /api/v1/nodes/:node_id/agents/refresh`                   | Registry キャッシュを更新。                        |
 | `POST /api/v1/nodes/:node_id/agents/:agent_id/probe`           | 一時 ACP セッションで能力を取得。                  |
 | `GET /api/v1/nodes/:node_id/agents/:agent_id/auth-methods`     | エージェントが広告する認証方法を取得。             |
@@ -357,27 +357,29 @@ driver 側のキャッシュを無視する（UI の明示的な Refresh 用）�
 
 #### セッション
 
-| Method / Path                                                    | 内容                                                                                                                                                                                                                                                                              |
-| :--------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/sessions`                                           | 一覧。`project_id` / `node_id` / `status` / `include_archived` / `limit`（既定 100）/ `cursor`。応答の `next_cursor` を次の `cursor` に渡して古い順へページングする。`project_cursors` はページに含まれるプロジェクトごとの続きカーソルで、プロジェクト単位の追加読み込みに使う。 |
-| `POST /api/v1/sessions`                                          | 新規セッション（常駐ノード / プロビジョナー / Worktree / Fork）。                                                                                                                                                                                                                 |
-| `GET /api/v1/sessions/:id`                                       | 詳細。`recent_events`（既定 20、最大 500）。                                                                                                                                                                                                                                      |
-| `GET /api/v1/sessions/:id/events`                                | 履歴。`after_cursor` / `before_cursor` / `tail`（最新ページ）/ `limit`。                                                                                                                                                                                                          |
-| `POST /api/v1/sessions/:id/prompt`                               | `{ command_id, input, client_source }`。`CommandResult`。                                                                                                                                                                                                                         |
-| `POST /api/v1/sessions/:id/control`                              | `{ command_id, action }`。`CommandResult`。                                                                                                                                                                                                                                       |
-| `GET /api/v1/sessions/:id/diff`                                  | `scope=uncommitted` / `scope=branch_base`。                                                                                                                                                                                                                                       |
-| `POST /api/v1/sessions/import`                                   | 既存エージェントセッションの取り込み（`mirror_history` で履歴を複製）。                                                                                                                                                                                                           |
-| `GET /api/v1/sessions/external`                                  | エージェント側のセッション一覧（取り込み済みも含む。`node_id` / `agent` / `force`）。                                                                                                                                                                                             |
-| `POST /api/v1/sessions/:id/permissions/:request_id/respond`      | 承認応答。解決済みは `200 { already_resolved: true }`。                                                                                                                                                                                                                           |
-| `POST /api/v1/sessions/:id/elicitations/:elicitation_id/respond` | 質問応答。解決済みは `200 { already_resolved: true }`。                                                                                                                                                                                                                           |
-| `POST /api/v1/sessions/:id/resume`                               | 停止セッションの再開。                                                                                                                                                                                                                                                            |
-| `POST /api/v1/sessions/:id/title`                                | タイトル変更。                                                                                                                                                                                                                                                                    |
-| `POST /api/v1/sessions/:id/archive`                              | アーカイブ / 復元。                                                                                                                                                                                                                                                               |
-| `DELETE /api/v1/sessions/:id`                                    | 削除（tombstone）。                                                                                                                                                                                                                                                               |
+| Method / Path                                                    | 内容                                                                                                                                                                                                                                                                                                                                                                                             |
+| :--------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/sessions`                                           | 一覧。`project_id` / `node_id` / `agent_id` / `status`（カンマ区切り可）/ `archive_state`（`active` / `archived` / `all`、既定 `active`）/ `q`（メタデータ検索）/ `per_project_limit` / `limit`（既定 100）/ `cursor`。応答の `next_cursor` を次の `cursor` に渡してページングする。`project_cursors` はページに含まれるプロジェクトごとの続きカーソルで、プロジェクト単位の追加読み込みに使う。 |
+| `POST /api/v1/sessions`                                          | 新規セッション（常駐ノード / プロビジョナー / Worktree / Fork）。                                                                                                                                                                                                                                                                                                                                |
+| `GET /api/v1/sessions/:id`                                       | 詳細。`recent_events`（既定 20、最大 500）。                                                                                                                                                                                                                                                                                                                                                     |
+| `GET /api/v1/sessions/:id/events`                                | 履歴。`after_cursor` / `before_cursor` / `tail`（最新ページ）/ `limit`。                                                                                                                                                                                                                                                                                                                         |
+| `POST /api/v1/sessions/:id/prompt`                               | `{ command_id, input, client_source }`。`CommandResult`。                                                                                                                                                                                                                                                                                                                                        |
+| `POST /api/v1/sessions/:id/control`                              | `{ command_id, action }`。`CommandResult`。                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /api/v1/sessions/:id/diff`                                  | `scope=uncommitted` / `scope=branch_base`。                                                                                                                                                                                                                                                                                                                                                      |
+| `POST /api/v1/sessions/import`                                   | 既存エージェントセッションの取り込み（`mirror_history` で履歴を複製）。                                                                                                                                                                                                                                                                                                                          |
+| `GET /api/v1/sessions/external`                                  | エージェント側のセッション一覧（取り込み済みも含む。`node_id` / `agent` / `force`）。                                                                                                                                                                                                                                                                                                            |
+| `POST /api/v1/sessions/:id/permissions/:request_id/respond`      | 承認応答。解決済みは `200 { already_resolved: true }`。                                                                                                                                                                                                                                                                                                                                          |
+| `POST /api/v1/sessions/:id/elicitations/:elicitation_id/respond` | 質問応答。解決済みは `200 { already_resolved: true }`。                                                                                                                                                                                                                                                                                                                                          |
+| `POST /api/v1/sessions/:id/resume`                               | 停止セッションの再開。                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /api/v1/sessions/:id/title`                                | タイトル変更。                                                                                                                                                                                                                                                                                                                                                                                   |
+| `PATCH /api/v1/sessions/:id/organization`                        | アーカイブ / Pin。`{ archived?, pinned? }`（省略したフィールドは変更しない）。Archive 時に自動 Unpin、Archive 済みへの Pin は `INVALID_STATE`。ハブのみが実装する（ノードは持たない）。                                                                                                                                                                                                          |
+| `DELETE /api/v1/sessions/:id`                                    | 削除（tombstone）。                                                                                                                                                                                                                                                                                                                                                                              |
 
-セッション一覧は `updated_at` 降順 → `session_id` 昇順のキーセットで、フィルタ
-(`project_id` / `node_id` / `status` / `include_archived`) と `limit` は DB 側で
-適用する。`has_more` は `limit + 1` 件取得で判定する。`project_cursors` は
+セッション一覧の並びは `archive_state` で変わる。`active` / `all` は
+Pin 済み (`pinned_at IS NOT NULL`) を先頭に、`updated_at` 降順 → `session_id`
+昇順。`archived` は `archived_at` 降順 → `session_id` 昇順。フィルタと `limit`
+は DB 側で適用し、`has_more` は `limit + 1` 件取得で判定する。`per_project_limit`
+指定時はウィンドウ関数で各プロジェクトの先頭 N 件を切り出す。`project_cursors` は
 ページに含まれるプロジェクトだけを持ち、`next_cursor = null` はそのプロジェクト
 が全件読み込み済み、エントリなしは「このページに含まれない（続きは不明）」を
 意味する。
@@ -461,26 +463,36 @@ driver 側のキャッシュを無視する（UI の明示的な Refresh 用）�
 
 ---
 
-## 4. CLI ⇔ Local Node
+## 4. CLI ⇔ Node 制御 API
 
-CLI (`fxg`) はローカルノードのループバック HTTP / WS API を使います。
-プラットフォーム固有の Local IPC はありません。
+CLI (`fxg`) がノードに対して行うのは**ライフサイクル操作だけ**です。ノードの
+製品 API（セッション / 下書き / プロジェクト / エージェント / Client WS / PTY WS /
+Push）は存在しません。クライアント面はハブのみです（設計:
+[`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §4）。
 
+| Method / Path                    | 内容                                                                            |
+| :------------------------------- | :------------------------------------------------------------------------------ |
+| `GET /healthz` / `GET /readyz`   | 認証不要の liveness / readiness。                                               |
+| `GET /api/v1/control/info`       | `node_id` / `version` / `hub_link` / 未同期件数 / 最終同期時刻 / セッション数。 |
+| `GET /api/v1/control/pairing`    | ペアリング設定（`hub_url` / `token_configured` / `revision` / 接続状態）。      |
+| `PUT /api/v1/control/pairing`    | `UpdatePairingRequest`。保存後ただちに再接続する（再起動不要）。                |
+| `DELETE /api/v1/control/pairing` | `?expected_revision=N`。outbox は保持したまま解除する。                         |
+| `POST /api/v1/control/shutdown`  | graceful shutdown（`fxg node stop`）。                                          |
+
+- 待受は loopback のみ。`Host` ヘッダを loopback に対して検証し、
+  `Authorization: Bearer <node.auth_token>` を要求します。
+  Cookie と `Origin` 検証は不要（ブラウザは接続しない）。
 - 接続先: `<state>/node/node.addr`（既定 `127.0.0.1:7860`）。7860 が
   使用中で明示指定がない場合は ephemeral port にフォールバックし、実際の
   アドレスを同じファイルに書き出す。`node.addr` が無い場合はノード停止として
   扱い、`node.toml` の `listen_addr` へは接続しない（`fxg node status` の
   表示にだけ使う）。
-- ハブへ直接接続する場合（`fxg session new --provisioner` 等）は
-  `--hub` → `<state>/hub/hub.addr` → ノードのペアリング →
-  `hub.toml` の `listen_addr` の順で解決する。ただし `fxg hub ...` の
-  プロセス操作はこの解決を使わず、**その PC のハブのみ**を対象にする
-  （`<state>/hub/hub.addr` だけを見る）。
-- 認証: `<data>/node/auth_token`（ハブへ接続する場合は
-  `<data>/hub/auth_token`）を読み、`Authorization: Bearer` を付与する。
+- 認証: `<data>/node/auth_token` を読み、`Authorization: Bearer` を付与する。
+  `fxg hub ...` は `<state>/hub/hub.addr` と `<data>/hub/auth_token` だけを使い、
+  **その PC のハブのみ**を対象にする。
 - ノードへ接続できない場合、CLI は自動起動せずに `fxg node start --detach`
-  を案内するエラーを返す。`node.addr` が stale な場合も `system/info` で
-  疎通を確認し、接続失敗として扱う。
+  を案内するエラーを返す。`node.addr` が stale な場合も `info` の疎通で
+  判定し、接続失敗として扱う。
 
 CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 `__usage_spec__` です。このドキュメントでは個別のコマンド一覧を複製しません。

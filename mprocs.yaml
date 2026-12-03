@@ -1,0 +1,24 @@
+procs:
+  backend:
+    cmd:
+      - watchexec
+      - -r
+      - -w
+      - crates
+      - -w
+      - Cargo.toml
+      - -w
+      - Cargo.lock
+      - --stop-signal
+      - SIGINT
+      - --
+      - cargo
+      - run
+      - -p
+      - fxg-cli
+      - --
+      - up
+    stop: SIGINT
+
+  ui:
+    shell: "pnpm --dir ui run dev"

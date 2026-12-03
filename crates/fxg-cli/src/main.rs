@@ -6,10 +6,13 @@
 //! reference are generated from `__usage_spec__` (design:
 //! `docs/05-cli-and-config.md` §1).
 //!
-//! The CLI is organized around sessions (`fxg session ...`), the local node
-//! (`fxg node ...`), the hub (`fxg hub ...`), and the OS autostart service
-//! (`fxg service ...`), plus the support utilities (`logs` / `doctor`) and the
-//! hidden `internal` namespace.
+//! The CLI covers process lifecycle only: the local node (`fxg node ...`), the
+//! hub (`fxg hub ...`), the OS autostart service (`fxg service ...`), the
+//! support utilities (`logs` / `doctor`), `agents login` (agent-managed
+//! authentication that may need an interactive terminal) and the hidden
+//! `internal` namespace.
+//! Session, agent and worktree operations live in the hub Web UI (design:
+//! `docs/proposals/2026-11-30-hub-only-client-surface.md` §7).
 
 // Migration baseline: remove this crate-level allow as Phase 1 of
 // `docs/proposals/2026-11-08-type-safety-plan.md` lands.
@@ -31,7 +34,6 @@ pub mod logging;
 mod output;
 mod service;
 mod spawn;
-mod tray;
 
 use commands::{HubCommands, InternalCommands, NodeCommands};
 use fxg_protocol::config::{HubConfig, LogConfig, NodeConfig};
@@ -56,20 +58,21 @@ struct Fxg {
 #[derive(Debug, Subcommands)]
 #[usage(run_async)]
 enum Commands {
-    /// Session management (new / list / show / prompt / cancel / stop / kill / ...)
-    Session(commands::SessionArgs),
     /// Agent authentication (login / logout)
     Agents(commands::AgentsArgs),
-    /// Show local logs (node / hub / per-agent stderr)
+    /// Show local logs (node / hub)
     Logs(commands::LogsArgs),
     /// Check the local configuration, database, logs and toolchain
     Doctor(commands::DoctorArgs),
-    /// Start and manage the local node (sessions, agents and the Web UI)
+    /// Start and manage the local node (sessions, agents and the control API)
     #[usage(help_heading = "Main commands", display_order = 0)]
     Node(commands::NodeArgs),
     /// Start and manage the hub (node sync and remote access)
     #[usage(help_heading = "Main commands", display_order = 1)]
     Hub(commands::HubArgs),
+    /// Start both the local hub and local node together on this machine
+    #[usage(help_heading = "Main commands", display_order = 2)]
+    Up(commands::UpArgs),
     /// Manage the OS login autostart service
     Service(commands::ServiceArgs),
     /// Internal commands invoked by Git, provisioners, or system integrations
@@ -121,14 +124,6 @@ async fn main() -> ExitCode {
     logging::init_logging(&logging_options, &log_config, &paths);
     output::init(cli_no_color(&cli.command) || log_config.no_color);
 
-    // On macOS the tray (NSStatusItem) must be created and driven on the main
-    // thread's event loop, so `fxg node start --tray` hands the main thread over
-    // to the tao loop here (the node body moves to a worker thread).
-    #[cfg(target_os = "macos")]
-    if let Some(code) = tray::run_node_if_requested(&cli.command).await {
-        return code;
-    }
-
     match cli.run_async().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -160,6 +155,7 @@ fn cli_no_color(command: &Commands) -> bool {
             InternalCommands::Stdio(stdio) => stdio.logging_options().no_color,
             _ => false,
         },
+        Commands::Up(up) => up.no_color(),
         _ => false,
     }
 }

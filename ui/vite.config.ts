@@ -6,8 +6,8 @@ import tailwindcss from "@tailwindcss/vite";
 import type { ClientRequest } from "node:http";
 import { defineConfig, type ProxyOptions } from "vite";
 
-/** API proxy target in development (default: the local `fxg daemon` node). */
-const proxyTarget = process.env.FXG_DEV_PROXY ?? "http://127.0.0.1:7860";
+/** API proxy target in development (default: the local `fxg hub` server). */
+const proxyTarget = process.env.FXG_DEV_PROXY ?? "http://127.0.0.1:8080";
 
 /**
  * `fxg`'s shared middleware validates the Host / Origin headers (DNS rebinding

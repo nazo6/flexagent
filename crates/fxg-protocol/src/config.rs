@@ -28,10 +28,6 @@ pub mod env_keys {
     pub const NODE_ID: &str = "FXG_NODE_ID";
     /// `node.toml` `listen_addr`
     pub const NODE_LISTEN_ADDR: &str = "FXG_NODE_LISTEN_ADDR";
-    /// `node.toml` `allowed_hosts` (comma separated)
-    pub const NODE_ALLOWED_HOSTS: &str = "FXG_NODE_ALLOWED_HOSTS";
-    /// `node.toml` `allowed_origins` (comma separated)
-    pub const NODE_ALLOWED_ORIGINS: &str = "FXG_NODE_ALLOWED_ORIGINS";
     /// `hub.toml` `listen_addr`
     pub const HUB_LISTEN_ADDR: &str = "FXG_HUB_LISTEN_ADDR";
     /// `hub.toml` `allowed_hosts` (comma separated)
@@ -251,16 +247,8 @@ pub struct NodeConfig {
     /// Unique node identifier
     /// (when omitted, a hostname-based slug plus a short ID is assigned on first start).
     pub node_id: Option<String>,
-    /// Bind address of the local HTTP/WS server
-    /// (a loopback address is recommended by the security principles).
+    /// Bind address of the node loopback control API
     pub listen_addr: Option<String>,
-    /// Extra host names allowed by the DNS rebinding defense (Host header
-    /// validation) besides the loopback family. Set these when the local Web UI
-    /// is reached through a reverse proxy or from another device.
-    pub allowed_hosts: Vec<String>,
-    /// Extra origins allowed by the CSWSH defense (WebSocket Origin validation)
-    /// besides the same origin.
-    pub allowed_origins: Vec<String>,
     /// Logging settings
     pub log: LogConfig,
 }
@@ -299,12 +287,6 @@ impl NodeConfig {
         }
         if let Some(value) = env(env_keys::NODE_LISTEN_ADDR) {
             self.listen_addr = Some(value);
-        }
-        if let Some(value) = env(env_keys::NODE_ALLOWED_HOSTS) {
-            self.allowed_hosts = parse_list(&value);
-        }
-        if let Some(value) = env(env_keys::NODE_ALLOWED_ORIGINS) {
-            self.allowed_origins = parse_list(&value);
         }
         Ok(())
     }
@@ -384,8 +366,6 @@ mod tests {
     const SAMPLE_NODE_CONFIG: &str = r#"
 node_id = "home-win"
 listen_addr = "127.0.0.1:7860"
-allowed_hosts = ["fxg-laptop.tailnet-xxxx.ts.net"]
-allowed_origins = ["https://fxg-laptop.tailnet-xxxx.ts.net"]
 
 [log]
 level = "debug"
@@ -410,11 +390,6 @@ format = "json"
         let config: NodeConfig = toml::from_str(SAMPLE_NODE_CONFIG).unwrap();
         assert_eq!(config.node_id.as_deref(), Some("home-win"));
         assert_eq!(config.resolved_listen_addr(), "127.0.0.1:7860");
-        assert_eq!(config.allowed_hosts.len(), 1);
-        assert_eq!(
-            config.allowed_origins,
-            vec!["https://fxg-laptop.tailnet-xxxx.ts.net"]
-        );
         assert_eq!(config.log.level.as_deref(), Some("debug"));
         assert_eq!(config.log.file.as_deref(), Some("node.log"));
     }
@@ -486,8 +461,6 @@ hub_url = "http://127.0.0.1:8080"
         let env = env_map(&[
             ("FXG_NODE_ID", "override-node"),
             ("FXG_NODE_LISTEN_ADDR", "127.0.0.1:9000"),
-            ("FXG_NODE_ALLOWED_HOSTS", "node-a.test,node-b.test"),
-            ("FXG_NODE_ALLOWED_ORIGINS", "https://node-a.test"),
             ("FXG_LOG_LEVEL", "debug"),
             ("FXG_LOG_FILE", "custom.log"),
             ("FXG_LOG_FORMAT", "json"),
@@ -503,8 +476,6 @@ hub_url = "http://127.0.0.1:8080"
         assert!(config.log.no_color);
         assert_eq!(config.node_id.as_deref(), Some("override-node"));
         assert_eq!(config.resolved_listen_addr(), "127.0.0.1:9000");
-        assert_eq!(config.allowed_hosts, vec!["node-a.test", "node-b.test"]);
-        assert_eq!(config.allowed_origins, vec!["https://node-a.test"]);
     }
 
     #[test]

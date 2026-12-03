@@ -1,13 +1,9 @@
 //! Hub REST API client (for the CLI).
 //!
-//! Two resolutions are kept apart on purpose:
-//!
-//! - **Local hub**: `fxg hub ...` manages the hub process **on this host**.
-//!   The base comes only from `<state>/hub/hub.addr`, never from the node's
-//!   pairing (which may point at a remote hub).
-//! - **Connected hub**: client operations that target the hub a node is paired
-//!   with (`fxg session new --provisioner`). The base is resolved with
-//!   `--hub` → `hub.addr` → the node's pairing → `hub.toml`.
+//! `fxg hub ...` manages the hub process **on this host**. The base comes only
+//! from `<state>/hub/hub.addr`, never from the node's pairing (which may point
+//! at a remote hub). Session and agent operations live in the hub Web UI, so
+//! the CLI only talks to the hub on this host.
 //!
 //! Authentication uses the Bearer token from the hub's
 //! `<data>/hub/auth_token`. When the CLI runs on the same host as the
@@ -15,7 +11,8 @@
 
 use anyhow::{Context, Result, bail};
 use fxg_protocol::client_api::{
-    ApiErrorResponse, CreateSessionRequest, CreateSessionResponse, RotateAuthTokenResponse,
+    ApiErrorResponse, IssueNodeTokenRequest, IssueNodeTokenResponse, NodeTokensResponse,
+    RotateAuthTokenResponse,
 };
 use fxg_protocol::config::{EnvLookup, HubConfig};
 use fxg_protocol::paths::{Paths, Role};
@@ -36,21 +33,9 @@ impl HubClient {
     /// hub always wrote it at startup).
     pub async fn local(env: EnvLookup<'_>) -> Result<Self> {
         let base = local_hub_base(env)?;
-        let token = fxg_api::auth::load_token(&Paths::resolve(env, Role::Hub).auth_token_path())
-            .context("failed to load the hub's auth_token")?;
-        Ok(Self::new(base, token))
-    }
-
-    /// Build a client for the hub a client operation explicitly targets
-    /// (for example `fxg session new --provisioner`).
-    ///
-    /// Resolution: `hub` → `hub.addr` → the local node's pairing →
-    /// `hub.toml` `listen_addr`.
-    pub async fn connected(env: EnvLookup<'_>, hub: Option<&str>) -> Result<Self> {
-        let base = resolve_connected_hub_base(env, hub).await?;
         let token =
-            fxg_api::auth::load_or_create_token(&Paths::resolve(env, Role::Hub).auth_token_path())
-                .context("failed to load the hub's auth_token (run the CLI on the hub host)")?;
+            fxg_runtime::auth::load_token(&Paths::resolve(env, Role::Hub).auth_token_path())
+                .context("failed to load the hub's auth_token")?;
         Ok(Self::new(base, token))
     }
 
@@ -110,6 +95,22 @@ impl HubClient {
         self.get("/api/v1/nodes").await
     }
 
+    /// `GET /api/v1/nodes/tokens`
+    pub async fn node_tokens(&self) -> Result<NodeTokensResponse> {
+        self.get("/api/v1/nodes/tokens").await
+    }
+
+    /// `POST /api/v1/nodes/tokens`
+    pub async fn issue_node_token(&self, node_id: &str) -> Result<IssueNodeTokenResponse> {
+        self.post(
+            "/api/v1/nodes/tokens",
+            &IssueNodeTokenRequest {
+                node_id: node_id.into(),
+            },
+        )
+        .await
+    }
+
     /// `POST /api/v1/system/shutdown`
     pub async fn shutdown(&self) -> Result<()> {
         let _: ShutdownResponse = self
@@ -128,14 +129,6 @@ impl HubClient {
             .await?;
         self.token = response.token.clone();
         Ok(response.token)
-    }
-
-    /// `POST /api/v1/sessions`
-    pub async fn create_session(
-        &self,
-        request: &CreateSessionRequest,
-    ) -> Result<CreateSessionResponse> {
-        self.post("/api/v1/sessions", request).await
     }
 }
 
@@ -218,58 +211,6 @@ pub fn configured_hub_base(env: EnvLookup<'_>) -> Result<String> {
     ))
 }
 
-/// Base URL of the hub a client operation targets (possibly remote).
-///
-/// Resolution order:
-/// 1. `hub` (a `--hub` CLI override)
-/// 2. `hub.addr` (a hub running on this host)
-/// 3. the local node's pairing (`node.db`, read through the client API)
-/// 4. `hub.toml` `listen_addr`
-///
-/// This is for hub-targeting client operations such as
-/// `fxg session new --provisioner`; `fxg hub ...` process commands must use
-/// [`local_hub_base`] instead.
-pub async fn resolve_connected_hub_base(env: EnvLookup<'_>, hub: Option<&str>) -> Result<String> {
-    if let Some(url) = hub.map(str::trim).filter(|url| !url.is_empty()) {
-        return hub_http_url(url);
-    }
-    if let Ok(addr) = std::fs::read_to_string(Paths::resolve(env, Role::Hub).addr_path()) {
-        let addr = addr.trim();
-        if !addr.is_empty() {
-            return Ok(format!("http://{}", normalize_listen(addr)));
-        }
-    }
-    // The node owns the pairing, so ask it instead of re-reading files.
-    // Hub commands never start a node; a missing node falls through to `hub.toml`.
-    if let Ok(mut node) = crate::client::NodeClient::connect().await
-        && let Ok(snapshot) = node.node_settings().await
-        && let Some(url) = snapshot.pairing.hub_url
-    {
-        return Ok(url);
-    }
-    let config = HubConfig::load(env).context("failed to load hub.toml")?;
-    Ok(format!(
-        "http://{}",
-        normalize_listen(config.resolved_listen_addr())
-    ))
-}
-
-/// Extract the HTTP origin from a Node Hub WS URL (`ws://host:8080/api/v1/node/ws`).
-pub fn hub_http_url(server_url: &str) -> Result<String> {
-    let http = server_url
-        .replacen("wss://", "https://", 1)
-        .replacen("ws://", "http://", 1);
-    if !http.starts_with("http://") && !http.starts_with("https://") {
-        bail!("hub_url must use ws:// or wss://: {server_url}");
-    }
-    let base = http.split("/api/").next().unwrap_or(&http);
-    let base = base.trim_end_matches('/');
-    if base.is_empty() {
-        bail!("invalid hub_url: {server_url}");
-    }
-    Ok(base.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,18 +247,5 @@ mod tests {
         assert_eq!(normalize_listen("0.0.0.0:7860"), "127.0.0.1:7860");
         assert_eq!(normalize_listen("[::]:7860"), "127.0.0.1:7860");
         assert_eq!(normalize_listen(":7860"), "127.0.0.1:7860");
-    }
-
-    #[test]
-    fn hub_http_url_converts_ws_endpoint() {
-        assert_eq!(
-            hub_http_url("ws://192.168.1.5:8080/api/v1/node/ws").expect("url"),
-            "http://192.168.1.5:8080"
-        );
-        assert_eq!(
-            hub_http_url("wss://fxg.example.com/api/v1/node/ws").expect("url"),
-            "https://fxg.example.com"
-        );
-        assert!(hub_http_url("192.168.1.5:8080").is_err());
     }
 }

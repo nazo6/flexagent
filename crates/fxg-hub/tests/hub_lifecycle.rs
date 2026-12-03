@@ -27,7 +27,7 @@ async fn hub_keeps_running_until_shutdown_is_requested() {
     .await
     .expect("start hub");
     let addr = hub.listen_addr();
-    let token = fxg_api::auth::load_or_create_token(
+    let token = fxg_runtime::auth::load_or_create_token(
         &Paths::portable(home.path(), Role::Hub).auth_token_path(),
     )
     .expect("token");
@@ -41,8 +41,8 @@ async fn hub_keeps_running_until_shutdown_is_requested() {
         .await
         .expect("system info");
     assert_eq!(response.status(), reqwest::StatusCode::OK);
-    let role: serde_json::Value = response.json().await.expect("json");
-    assert_eq!(role["role"], "hub");
+    let info: serde_json::Value = response.json().await.expect("json");
+    assert!(info["version"].is_string());
 
     // Even after calling `wait()`, the hub must keep running while no shutdown is requested.
     // (This task is discarded together with the runtime when the test ends.)

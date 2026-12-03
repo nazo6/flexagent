@@ -12,9 +12,8 @@ import type {
   RespondElicitationResponse,
   RespondPermissionResponse,
   ResumeSessionResponse,
-  HubLinkStatus,
   ServerWsMessage,
-  SessionArchiveResponse,
+  SessionOrganizationResponse,
   SessionRenameResponse,
   SessionControlAction,
   SessionEventEnvelope,
@@ -168,6 +167,47 @@ export class SyncStore {
   readonly connection: ConnectionStore;
 
   sessions = $state<SessionSummary[]>([]);
+  /**
+   * Sessions shown by the sidebar browser (tab / search / filters).
+   *
+   * Kept apart from {@link sessions}: other views need an unfiltered list (path
+   * candidates, attention counts, audit titles), while the sidebar shows one
+   * archive tab at a time and may be narrowed by a server-side search.
+   */
+  sidebarSessions = $state<SessionSummary[]>([]);
+  sidebarLoading = $state(false);
+  sidebarError = $state<string | null>(null);
+  /** Per-project cursor of the sidebar browser's next older page. */
+  #sidebarCursors = new SvelteMap<string, string | null>();
+  /** Global cursor of the sidebar browser's next older page (`null` = end). */
+  #sidebarNextCursor = $state<string | null>(null);
+  #sidebarLoadingMore = new SvelteMap<string, boolean>();
+  /** Incremented on every sidebar fetch so a stale response is discarded. */
+  #sidebarSeq = 0;
+  /**
+   * Increments when a live event can change the sidebar's *membership*
+   * (a session was created). Projection-only changes (title, status) are
+   * patched in place instead, so a status change does not collapse the pages
+   * the reader loaded with "Show more".
+   */
+  sidebarRevision = $state(0);
+  /** The last sidebar query, replayed for continuation requests. */
+  #sidebarParams: {
+    archiveState: "active" | "archived" | "all";
+    query?: string;
+    nodeId?: string | null;
+    agentId?: string | null;
+    statuses?: string[];
+    perProjectLimit?: number | null;
+    limit?: number;
+  } | null = null;
+  /**
+   * Increments whenever a session's archive / pin state changes.
+   *
+   * The sidebar re-queries when it changes: rows move between tabs and the
+   * pinned-first order is decided by the server.
+   */
+  organizationSeq = $state(0);
   /** Whether the initial / latest session refresh is in flight. */
   sessionsLoading = $state(false);
   /** Last session refresh error (null when the latest refresh succeeded). */
@@ -195,12 +235,6 @@ export class SyncStore {
    * uses this to show `Reconnecting…` instead of a false `Disconnected` flash.
    */
   wsReconnecting = $state(false);
-  /** Node ⇔ hub link state (only when connected to a local node). */
-  hubLink = $state<HubLinkStatus | null>(null);
-  /** Number of unsynced Outbox events. */
-  unsyncedEventCount = $state(0);
-  /** Last sync time (epoch ms). */
-  lastSyncedAt = $state<number | null>(null);
   /** Currently open session (WS priority delivery hint). */
   activeSessionId = $state<string | null>(null);
   /** Prompts sent with no `CommandResult` yet (Pending Queue). */
@@ -510,8 +544,12 @@ export class SyncStore {
       // kept as-is below: sessions that change move to the top (their
       // `updated_at` bumps), so merging keeps their projections current without
       // refetching the whole loaded depth on every status change.
+      // Active and archived sessions are both loaded: archived rows stay
+      // addressable (Needs Attention includes awaiting approvals even when
+      // archived, and other views look sessions up by ID). The sidebar keeps a
+      // separate server-filtered list.
       const page = await this.connection.client.sessions({
-        includeArchived: true,
+        archiveState: "all",
         limit: SESSION_PAGE_SIZE,
       });
       const firstPageIds = new Set(page.sessions.map((session) => session.session_id));
@@ -565,6 +603,157 @@ export class SyncStore {
     return this.#projectLoading.get(projectId) ?? false;
   }
 
+  /** Whether the sidebar's "show more" for a project is in flight. */
+  sidebarLoadingMore(projectId: string): boolean {
+    return this.#sidebarLoadingMore.get(projectId) ?? false;
+  }
+
+  /** Whether the sidebar has more sessions for a project. */
+  sidebarHasMore(projectId: string): boolean {
+    return this.#sidebarCursors.get(projectId) !== null;
+  }
+
+  /** Whether the sidebar has another global page (Worktree / Time views). */
+  sidebarHasMorePage(): boolean {
+    return this.#sidebarNextCursor !== null;
+  }
+
+  /** Reset the sidebar's per-project continuation (new tab / search / filter). */
+  resetSidebarCursors(): void {
+    this.#sidebarCursors.clear();
+  }
+
+  /**
+   * Fetches the sidebar's session list from the hub.
+   *
+   * The archive tab, the metadata search and the auxiliary filters are applied
+   * server-side, so they are not limited by the sessions already loaded in this
+   * browser. Older responses are discarded (typing in the search box issues
+   * several requests).
+   */
+  async refreshSidebar(params: {
+    archiveState: "active" | "archived" | "all";
+    query?: string;
+    nodeId?: string | null;
+    agentId?: string | null;
+    statuses?: string[];
+    perProjectLimit?: number | null;
+    limit?: number;
+  }): Promise<void> {
+    // Remember the query so "Show more" repeats exactly the same filter set:
+    // the cursor encodes the filters it was built with.
+    this.#sidebarParams = params;
+    const seq = ++this.#sidebarSeq;
+    this.sidebarLoading = true;
+    try {
+      const page = await this.connection.client.sessions({
+        archiveState: params.archiveState,
+        q: params.query?.trim() || null,
+        nodeId: params.nodeId ?? null,
+        agentId: params.agentId ?? null,
+        status: params.statuses?.length ? params.statuses.join(",") : null,
+        perProjectLimit: params.perProjectLimit ?? null,
+        limit: params.limit ?? SESSION_PAGE_SIZE,
+      });
+      if (seq !== this.#sidebarSeq) return;
+      this.sidebarSessions = page.sessions;
+      this.#sidebarNextCursor = page.next_cursor ?? null;
+      this.#sidebarCursors.clear();
+      for (const cursor of page.project_cursors ?? []) {
+        this.#sidebarCursors.set(cursor.project_id, cursor.next_cursor ?? null);
+      }
+      this.sidebarError = null;
+    } catch (error) {
+      if (seq !== this.#sidebarSeq) return;
+      this.sidebarError = errorMessage(error);
+      this.#warn("sessions", error);
+    } finally {
+      if (seq === this.#sidebarSeq) this.sidebarLoading = false;
+    }
+  }
+
+  /**
+   * Appends the sidebar's next global page.
+   *
+   * Used by the Worktree / Time views, which are not grouped by project and
+   * therefore have no per-project cursor to continue from.
+   */
+  async loadMoreSidebarPage(): Promise<void> {
+    const params = this.#sidebarParams;
+    const cursor = this.#sidebarNextCursor;
+    if (params === null || cursor === null || this.sidebarLoading) return;
+    const seq = this.#sidebarSeq;
+    this.sidebarLoading = true;
+    try {
+      const page = await this.connection.client.sessions({
+        archiveState: params.archiveState,
+        q: params.query?.trim() || null,
+        nodeId: params.nodeId ?? null,
+        agentId: params.agentId ?? null,
+        status: params.statuses?.length ? params.statuses.join(",") : null,
+        perProjectLimit: params.perProjectLimit ?? null,
+        limit: params.limit ?? SESSION_PAGE_SIZE,
+        cursor,
+      });
+      if (seq !== this.#sidebarSeq) return;
+      const known = new Set(this.sidebarSessions.map((session) => session.session_id));
+      this.sidebarSessions = [
+        ...this.sidebarSessions,
+        ...page.sessions.filter((session) => !known.has(session.session_id)),
+      ];
+      this.#sidebarNextCursor = page.next_cursor ?? null;
+      for (const projectCursor of page.project_cursors ?? []) {
+        this.#sidebarCursors.set(projectCursor.project_id, projectCursor.next_cursor ?? null);
+      }
+    } catch (error) {
+      if (seq !== this.#sidebarSeq) return;
+      this.sidebarError = errorMessage(error);
+      this.#warn("sessions", error);
+    } finally {
+      if (seq === this.#sidebarSeq) this.sidebarLoading = false;
+    }
+  }
+
+  /** Appends one project's next sidebar page. */
+  async loadMoreSidebar(projectId: string): Promise<void> {
+    const params = this.#sidebarParams;
+    if (params === null) return;
+    if (this.#sidebarLoadingMore.get(projectId)) return;
+    const cursor = this.#sidebarCursors.get(projectId);
+    if (cursor === null) return;
+    const seq = this.#sidebarSeq;
+    this.#sidebarLoadingMore.set(projectId, true);
+    try {
+      const page = await this.connection.client.sessions({
+        archiveState: params.archiveState,
+        q: params.query?.trim() || null,
+        nodeId: params.nodeId ?? null,
+        agentId: params.agentId ?? null,
+        status: params.statuses?.length ? params.statuses.join(",") : null,
+        limit: SESSION_PAGE_SIZE,
+        projectId,
+        cursor: cursor ?? null,
+      });
+      if (seq !== this.#sidebarSeq) return;
+      if (!page.sessions.length) {
+        this.#sidebarCursors.set(projectId, null);
+        return;
+      }
+      const known = new Set(this.sidebarSessions.map((session) => session.session_id));
+      this.sidebarSessions = [
+        ...this.sidebarSessions,
+        ...page.sessions.filter((session) => !known.has(session.session_id)),
+      ];
+      this.#sidebarCursors.set(projectId, page.next_cursor ?? null);
+    } catch (error) {
+      if (seq !== this.#sidebarSeq) return;
+      this.sidebarError = errorMessage(error);
+      this.#warn("sessions", error);
+    } finally {
+      this.#sidebarLoadingMore.set(projectId, false);
+    }
+  }
+
   /**
    * Append the next page of one project's sessions (older entries).
    *
@@ -578,7 +767,7 @@ export class SyncStore {
     this.#projectLoading.set(projectId, true);
     try {
       const page = await this.connection.client.sessions({
-        includeArchived: true,
+        archiveState: "all",
         limit: SESSION_PAGE_SIZE,
         projectId,
         cursor: cursor ?? null,
@@ -1038,12 +1227,44 @@ export class SyncStore {
     return result;
   }
 
-  async archiveSession(sessionId: string, archived: boolean): Promise<SessionArchiveResponse> {
-    const result = await this.connection.client.archiveSession(sessionId, {
-      archived,
-    });
-    await this.refreshSessions();
+  /**
+   * Archive / pin a session through the hub's organization API.
+   *
+   * Omitted fields are left unchanged. Archiving unpins in the same transaction
+   * (server-side), and pinning an archived session is rejected.
+   */
+  async updateOrganization(
+    sessionId: string,
+    change: { archived?: boolean; pinned?: boolean },
+  ): Promise<SessionOrganizationResponse> {
+    const result = await this.connection.client.updateSessionOrganization(sessionId, change);
+    this.#patchOrganization(sessionId, result);
+    this.organizationSeq += 1;
+    // Project counts feed the "Show N more" labels; archive / pin moves rows
+    // between the active and archived counts.
+    this.#queueProjectsRefresh();
     return result;
+  }
+
+  /** Archive (`true`) or restore (`false`) a session. */
+  async archiveSession(sessionId: string, archived: boolean): Promise<SessionOrganizationResponse> {
+    return this.updateOrganization(sessionId, { archived });
+  }
+
+  /** Pin (`true`) or unpin (`false`) a session. */
+  async pinSession(sessionId: string, pinned: boolean): Promise<SessionOrganizationResponse> {
+    return this.updateOrganization(sessionId, { pinned });
+  }
+
+  /** Applies the archive / pin state of a WS notification or API response. */
+  #patchOrganization(
+    sessionId: string,
+    state: { archived_at: number | null; pinned_at: number | null },
+  ): void {
+    this.#patchSession(sessionId, {
+      archived_at: state.archived_at,
+      pinned_at: state.pinned_at,
+    });
   }
 
   /**
@@ -1096,11 +1317,6 @@ export class SyncStore {
       case "command_result":
         this.#resolveCommand(message);
         break;
-      case "system_status":
-        this.hubLink = message.hub_link;
-        this.unsyncedEventCount = message.unsynced_event_count;
-        this.lastSyncedAt = message.last_synced_at;
-        break;
       case "error":
         if (message.error.code === "UNAUTHORIZED") {
           // Token expired (e.g. server regenerated it) → go to the re-auth flow
@@ -1115,11 +1331,26 @@ export class SyncStore {
       case "projects_updated":
         this.#queueProjectsRefresh();
         break;
+      case "sessions_invalidated":
+        // The server lagged and dropped archive / pin notifications that are
+        // not in the event log; refetch the projections and the sidebar.
+        this.organizationSeq += 1;
+        this.sidebarRevision += 1;
+        this.#queueSessionsRefresh();
+        this.#queueProjectsRefresh();
+        break;
       case "draft_changed":
         this.draftChangeSeq += 1;
         void composerDrafts
           .applyChange(message.draft_id, message.revision, message.deleted)
           .catch((error) => problems.report("apply draft change", error));
+        break;
+      case "session_organization_changed":
+        // Archive / pin changes arrive from any client (and from the automatic
+        // unarchive on the next prompt); apply them without refetching the list.
+        this.#patchOrganization(message.session_id, message);
+        this.organizationSeq += 1;
+        this.#queueProjectsRefresh();
         break;
       default:
         console.warn("[fxg] unknown client ws message", message);
@@ -1132,6 +1363,25 @@ export class SyncStore {
     this.sessions = this.sessions.map((session) =>
       session.session_id === sessionId ? { ...session, ...patch } : session,
     );
+    this.sidebarSessions = this.sidebarSessions.map((session) =>
+      session.session_id === sessionId ? { ...session, ...patch } : session,
+    );
+  }
+
+  /**
+   * Patch a session and advance its `updated_at` to the event time.
+   *
+   * The hub projection uses `updated_at = MAX(updated_at, event.created_at)`;
+   * mirroring that keeps the sidebar's client-side ordering stable without a
+   * refetch.
+   */
+  #patchSessionAt(sessionId: string, at: number, patch: Partial<SessionSummary>): void {
+    const merge = (session: SessionSummary): SessionSummary =>
+      session.session_id === sessionId
+        ? { ...session, ...patch, updated_at: Math.max(session.updated_at, at) }
+        : session;
+    this.sessions = this.sessions.map(merge);
+    this.sidebarSessions = this.sidebarSessions.map(merge);
   }
 
   /**
@@ -1174,21 +1424,30 @@ export class SyncStore {
       }
       switch (event.payload.type) {
         case "session_created":
+          // A new session can join the sidebar's filtered list; the query is
+          // server-side, so ask again instead of duplicating the filter here.
+          this.sidebarRevision += 1;
           sessionsDirty = true;
           projectsDirty = true;
           break;
         case "session_title_changed":
-        case "session_agent_bound":
-        case "status_changed":
-        case "capabilities_updated":
+          this.#patchSessionAt(event.session_id, event.created_at, {
+            title: event.payload.data.title,
+          });
           sessionsDirty = true;
           break;
-        case "session_archived":
-          // Archiving does not bump `updated_at`, so an entry from an older page
-          // would otherwise keep its stale visibility until it is refreshed.
+        case "session_agent_bound":
           this.#patchSession(event.session_id, {
-            archived_at: event.payload.data.archived ? event.created_at : null,
+            agent_session_id: event.payload.data.agent_session_id,
           });
+          break;
+        case "status_changed":
+          this.#patchSessionAt(event.session_id, event.created_at, {
+            status: event.payload.data.status,
+          });
+          sessionsDirty = true;
+          break;
+        case "capabilities_updated":
           sessionsDirty = true;
           break;
         case "session_permission_policy_changed":
@@ -1205,6 +1464,9 @@ export class SyncStore {
           this.provisioningLogs.delete(event.session_id);
           this.#forgetSessionReadState(event.session_id);
           this.sessions = this.sessions.filter(
+            (session) => session.session_id !== event.session_id,
+          );
+          this.sidebarSessions = this.sidebarSessions.filter(
             (session) => session.session_id !== event.session_id,
           );
           if (

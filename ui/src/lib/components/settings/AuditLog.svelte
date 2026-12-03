@@ -19,7 +19,7 @@
   let loading = $state(false);
   let generation = 0;
 
-  const roleLabel = $derived(nodeId !== "" || connection.role !== "hub" ? "node.db" : "hub.db");
+  const roleLabel = $derived(nodeId !== "" ? "node.db" : "hub.db");
 
   async function load(): Promise<void> {
     const current = ++generation;

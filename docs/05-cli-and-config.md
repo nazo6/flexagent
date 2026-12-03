@@ -12,44 +12,51 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 
 - **用語**: ローカルプロセスは `node`、中央プロセスは `hub`。コマンド名・設定名に
   `daemon` / `server` / `central server` は使わない。
-- **セッション**: 作成・一覧・操作はすべて `fxg session ...`。
+- **責務**: CLI はプロセスのライフサイクルだけを扱う。セッション作成・一覧・
+  整理・承認・エージェント管理はハブ Web UI で行う（設計:
+  [`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §7）。
 - **プロセス**: `fxg node start|stop|restart|status` と
   `fxg hub start|stop|restart|status`。前景起動が既定で、`--detach` で
-  バックグラウンド起動。
-- **常駐**: `fxg service install [node|hub]` は OS ログイン時の登録を行う。
-  Linux / macOS は登録時に即時起動し、Windows は次回ログオン時に起動する。
+  バックグラウンド起動。単一マシンでも hub と node の 2 プロセスを起動する。
+  単一マシンで手早く起動したい場合は `fxg up` が `hub` と `node` の両方を
+  前景で起動・監視し、未ペアリングなら自動でローカルペアリングする。
+- **常駐**: `fxg service install [all|node|hub]`（省略時は `all`）は OS
+  ログイン時の登録を行う。
+  Linux / macOS は登録時に即時起動し（`all` の場合はローカルペアリングも試行する）、
+  Windows は次回ログオン時に起動する。
   unit が登録済みなら `node` / `hub` の `start` / `stop` / `restart` が
-  systemd / launchd / Task Scheduler に委譲する。
+  systemd / launchd / Task Scheduler に委譲する（`FXG_HOME` 指定時は委譲しない）。
 - **対象の指定**: フラグではなく位置引数（`fxg logs hub`、
   `fxg service install hub`）。
 - **緊急停止**: 全ノード一斉の kill switch はハブの Web UI /
   `POST /api/v1/system/kill-switch` に置く。ローカルのノードは
-  `fxg node stop` で停止する。
+  `fxg node stop`（制御 API の `POST /api/v1/control/shutdown`）で停止する。
 
 ### 1.2 コマンド群
 
 - `fxg`: サブコマンドを指定せずに実行するとヘルプを表示する（プロセスは起動しない）。
-- `fxg node web` / `fxg hub web`: トークン付き URL を表示し、既定ブラウザで
-  それぞれの Web UI を開く。`fxg hub web` はその PC のハブだけを開く。
-- `fxg session ...`: セッションの作成・一覧・表示・プロンプト・停止・再開・
-  Fork・Import・Archive・Delete。
-- `fxg node ...`: ローカルノードの起動・停止・状態・ペアリング・Web
-  アクセストークン。ノードの接続先は `<state>/node/node.addr` だけで解決し、
-  設定ファイルのアドレスは停止時の表示にだけ使う。
+- `fxg up`: 単一マシン向けにローカルの `hub` と `node` を前景でまとめて起動・ペアリングする。
+- `fxg hub web`: ハブのトークン付き URL を表示し、既定ブラウザで開く。
+- `fxg node ...`: ローカルノードの起動・停止・状態・ペアリング（同一マシン上のハブとは `--local` で接続可能）・解除。
+  ノードの接続先は `<state>/node/node.addr` だけで解決し、設定ファイルの
+  アドレスは停止時の表示にだけ使う。
 - `fxg hub ...`: ハブの起動・停止・状態・Web アクセストークン・
   ノードペアリングトークン。
-  これらは**その PC のハブプロセスだけ**を対象にし、ノードがペアリングして
-  いるハブ（リモートを含む）は操作しない。接続先ハブの解決は
-  `fxg session new --provisioner` などハブへ直接接続する操作に限る。
+  これらは**その PC のハブプロセスだけ**を対象にし、リモートのハブは
+  操作しない。
 - `fxg service ...`: OS ログイン時の自動起動登録。
 - `fxg logs` / `fxg doctor`: ログ・自己診断。
-- `fxg agents login|logout`: ACP エージェントの認証。
+- `fxg agents login|logout`: ACP エージェントの認証。端末での対話が必要な
+  `terminal` 方式があるため CLI に残す（Web UI の認証ダイアログは
+  `agent` 方式を実行し、`terminal` 方式は実行すべきコマンドを表示する）。
 - `fxg internal ...`: システム連携用の隠しコマンド。
 
-`fxg session ...` などのローカル API を使うコマンドは、ノードが起動していない
-場合に自動起動せず、`fxg node start --detach` を案内するエラーで終了します。
+ノードを使うコマンドは、ノードが起動していない場合に自動起動せず、
+`fxg node start --detach` を案内するエラーで終了します。
 暗黙にバックグラウンドプロセスを増やさないため、`fxg node start` または
-`fxg service install node` で明示的に起動してください。
+`fxg service install node` で明示的に起動してください。セッションを操作する
+UI はハブにしかないため、ハブが停止している間は承認・送信などの操作ができません
+（実行中のターンは継続します）。
 
 ### 1.3 出力の規約
 
@@ -80,16 +87,16 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 所有者の DB に型付き構造で保存し、`node.toml` / `hub.toml` にはプロセス起動時に
 必要な値だけを残します。
 
-| 設定                                                         | 所有者 / 保存場所                                                | 変更手段                                          |
-| :----------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------ |
-| 待受アドレス・ログ・`allowed_hosts` / `allowed_origins`      | `node.toml` / `hub.toml` / `FXG_*` / CLI                         | ファイル編集 + 再起動（Web UI は読み取り専用）    |
-| ハブ接続先・ペアリングトークン                               | `node.db` (`node_pairing`) + `<data>/node/node_token` (`0600`)   | Client API / Web UI（ハブは対象ノードへプロキシ） |
-| `node.name` / `project_scan_dirs` / `tray` / `vapid_subject` | `node.db` (`node_settings`)                                      | Client API（ハブは対象ノードへプロキシ）          |
-| エージェント既定値・エイリアス・カスタム定義                 | `node.db` (`agent_settings` / `agent_aliases` / `custom_agents`) | Client API                                        |
-| 明示的な `project_key`                                       | `node.db` (`project_path_links`)                                 | Client API / Web UI                               |
-| VAPID subject（ハブ用）・Provisioner                         | `hub.db`                                                         | ハブ Web UI                                       |
-| 秘密の値                                                     | `<data>/{node,hub}/secrets/<id>` (`0600`)                        | Secret API（書き込み専用）                        |
-| 言語・テーマ・ピン留め                                       | ブラウザ `localStorage`                                          | Web UI                                            |
+| 設定                                                            | 所有者 / 保存場所                                                | 変更手段                                          |
+| :-------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------ |
+| 待受アドレス・ログ・`[hub]` `allowed_hosts` / `allowed_origins` | `node.toml` / `hub.toml` / `FXG_*` / CLI                         | ファイル編集 + 再起動（Web UI は読み取り専用）    |
+| ハブ接続先・ペアリングトークン                                  | `node.db` (`node_pairing`) + `<data>/node/node_token` (`0600`)   | Client API / Web UI（ハブは対象ノードへプロキシ） |
+| `node.name` / `project_scan_dirs` / `tray` / `vapid_subject`    | `node.db` (`node_settings`)                                      | Client API（ハブは対象ノードへプロキシ）          |
+| エージェント既定値・エイリアス・カスタム定義                    | `node.db` (`agent_settings` / `agent_aliases` / `custom_agents`) | Client API                                        |
+| 明示的な `project_key`                                          | `node.db` (`project_path_links`)                                 | Client API / Web UI                               |
+| VAPID subject（ハブ用）・Provisioner                            | `hub.db`                                                         | ハブ Web UI                                       |
+| 秘密の値                                                        | `<data>/{node,hub}/secrets/<id>` (`0600`)                        | Secret API（書き込み専用）                        |
+| 言語・テーマ・ピン留め                                          | ブラウザ `localStorage`                                          | Web UI                                            |
 
 ### 2.1 データディレクトリ構成
 
@@ -117,9 +124,8 @@ Linux では XDG にログ用のクラスがないため、`<logs>` は `<state>
 <data>/
 ├── node/
 │   ├── node.db                     # ノード所有の設定 + セッション正データ
-│   ├── auth_token                  # ノード専用の Web アクセストークン (0600)
+│   ├── auth_token                  # ノード制御 API 専用の Bearer トークン (0600)
 │   ├── node_token                  # ハブ接続用のペアリングトークン (0600)
-│   ├── vapid.json                  # ノード単体運用向け Web Push VAPID 秘密鍵 (0600)
 │   ├── secrets/<secret-id>         # ノード所有の秘密値 (0600)
 │   └── worktrees/<project>/<branch>/  # 固定の Worktree 作成先
 └── hub/
@@ -141,31 +147,31 @@ Linux では XDG にログ用のクラスがないため、`<logs>` は `<state>
 <cache>/node/registry.json  # ACP Registry キャッシュ
 ```
 
-| ファイル / ディレクトリ               | 用途                                                                           | 所有者・設定方法                                                                                  |
-| :------------------------------------ | :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
-| `node.toml` / `hub.toml`              | 待受アドレス、ログ、`allowed_hosts` など起動時だけ必要な設定                   | 手動編集 + 再起動                                                                                 |
-| `<data>/<role>/auth_token`            | Web UI / CLI が **そのロールの** API にログインするための Web アクセストークン | 初回起動時に自動生成。`fxg node access-token show`（ノード）/ `fxg hub access-token show`（ハブ） |
-| `<data>/node/node_token`              | ノードが hub に接続するための **ノードペアリングトークン**                     | `fxg hub pairing-token issue` → Web UI / `fxg node pair`                                          |
-| `<data>/<role>/<role>.db`             | 実行時設定、セッション、監査ログ、プロジェクト投影                             | Client API / Web UI                                                                               |
-| `<state>/<role>/<role>.addr`          | 起動中プロセスの実際の待受アドレス                                             | 実行時のみ。削除しても再生成される                                                                |
-| `<data>/<role>/vapid.json`            | Web Push の VAPID 鍵ペア                                                       | 各ロールが初回起動時に生成                                                                        |
-| `<data>/<role>/secrets/<id>`          | エージェント・Git などの秘密値（書き込み専用、`0600`）                         | Secret API                                                                                        |
-| `<data>/node/worktrees/`              | fxg が作成した Git Worktree                                                    | `fxg session new -w` / `fork -w`                                                                  |
-| `<cache>/node/`                       | ACP Registry のキャッシュ                                                      | 自動                                                                                              |
-| `<logs>/<role>/<role>.log.YYYY-MM-DD` | プロセスのログ（日次ローテーション、7世代保持）                                | 自動                                                                                              |
+| ファイル / ディレクトリ               | 用途                                                                               | 所有者・設定方法                                                                                                   |
+| :------------------------------------ | :--------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| `node.toml` / `hub.toml`              | 待受アドレス、ログ、（ハブのみ `allowed_hosts` / `allowed_origins`）など起動時設定 | 手動編集 + 再起動                                                                                                  |
+| `<data>/<role>/auth_token`            | Web UI / CLI が **そのロールの** API にログインするための Web アクセストークン     | 初回起動時に自動生成。ハブは `fxg hub access-token show` で表示（ノードは制御 API 用のため表示コマンドを持たない） |
+| `<data>/node/node_token`              | ノードが hub に接続するための **ノードペアリングトークン**                         | `fxg hub pairing-token issue` → Web UI / `fxg node pair`                                                           |
+| `<data>/<role>/<role>.db`             | 実行時設定、セッション、監査ログ、プロジェクト投影                                 | ハブの Client API / Web UI（ノードは RPC 経由）                                                                    |
+| `<state>/<role>/<role>.addr`          | 起動中プロセスの実際の待受アドレス                                                 | 実行時のみ。削除しても再生成される                                                                                 |
+| `<data>/hub/vapid.json`               | Web Push の VAPID 鍵ペア                                                           | ハブが初回起動時に生成（ノードは持たない）                                                                         |
+| `<data>/<role>/secrets/<id>`          | エージェント・Git などの秘密値（書き込み専用、`0600`）                             | Secret API                                                                                                         |
+| `<data>/node/worktrees/`              | fxg が作成した Git Worktree                                                        | Web UI の Worktree 付きセッション作成                                                                              |
+| `<cache>/node/`                       | ACP Registry のキャッシュ                                                          | 自動                                                                                                               |
+| `<logs>/<role>/<role>.log.YYYY-MM-DD` | プロセスのログ（日次ローテーション、7世代保持）                                    | 自動                                                                                                               |
 
 ### 2.1.1 どのトークンを使うか
 
 「token」は用途ごとに名前を分けています。接続できないときは、まずこの表で
 どのトークンが必要かを確認してください。
 
-| 呼び名                       | ファイル / 環境変数          | 何のため                                                            | 入手・設定方法                                                                                                                        |
-| :--------------------------- | :--------------------------- | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------ |
-| **Web アクセストークン**     | `<data>/<role>/auth_token`   | ブラウザや CLI が **そのロールの** hub / node の API にログインする | 自動生成。`fxg node access-token show` / `fxg hub access-token show`（それぞれのホスト上）                                            |
-| **ノードペアリングトークン** | `<data>/node/node_token`     | **ノードを hub に登録する**（hub ⇔ node 間）                        | hub で `fxg hub pairing-token issue <node-id>` → ノードの Web UI（設定 > ハブ接続）または `fxg node pair --hub <URL> --token <TOKEN>` |
-| その他の秘密                 | `<data>/<role>/secrets/<id>` | エージェントの API キー、Git 認証など                               | Secret API（値は書き込み専用）                                                                                                        |
+| 呼び名                       | ファイル / 環境変数          | 何のため                                                            | 入手・設定方法                                                                                                     |
+| :--------------------------- | :--------------------------- | :------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------- |
+| **Web アクセストークン**     | `<data>/<role>/auth_token`   | ブラウザや CLI が **そのロールの** hub / node の API にログインする | 自動生成。ハブは `fxg hub access-token show`。ノードの制御 API は `fxg node pair` / `status` / `stop` が内部で使う |
+| **ノードペアリングトークン** | `<data>/node/node_token`     | **ノードを hub に登録する**（hub ⇔ node 間）                        | hub で `fxg hub pairing-token issue <node-id>` → `fxg node pair --hub <URL> --token <TOKEN>`                       |
+| その他の秘密                 | `<data>/<role>/secrets/<id>` | エージェントの API キー、Git 認証など                               | Secret API（値は書き込み専用）                                                                                     |
 
-- Web アクセストークンはブラウザの Cookie (`fxg_session_node` / `fxg_session_hub`)
+- Web アクセストークンはハブのブラウザ Cookie (`fxg_session_hub`)
   にも使われます。
   ノードとハブでファイルが分かれるため、片方のトークンでもう片方には
   ログインできません。
@@ -174,8 +180,8 @@ Linux では XDG にログ用のクラスがないため、`<logs>` は `<state>
 - ペアリングはノードが所有します。接続先は `node.db` (`node_pairing`)、トークンは
   `<data>/node/node_token` (`0600`) に保存し、`node.toml` は
   書き換えません。
-- Web UI の **設定 > ハブ接続** から設定・接続テスト・解除ができます。変更は
-  ノード API 経由で即時反映され、`fxg node restart` は不要です。
+- `fxg node pair` / `unpair` や Web UI（**設定 > ノード > ペアリング**）から
+  変更・解除でき、ノード制御 API 経由で即時反映されるため `fxg node restart` は不要です。
 
 ### 2.2 `node.toml` / `hub.toml` スキーマ（起動設定のみ）
 
@@ -183,9 +189,6 @@ Linux では XDG にログ用のクラスがないため、`<logs>` は `<state>
 # <config>/node.toml
 node_id = "home-win"
 listen_addr = "127.0.0.1:7860"
-# ループバック以外のホスト名（リバースプロキシ / node 単体運用）で公開する場合のみ
-allowed_hosts = ["home-win.tailnet-xxxx.ts.net"]
-allowed_origins = ["https://home-win.tailnet-xxxx.ts.net"]
 
 [log]
 level = "info"
@@ -207,34 +210,35 @@ format = "text"
 no_color = false
 ```
 
-`node.name` / `project_scan_dirs` / `tray` / `vapid_subject`、
-`[agents]`、ハブ接続先は `node.db` で、`[provisioners]` とハブ用 `vapid_subject` は
-`hub.db` で管理します。`node.toml` / `hub.toml` は起動設定のみを持ち、未知のキーを拒否するため、
-タイポが残っている場合は起動時に解析エラーになります。
+`node.name` / `project_scan_dirs`、`[agents]`、ハブ接続先は `node.db` で、
+`[provisioners]` とハブ用 `vapid_subject` は `hub.db` で管理します。`node.toml` /
+`hub.toml` は起動設定のみを持ち、未知のキーを拒否するため、タイポが残っている
+場合は起動時に解析エラーになります。
 Git 認証は Provisioner の `env_secrets` で注入します。Web UI の設定カタログは
 現在値と出所 (`node.toml` / `hub.toml` / `env` / `cli` / `default`) を
 読み取り専用で表示します。
 
-`allowed_hosts` / `allowed_origins` は、Host ヘッダ検証（DNS Rebinding 対策）と
-WebSocket の `Origin` 検証（CSWSH 対策）の許可リストです（ハブは `hub.toml`、
-ノードは `node.toml`）。いずれも**完全一致**で判定し、既定は空（ループバック /
-同一オリジンのみ許可）です。ブラウザは既定ポート以外ではポート番号を付ける
-ため、`:8443` のような非標準ポートで公開する場合はポート込みで記載してください。
-`allowed_origins` は `https://host` 形式（スキーム必須）です。これらは起動時に
-読み込まれ、変更にはプロセス再起動が必要です（Web UI は読み取り専用）。
+`allowed_hosts` / `allowed_origins` はハブ専用の許可リスト（`hub.toml`）で、
+Host ヘッダ検証（DNS Rebinding 対策）と WebSocket の `Origin` 検証（CSWSH 対策）に
+使います。いずれも**完全一致**で判定し、既定は空（ループバック / 同一オリジンのみ
+許可）です。ノードの制御 API は loopback 専用の Host 検証のみを行い、
+`allowed_hosts` / `allowed_origins` は持ちません。ブラウザは既定ポート以外では
+ポート番号を付けるため、`:8443` のような非標準ポートで公開する場合はポート込みで
+記載してください。`allowed_origins` は `https://host` 形式（スキーム必須）です。
+これらは起動時に読み込まれ、変更にはプロセス再起動が必要です（Web UI は読み取り専用）。
 
 `node.toml` の `listen_addr` の既定は `127.0.0.1:7860` です。7860 が使用中で
 明示指定がない場合は ephemeral port にフォールバックし、実際のアドレスは
-`<state>/node/node.addr` に記録されます。CLI・`fxg node web`・
-ブラウザのローカル直結はこのファイルを優先します。ワイルドカード
-（`0.0.0.0` / `[::]`）で bind した場合、CLI と `fxg node web` は `127.0.0.1` に
-読み替えて接続します。
+`<state>/node/node.addr` に記録されます。CLI（`fxg node status|pair|unpair|stop`）
+はこのファイルを優先します。ワイルドカード（`0.0.0.0` / `[::]`）で bind した
+場合、CLI は `127.0.0.1` に読み替えて接続します。このリスナーは制御 API
+（`healthz` / `info` / `pairing` / `shutdown`）専用で、Web UI やセッション API は
+提供しません。
 
 ### 2.3 Worktree と 一時VM環境
 
 - Worktree の作成先は `<data>/node/worktrees/{project}/{branch}` に固定です。
-  Worktree の作成は Web UI、または `fxg session new <agent> -w <branch> [--base <branch>]`
-  / `fxg session fork <id> -w <branch>` から行います。
+  Worktree の作成・削除・prune はハブ Web UI から行います。
 - 一時VMの環境構築・ツールセットアップは、コンテナイメージやVMテンプレート、またはプロビジョナーのコマンド定義で外部管理されます。`fxg` 自身はスクリプト合成やツール自動検出を行わず、`fxg internal stdio` は与えられたワークスペース上でプロトコル通信に専念します。
 
 ### 2.4 環境変数を使ってよい範囲

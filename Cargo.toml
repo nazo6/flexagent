@@ -10,13 +10,13 @@ repository = "https://github.com/nazo6/flexagent"
 
 [workspace.dependencies]
 fxg-agent = { path = "crates/fxg-agent" }
-fxg-api = { path = "crates/fxg-api" }
 fxg-db = { path = "crates/fxg-db" }
 fxg-hub = { path = "crates/fxg-hub" }
 fxg-node = { path = "crates/fxg-node" }
 # 内部クレート (パス依存)
 fxg-protocol = { path = "crates/fxg-protocol" }
 fxg-pty = { path = "crates/fxg-pty" }
+fxg-runtime = { path = "crates/fxg-runtime" }
 fxg-ui-assets = { path = "crates/fxg-ui-assets" }
 
 # 外部クレート (バージョンは cargo add / cargo outdated で解決する。手書きしない)
@@ -78,13 +78,11 @@ win32job = "2.0.3"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-# The "do not discard errors" lints (`let_underscore_must_use` /
-# `map_err_ignore` / `disallowed_methods`) are enforced by the dedicated
-# `mise run lint:errors` task for migrated crates (`fxg-protocol` / `fxg-db`
-# first). Expand the package list as each crate is audited.
-# `disallowed_methods` is part of `clippy::all` in recent toolchains, so it must
-# stay `allow` here and be enabled explicitly by `lint:errors`.
-disallowed_methods = "allow"
+disallowed_methods = "warn"
+disallowed_types = "warn"
+let_underscore_must_use = "warn"
+map_err_ignore = "warn"
+wildcard_enum_match_arm = "warn"
 
 # Debug builds used to embed full DWARF for every dependency: the `fxg` binary
 # reached ~577 MB (`target/debug` ~8.8 GB). Keep line tables for the workspace so

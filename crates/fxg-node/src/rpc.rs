@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use fxg_api::ClientApiBackend as _;
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{
     AgentManagementSnapshot, ProjectLinkResponse, ProjectScanResponse, ProjectUnlinkResponse,
@@ -408,8 +407,7 @@ async fn execute_inner(
         } => {
             let snapshot = state
                 .agent_mcp_action(state.node_id(), &agent_id, &name, action)
-                .await
-                .map_err(|err| NodeError::Agent(err.message.into()))?;
+                .await?;
             state
                 .record_audit(
                     fxg_db::audit::actions::AGENT_MANAGE,
@@ -434,8 +432,7 @@ async fn execute_inner(
         } => {
             let snapshot = state
                 .agent_mcp_upsert(state.node_id(), &agent_id, &name, definition)
-                .await
-                .map_err(|err| NodeError::Agent(err.message.into()))?;
+                .await?;
             state
                 .record_audit(
                     fxg_db::audit::actions::AGENT_MANAGE,
@@ -455,8 +452,7 @@ async fn execute_inner(
         NodeRpcRequest::AgentMcpRemove { agent_id, name } => {
             let snapshot = state
                 .agent_mcp_remove(state.node_id(), &agent_id, &name)
-                .await
-                .map_err(|err| NodeError::Agent(err.message.into()))?;
+                .await?;
             state
                 .record_audit(
                     fxg_db::audit::actions::AGENT_MANAGE,
@@ -474,10 +470,7 @@ async fn execute_inner(
             })
         }
         NodeRpcRequest::Diagnostics => {
-            let diagnostics = state
-                .diagnostics_response()
-                .await
-                .map_err(|err| NodeError::Internal(err.message.into()))?;
+            let diagnostics = state.diagnostics_response().await?;
             Ok(NodeRpcResponse::Diagnostics {
                 diagnostics: Box::new(diagnostics),
             })
@@ -660,15 +653,6 @@ async fn execute_inner(
                 )
                 .await;
             Ok(NodeRpcResponse::Renamed { title })
-        }
-        NodeRpcRequest::ArchiveSession {
-            session_id,
-            archived,
-        } => {
-            let archived_at = state
-                .set_session_archived(request_id, session_id.as_str(), archived, source)
-                .await?;
-            Ok(NodeRpcResponse::Archive { archived_at })
         }
         NodeRpcRequest::DeleteSession { session_id } => {
             state

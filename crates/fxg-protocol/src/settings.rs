@@ -174,12 +174,8 @@ pub struct NodeBootstrapView {
     pub data_dir: SourcedValue<String>,
     /// Node ID
     pub node_id: SourcedValue<String>,
-    /// Local HTTP/WS bind address
+    /// Local HTTP bind address (loopback control API)
     pub listen_addr: SourcedValue<String>,
-    /// Extra allowed `Host` values (DNS rebinding defense)
-    pub allowed_hosts: SourcedValue<Vec<String>>,
-    /// Extra allowed WebSocket `Origin` values (CSWSH defense)
-    pub allowed_origins: SourcedValue<Vec<String>>,
     /// Log level
     pub log_level: SourcedValue<String>,
     /// Log file destination (empty when disabled)
@@ -220,10 +216,6 @@ pub struct NodeSettings {
     pub name: String,
     /// Directories scanned by `fxg project scan` when no directory is given
     pub project_scan_dirs: Vec<String>,
-    /// Tray residency on start-up (`None` = default: disabled)
-    pub tray: Option<bool>,
-    /// Web Push contact claim (`mailto:` / `https:`) for standalone node Web Push
-    pub vapid_subject: Option<String>,
     /// Optimistic-lock revision
     pub revision: u64,
     /// Last update time (Unix epoch ms)
@@ -238,10 +230,6 @@ pub struct UpdateNodeSettingsRequest {
     pub name: String,
     /// Default project scan directories
     pub project_scan_dirs: Vec<String>,
-    /// Tray residency
-    pub tray: Option<bool>,
-    /// Web Push contact claim (`mailto:` / `https:`)
-    pub vapid_subject: Option<String>,
     /// Revision the client observed (`REVISION_MISMATCH` on conflict)
     pub expected_revision: u64,
 }
@@ -706,37 +694,37 @@ mod tests {
 
     #[test]
     fn sourced_list_attributes_layers() {
-        let env = env_from(&[(env_keys::NODE_ALLOWED_HOSTS, "a.test, b.test")]);
+        let env = env_from(&[(env_keys::HUB_ALLOWED_HOSTS, "a.test, b.test")]);
         let value = sourced_list(
             &env,
             vec!["a.test".to_owned(), "b.test".to_owned()],
-            env_keys::NODE_ALLOWED_HOSTS,
+            env_keys::HUB_ALLOWED_HOSTS,
             &["a.test".to_owned(), "b.test".to_owned()],
-            "node.allowed_hosts",
+            "hub.allowed_hosts",
         );
         assert_eq!(value.source, ConfigSource::Env);
         assert_eq!(
             value.source_detail.as_deref(),
-            Some(env_keys::NODE_ALLOWED_HOSTS)
+            Some(env_keys::HUB_ALLOWED_HOSTS)
         );
 
         let env = env_from(&[]);
         let value = sourced_list(
             &env,
             vec!["a.test".to_owned()],
-            env_keys::NODE_ALLOWED_HOSTS,
+            env_keys::HUB_ALLOWED_HOSTS,
             &["a.test".to_owned()],
-            "node.allowed_hosts",
+            "hub.allowed_hosts",
         );
         assert_eq!(value.source, ConfigSource::ConfigFile);
-        assert_eq!(value.source_detail.as_deref(), Some("node.allowed_hosts"));
+        assert_eq!(value.source_detail.as_deref(), Some("hub.allowed_hosts"));
 
         let value = sourced_list(
             &env,
             Vec::new(),
-            env_keys::NODE_ALLOWED_HOSTS,
+            env_keys::HUB_ALLOWED_HOSTS,
             &[],
-            "node.allowed_hosts",
+            "hub.allowed_hosts",
         );
         assert_eq!(value.source, ConfigSource::Default);
         assert!(value.value.is_empty());

@@ -294,11 +294,6 @@ impl MockAgent {
             .clone()
     }
 
-    /// List of applied mode changes.
-    pub(crate) fn modes(&self) -> Vec<String> {
-        self.inner.modes.lock().expect("modes").clone()
-    }
-
     /// Driver factory passed to `SessionManager`.
     pub(crate) fn factory(&self) -> DriverFactory {
         let agent = self.clone();

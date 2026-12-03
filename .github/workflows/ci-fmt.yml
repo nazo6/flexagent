@@ -32,5 +32,5 @@ jobs:
       - uses: actions/checkout@v5
       - uses: jdx/mise-action@v3
       # oxfmt is a devDependency of `ui` (formatting `.svelte` needs `ui/node_modules/svelte`).
-      - run: mise run ui:install
+      - run: pnpm --dir ui install --frozen-lockfile
       - run: mise run fmt:check

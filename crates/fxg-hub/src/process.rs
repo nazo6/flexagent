@@ -1,8 +1,7 @@
 //! `fxg hub start`: startup entry point for the hub.
 //!
 //! Router layout:
-//! - Client REST / Client WS / PTY WS (the shared router from `fxg-api`, using the
-//!   same paths as the local node)
+//! - Client REST / Client WS / PTY WS (`crate::api::client_router`)
 //! - Node Hub (`/api/v1/node/ws`, authenticated with node pairing tokens)
 
 use std::net::SocketAddr;
@@ -13,9 +12,10 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use fxg_api::shutdown::{await_shutdown_task, spawn_ctrl_c_handler};
-use fxg_api::{ClientApiOptions, client_router};
+use fxg_runtime::AddressFile;
+use fxg_runtime::shutdown::{await_shutdown_task, spawn_ctrl_c_handler};
 
+use crate::api::{ClientApiOptions, client_router};
 use crate::error::HubError;
 use crate::hub;
 use crate::state::{HubOptions, HubState};
@@ -26,7 +26,7 @@ pub struct Hub {
     listen_addr: SocketAddr,
     shutdown_tx: watch::Sender<bool>,
     task: JoinHandle<()>,
-    addr: Option<fxg_api::addr::AddressFile>,
+    addr: Option<AddressFile>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -52,7 +52,7 @@ impl Hub {
         // Publish the bound address so `fxg hub status` / `stop` / `web hub`
         // can reach a hub started with a CLI `--listen` / `--port` override.
         let addr_path = state.options().paths.addr_path();
-        let addr = match fxg_api::addr::AddressFile::publish(&addr_path, &bound.to_string()) {
+        let addr = match AddressFile::publish(&addr_path, &bound.to_string()) {
             Ok(addr) => Some(addr),
             Err(err) => {
                 tracing::warn!(
@@ -66,7 +66,7 @@ impl Hub {
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         state.set_shutdown_sender(shutdown_tx.clone());
 
-        // Client API (shared router, identical to the node)
+        // Client API
         let client = client_router(
             state.clone(),
             ClientApiOptions {

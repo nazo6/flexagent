@@ -13,7 +13,7 @@
 //! - On idle timeout / when all sessions end, sends `DrainAndShutdown` and discards the child
 //!   process (VM/container) after `DrainComplete`
 
-use fxg_api::{ApiError, ClientEvent};
+use crate::api::{ApiError, ClientEvent};
 use fxg_protocol::paths::Paths;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use fxg_protocol::client_api::ProvisionerTestResponse;
 use fxg_protocol::common::{NodeLifecycleStatus, NodeProjectReport, PromptInput, SessionStatus};
-use fxg_protocol::node_hub::{HubToNodeMsg, NodeToHubMsg};
+use fxg_protocol::node_hub::{HubToNodeMsg, NodeToHubMsg, PROTOCOL_VERSION};
 use fxg_protocol::settings::ProvisionerDefinition;
 use fxg_protocol::util::uuid_v7;
 use fxg_protocol::{CommandId, NodeId};
@@ -672,6 +672,29 @@ async fn spawn_child(state: &HubState, request: SpawnRequest) -> Result<SpawnHan
                             }
                         };
                         if let NodeToHubMsg::NodeHello {
+                            protocol_version, ..
+                        } = &message
+                        {
+                            // The stdio transport bypasses the WS handshake, so
+                            // validate the version here before attaching: an old
+                            // ephemeral node must fail loudly, not half-work.
+                            if *protocol_version != PROTOCOL_VERSION {
+                                tracing::error!(
+                                    node_id = pump_node_id,
+                                    node_protocol_version = *protocol_version,
+                                    hub_protocol_version = PROTOCOL_VERSION,
+                                    "ephemeral node protocol version mismatch; stopping it"
+                                );
+                                if let Err(err) = child.start_kill() {
+                                    tracing::warn!(
+                                        node_id = pump_node_id,
+                                        "failed to stop the mismatched node: {err}"
+                                    );
+                                }
+                                break;
+                            }
+                        }
+                        if let NodeToHubMsg::NodeHello {
                             node_id: hello_node_id,
                             projects,
                             ..
@@ -984,7 +1007,7 @@ async fn record_provisioning_lifecycle(
     drained: bool,
 ) {
     let session_id = state.provisioners().session_id(node_id);
-    let client = fxg_api::ClientInfo {
+    let client = crate::api::ClientInfo {
         ip: "hub".to_owned(),
         user_agent: None,
         auth_subject: "system:provisioner".to_owned(),

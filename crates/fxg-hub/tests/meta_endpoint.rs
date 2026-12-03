@@ -1,8 +1,5 @@
-//! Tests for `GET /api/v1/meta` (unauthenticated metadata).
-//!
-//! `meta` must return `role` without a token so an unauthenticated Web UI can show the token
-//! input dialog, while Host validation still applies. Other APIs must still return
-//! `401 Unauthorized` when unauthenticated.
+//! Tests for unauthenticated health probes, auth enforcement, token rotation,
+//! and hub diagnostics.
 
 #![allow(
     clippy::disallowed_types,
@@ -28,36 +25,47 @@ async fn start_hub() -> (tempfile::TempDir, Hub) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn meta_is_available_without_token() {
+async fn healthz_is_available_without_token_and_meta_is_gone() {
     let (_home, server) = start_hub().await;
     let http = reqwest::Client::new();
 
     let response = http
+        .get(format!("http://{}/healthz", server.listen_addr()))
+        .send()
+        .await
+        .expect("healthz");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+
+    let token = auth_token(&_home);
+    let meta = http
         .get(format!("http://{}/api/v1/meta", server.listen_addr()))
+        .bearer_auth(&token)
         .send()
         .await
         .expect("meta");
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
-    let body: serde_json::Value = response.json().await.expect("json");
-    assert_eq!(body["role"], "hub");
-    assert_eq!(
-        body.as_object().expect("object").len(),
-        1,
-        "returns role only"
+    assert_eq!(meta.status(), reqwest::StatusCode::OK);
+    // Non-API fallback serves the SPA (HTML), not JSON metadata.
+    let content_type = meta
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .map_or("", |v| v.to_str().expect("content-type header is UTF-8"));
+    assert!(
+        !content_type.contains("application/json"),
+        "removed /api/v1/meta must not return JSON: {content_type}"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn meta_still_validates_host_header() {
+async fn healthz_still_validates_host_header() {
     let (_home, server) = start_hub().await;
     let http = reqwest::Client::new();
 
     let response = http
-        .get(format!("http://{}/api/v1/meta", server.listen_addr()))
+        .get(format!("http://{}/healthz", server.listen_addr()))
         .header(reqwest::header::HOST, "evil.example:8080")
         .send()
         .await
-        .expect("meta");
+        .expect("healthz");
     assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
 }
 

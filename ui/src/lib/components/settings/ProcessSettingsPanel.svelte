@@ -4,14 +4,13 @@
   import SettingsCatalog from "#lib/components/settings/SettingsCatalog.svelte";
   import { Card } from "#lib/components/ui/card/index.ts";
   import { m } from "#lib/paraglide/messages.js";
-  import { sync } from "#lib/stores/app.svelte.ts";
   import OctagonXIcon from "@lucide/svelte/icons/octagon-x";
 
-  /** Target node (`""` = the endpoint itself, i.e. the hub's own process). */
+  /** Target node (`""` = the hub's own process). */
   let { nodeId = "" }: { nodeId?: string } = $props();
 
   // The kill switch is a hub-wide action; hide it under a specific node's tab.
-  const showKillSwitch = $derived(!(sync.connection.role === "hub" && nodeId !== ""));
+  const showKillSwitch = $derived(nodeId === "");
 </script>
 
 <SettingsCatalog section="bootstrap" {nodeId} />

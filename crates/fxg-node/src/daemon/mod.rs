@@ -1,14 +1,20 @@
 //! Node daemon (`fxg node start`).
 //!
-//! Design: `docs/01-architecture-and-sync.md` §1, §7; `docs/03-protocol-and-api.md` §3, §4.
+//! Design: `docs/01-architecture-and-sync.md` §1, §7;
+//! `docs/03-protocol-and-api.md` §2, §4;
+//! `docs/proposals/2026-11-30-hub-only-client-surface.md`.
 //!
-//! - **Local HTTP/WS server** (strictly bound to `127.0.0.1:7860`):
-//!   serves the client API (REST + Client WS) ([`http`])
-//! - **Authentication**: Bearer / Cookie authentication via `<data>/node/auth_token` ([`auth`])
+//! - **Outbound sync worker**: pushes Outbox events to the hub over a WS
+//!   ([`crate::sync`]). The node never listens for product traffic.
+//! - **Control API** (strictly bound to `127.0.0.1`): liveness, version, the hub
+//!   link, the Outbox backlog, pairing and graceful shutdown ([`control`]).
+//!   `fxg node status` / `pair` / `unpair` / `stop` use it.
+//! - **Session runtime**: agent sessions, PTY and git/worktree operations, all
+//!   driven by hub commands and Node RPC.
 
-mod api;
-mod auth;
-mod http;
+mod control;
+#[cfg(test)]
+mod control_tests;
 mod ops;
 mod pairing;
 mod stdio;
@@ -17,31 +23,24 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
 use fxg_agent::AgentCatalog;
-use fxg_api::ClientEvent;
-use fxg_api::push::{PushService, RunningTurns};
 use fxg_db::Db;
 use fxg_protocol::client_api::{HubLinkState, HubLinkStatus};
 use fxg_protocol::paths::{Paths, Role};
 use fxg_protocol::settings::{AgentSettings, NodeSettings};
 use fxg_protocol::util::now_ms;
 use fxg_pty::PtySessionManager;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::watch;
 
 use crate::error::NodeError;
 use crate::session::SessionEventBus;
 use crate::session_manager::{DriverFactory, SessionManager};
 
-/// Saves a token file with owner-only permissions (`0600` where supported).
-pub use auth::save as save_token_file;
-pub use auth::{generate_token, token_matches};
-pub use ops::{AuditSource, WorktreeAddOutcome};
+pub use ops::AuditSource;
+pub use ops::WorktreeAddOutcome;
 pub use stdio::{StdioConfig, run_stdio};
 
 /// The `fxg` version (this crate's Cargo package version = workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Broadcast buffer for events delivered to Client WS.
-const CLIENT_EVENT_CAPACITY: usize = 2048;
 
 /// Node daemon startup configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +49,7 @@ pub struct DaemonConfig {
     pub node_id: String,
     /// Display name
     pub node_name: String,
-    /// Bind address of the local HTTP/WS server (default `127.0.0.1:7860`)
+    /// Bind address of the loopback control API (default `127.0.0.1:7860`)
     pub listen_addr: String,
     /// Whether `listen_addr` came from an explicit configuration (`--listen` /
     /// `[node] listen_addr` / `FXG_NODE_LISTEN_ADDR`).
@@ -58,10 +57,6 @@ pub struct DaemonConfig {
     /// When false and the default port is already in use, the daemon falls back
     /// to an ephemeral loopback port.
     pub listen_addr_explicit: bool,
-    /// Hosts allowed in addition to the loopback family (`[node] allowed_hosts`)
-    pub allowed_hosts: Vec<String>,
-    /// Origins allowed in addition to the same origin (`[node] allowed_origins`)
-    pub allowed_origins: Vec<String>,
     /// Whether this is an ephemeral VM / sandbox node (`--ephemeral`; reflected in
     /// NodeHello and the `nodes` row)
     pub ephemeral: bool,
@@ -79,8 +74,6 @@ impl DaemonConfig {
             node_name: node_name.into(),
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
-            allowed_hosts: Vec::new(),
-            allowed_origins: Vec::new(),
             ephemeral: false,
             paths,
             log: fxg_protocol::config::LogConfig::default(),
@@ -94,8 +87,6 @@ impl DaemonConfig {
             node_name: hostname(),
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
-            allowed_hosts: Vec::new(),
-            allowed_origins: Vec::new(),
             ephemeral: false,
             paths: Paths::resolve(env, Role::Node),
             log: fxg_protocol::config::LogConfig::default(),
@@ -128,7 +119,7 @@ async fn reconcile_stale_sessions(bus: &SessionEventBus) -> Result<(), NodeError
     let filter = SessionFilter {
         statuses: DaemonState::active_statuses(),
         // Align even archived sessions to stopped if they are active (leave no ghosts)
-        include_archived: true,
+        archive_state: fxg_protocol::common::ArchiveState::All,
         ..SessionFilter::default()
     };
     for session_id in bus.db().list_session_ids(&filter).await? {
@@ -210,20 +201,14 @@ struct Inner {
     agent_settings: RwLock<AgentSettings>,
     token: RwLock<String>,
     started_at: i64,
-    /// Normalized events delivered to Client WS (forwarded from the bus)
-    client_events: broadcast::Sender<ClientEvent>,
-    /// VAPID Web Push sender for standalone / direct-node subscriptions
-    push: PushService,
-    /// Tracks turns observed as `Running` for turn-finished Web Push notifications
-    running_turns: RunningTurns,
     /// PTY attachments held by the current hub connection (`pty_id` -> clients).
     ///
     /// The hub cannot send a detach when its link drops, so the node resets these
     /// counts when the connection ends.
     hub_pty_attachments: std::sync::Mutex<std::collections::HashMap<String, usize>>,
-    /// Node ⇔ hub link state (outbox sync worker; `watch` also feeds Client WS)
+    /// Node ⇔ hub link state (updated by the outbox sync worker).
     hub_link: watch::Sender<HubLinkStatus>,
-    /// Connection target of the outbox sync worker (`None` = standalone)
+    /// Connection target of the outbox sync worker (`None` = unpaired)
     hub_target: watch::Sender<Option<crate::sync::HubTarget>>,
     /// Whether the last `NodeHello` hit the session reporting limit
     sessions_truncated: std::sync::atomic::AtomicBool,
@@ -231,8 +216,8 @@ struct Inner {
     hello_refresh: tokio::sync::Notify,
 
     /// Process-local delivery counters exposed by diagnostics
-    diagnostics_counters: std::sync::Arc<fxg_api::DiagnosticsCounters>,
-    /// Shutdown sender used by `POST /api/v1/system/shutdown` (set at startup)
+    diagnostics_counters: std::sync::Arc<fxg_runtime::DiagnosticsCounters>,
+    /// Shutdown sender used by `POST /api/v1/control/shutdown` (set at startup)
     shutdown_tx: std::sync::OnceLock<watch::Sender<bool>>,
 }
 
@@ -260,7 +245,7 @@ impl DaemonState {
         );
     }
 
-    /// Requests a graceful node shutdown (`POST /api/v1/system/shutdown` / `fxg node stop`).
+    /// Requests a graceful node shutdown (`POST /api/v1/control/shutdown` / `fxg node stop`).
     pub(crate) fn request_shutdown(&self) {
         if let Some(sender) = self.inner.shutdown_tx.get() {
             fxg_protocol::discard_with!(sender.send(true), "request node shutdown from the API");
@@ -304,7 +289,8 @@ impl DaemonState {
             config.node_name = hostname();
         }
 
-        let token = auth::load_or_create(&paths.auth_token_path())?;
+        let token = fxg_runtime::auth::load_or_create_token(&paths.auth_token_path())
+            .map_err(|err| NodeError::io(paths.auth_token_path(), err))?;
         let bus = SessionEventBus::new(db.clone());
         // Reconcile the state of sessions lost when the previous daemon exited
         reconcile_stale_sessions(&bus).await?;
@@ -312,10 +298,6 @@ impl DaemonState {
         // Runtime settings are owned by `node.db`; `node.toml` only bootstraps the process.
         let node_settings = db.ensure_node_settings(&config.node_name).await?;
         config.node_name = node_settings.name.clone();
-        let push = PushService::load_or_create(&paths)
-            .map_err(|err| NodeError::InvalidState(format!("web push init failed: {err}")))?;
-        push.set_subject(node_settings.vapid_subject.as_deref());
-        let running_turns = RunningTurns::default();
         let agent_settings = db.ensure_agent_settings().await?;
         let catalog = AgentCatalog::new(paths.clone(), &agent_settings, db.custom_agents().await?);
         let sessions = match driver_factory {
@@ -337,7 +319,6 @@ impl DaemonState {
             None => HubLinkStatus::standalone(),
         };
 
-        let (client_events, _) = broadcast::channel(CLIENT_EVENT_CAPACITY);
         let state = Self {
             inner: Arc::new(Inner {
                 db,
@@ -350,64 +331,15 @@ impl DaemonState {
                 agent_settings: RwLock::new(agent_settings),
                 token: RwLock::new(token),
                 started_at: now_ms(),
-                client_events,
-                push,
-                running_turns,
                 hub_pty_attachments: std::sync::Mutex::new(std::collections::HashMap::new()),
                 hub_link: watch::channel(initial_hub_link).0,
                 hub_target: watch::channel(None).0,
                 sessions_truncated: std::sync::atomic::AtomicBool::new(false),
                 hello_refresh: tokio::sync::Notify::new(),
-                diagnostics_counters: std::sync::Arc::new(fxg_api::DiagnosticsCounters::new()),
+                diagnostics_counters: std::sync::Arc::new(fxg_runtime::DiagnosticsCounters::new()),
                 shutdown_tx: std::sync::OnceLock::new(),
             }),
         };
-
-        // Forward session event bus events to the events delivered to Client WS
-        // (bus Lagged is recovered by the Client WS loop replaying from the cursor)
-        let mut bus_rx = state.inner.bus.subscribe();
-        let client_tx = state.inner.client_events.clone();
-        let counters = state.diagnostics_counters_arc();
-        let push = state.inner.push.clone();
-        let push_db = state.inner.db.clone();
-        let running_turns = state.inner.running_turns.clone();
-        fxg_protocol::spawn_guarded!("local client event forwarder", async move {
-            loop {
-                match bus_rx.recv().await {
-                    Ok(crate::session::SessionBroadcast::Persisted { event, cursor }) => {
-                        fxg_api::push::dispatch_notifications(
-                            &push,
-                            &push_db,
-                            &running_turns,
-                            std::slice::from_ref(&event),
-                            false,
-                            Some(counters.clone()),
-                        );
-                        fxg_protocol::discard_with!(
-                            client_tx.send(ClientEvent::Persisted {
-                                event: Box::new(event),
-                                cursor,
-                            }),
-                            "broadcast an event to local clients"
-                        );
-                    }
-                    Ok(crate::session::SessionBroadcast::StreamDelta { session_id, delta }) => {
-                        fxg_protocol::discard_with!(
-                            client_tx.send(ClientEvent::StreamDelta { session_id, delta }),
-                            "broadcast an event to local clients"
-                        );
-                    }
-                    // Ephemeral events (keystrokes etc.) are delivered over the PTY WS
-                    Ok(crate::session::SessionBroadcast::Ephemeral(_)) => {}
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        counters.add(fxg_api::CounterKind::DroppedEvents, skipped);
-                        counters.incr(fxg_api::CounterKind::LaggedBroadcasts);
-                        tracing::debug!(skipped, "client event forwarder lagged");
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
 
         Ok(state)
     }
@@ -438,12 +370,12 @@ impl DaemonState {
     }
 
     /// Process-local delivery counters exposed by diagnostics.
-    pub fn diagnostics_counters(&self) -> &fxg_api::DiagnosticsCounters {
+    pub fn diagnostics_counters(&self) -> &fxg_runtime::DiagnosticsCounters {
         &self.inner.diagnostics_counters
     }
 
     /// Shared counter handle for spawned tasks.
-    pub fn diagnostics_counters_arc(&self) -> std::sync::Arc<fxg_api::DiagnosticsCounters> {
+    pub fn diagnostics_counters_arc(&self) -> std::sync::Arc<fxg_runtime::DiagnosticsCounters> {
         std::sync::Arc::clone(&self.inner.diagnostics_counters)
     }
 
@@ -486,9 +418,6 @@ impl DaemonState {
             .node_settings
             .write()
             .expect("node settings lock poisoned") = settings.clone();
-        self.inner
-            .push
-            .set_subject(settings.vapid_subject.as_deref());
         self.bump_state_revision().await?;
         Ok(settings)
     }
@@ -551,11 +480,6 @@ impl DaemonState {
         now_ms().saturating_sub(self.inner.started_at)
     }
 
-    /// VAPID Web Push sender.
-    pub(crate) fn push(&self) -> &PushService {
-        &self.inner.push
-    }
-
     /// Current node ⇔ hub link state.
     pub fn hub_link(&self) -> HubLinkStatus {
         self.inner.hub_link.borrow().clone()
@@ -571,7 +495,7 @@ impl DaemonState {
         self.inner.hub_link.send_replace(status);
     }
 
-    /// Current outbox sync target (`None` while standalone).
+    /// Current outbox sync target (`None` while unpaired).
     pub fn hub_target(&self) -> Option<crate::sync::HubTarget> {
         self.inner.hub_target.borrow().clone()
     }
@@ -615,22 +539,13 @@ impl DaemonState {
         &self.inner.config.node_id
     }
 
-    /// The current Web access token.
+    /// The current control API Bearer token.
     pub fn auth_token(&self) -> String {
         self.inner
             .token
             .read()
             .expect("auth token lock poisoned")
             .clone()
-    }
-
-    /// Regenerates the auth token and updates the file (`0600`) and the in-memory value.
-    pub fn rotate_auth_token(&self) -> Result<String, NodeError> {
-        let token = auth::generate_token();
-        auth::save(&self.inner.paths.auth_token_path(), &token)?;
-        *self.inner.token.write().expect("auth token lock poisoned") = token.clone();
-        tracing::info!("auth token rotated");
-        Ok(token)
     }
 
     /// Registers this node in the `nodes` table (upsert with online state).
@@ -783,7 +698,7 @@ impl DaemonState {
             .list_session_ids(&fxg_db::SessionFilter {
                 statuses: Self::active_statuses(),
                 // kill-all also stops archived active sessions
-                include_archived: true,
+                archive_state: fxg_protocol::common::ArchiveState::All,
                 ..fxg_db::SessionFilter::default()
             })
             .await?;
@@ -835,7 +750,7 @@ pub struct NodeDaemon {
     shutdown_tx: watch::Sender<bool>,
     http_task: tokio::task::JoinHandle<()>,
     sync_task: Option<tokio::task::JoinHandle<()>>,
-    addr: Option<fxg_api::addr::AddressFile>,
+    addr: Option<fxg_runtime::AddressFile>,
 }
 
 impl std::fmt::Debug for NodeDaemon {
@@ -919,7 +834,7 @@ impl NodeDaemon {
         // Publish the bound address so `fxg node web` / `session new` can open the
         // Web UI even when the node was started with a `--listen` override.
         let addr_path = state.paths().addr_path();
-        let addr = match fxg_api::addr::AddressFile::publish(&addr_path, &http_addr.to_string()) {
+        let addr = match fxg_runtime::AddressFile::publish(&addr_path, &http_addr.to_string()) {
             Ok(addr) => Some(addr),
             Err(err) => {
                 tracing::warn!(
@@ -930,16 +845,16 @@ impl NodeDaemon {
             }
         };
 
-        let http_state = state.clone();
-        let http_shutdown = shutdown_rx.clone();
+        let control_state = state.clone();
+        let control_shutdown = shutdown_rx.clone();
         let http_task = tokio::spawn(async move {
-            http::serve(http_state, listener, http_shutdown).await;
+            control::serve(control_state, listener, control_shutdown).await;
         });
 
         // Request shutdown on Ctrl-C
-        fxg_api::shutdown::spawn_ctrl_c_handler(shutdown_tx.clone());
+        fxg_runtime::shutdown::spawn_ctrl_c_handler(shutdown_tx.clone());
 
-        // Outbox sync worker (idle while standalone; reconnects when the pairing changes)
+        // Outbox sync worker (idle while unpaired; reconnects when the pairing changes)
         if let Err(err) = state.refresh_hub_target().await {
             tracing::warn!("failed to load the hub pairing; sync stays disabled: {err}");
         }
@@ -947,7 +862,7 @@ impl NodeDaemon {
 
         tracing::info!(
             node_id = state.config().node_id,
-            http = %http_addr,
+            control = %http_addr,
             "fxg node start started"
         );
 
@@ -966,7 +881,7 @@ impl NodeDaemon {
         &self.state
     }
 
-    /// Actual bound address of the local HTTP/WS server.
+    /// Actual bound address of the node control API.
     pub fn http_addr(&self) -> SocketAddr {
         self.http_addr
     }
@@ -1028,9 +943,9 @@ impl NodeDaemon {
         }
 
         let task_timeout = std::time::Duration::from_secs(3);
-        fxg_api::shutdown::await_shutdown_task("http", self.http_task, task_timeout).await;
+        fxg_runtime::shutdown::await_shutdown_task("http", self.http_task, task_timeout).await;
         if let Some(sync_task) = self.sync_task {
-            fxg_api::shutdown::await_shutdown_task("sync", sync_task, task_timeout).await;
+            fxg_runtime::shutdown::await_shutdown_task("sync", sync_task, task_timeout).await;
         }
         tracing::info!("fxg node start stopped");
     }
@@ -1341,7 +1256,7 @@ mod tests {
         // `fxg node restart` starts the replacement before the old process exits,
         // and the replacement can bind the same address.
         let replacement =
-            fxg_api::addr::AddressFile::publish(&addr_path, "127.0.0.1:7860").expect("publish");
+            fxg_runtime::AddressFile::publish(&addr_path, "127.0.0.1:7860").expect("publish");
 
         old.shutdown();
         old.wait().await;
@@ -1352,22 +1267,6 @@ mod tests {
         );
         assert!(replacement.withdraw().expect("withdraw replacement"));
         assert!(!addr_path.exists());
-    }
-
-    #[tokio::test]
-    async fn rotate_auth_token_persists_new_value() {
-        let (daemon, _dir) = start_test_daemon().await;
-        let before = daemon.state().auth_token();
-        let after = daemon.state().rotate_auth_token().expect("rotate");
-        assert_ne!(before, after);
-        assert_eq!(daemon.state().auth_token(), after);
-
-        let on_disk = std::fs::read_to_string(daemon.state().paths().auth_token_path())
-            .expect("read token file");
-        assert_eq!(on_disk.trim(), after);
-
-        daemon.shutdown();
-        daemon.wait().await;
     }
 
     #[tokio::test]
@@ -1417,8 +1316,6 @@ mod tests {
 
     #[tokio::test]
     async fn opening_the_same_workspace_reuses_the_terminal() {
-        use fxg_api::ClientApiBackend as _;
-
         let (daemon, dir) = start_test_daemon().await;
         let workdir = dir.path().join("workspace");
         std::fs::create_dir_all(&workdir).expect("mkdir");
@@ -1428,7 +1325,7 @@ mod tests {
             .await
             .expect("register project");
         let path = workdir.to_string_lossy().into_owned();
-        let params = fxg_api::PtyOpenParams {
+        let params = fxg_pty::channel::PtyOpenParams {
             pty_id: "pty-a".to_owned(),
             node_id: daemon.state().node_id().into(),
             path: path.clone(),
@@ -1444,7 +1341,7 @@ mod tests {
         assert!(!first.attached);
         let second = daemon
             .state()
-            .pty_open(fxg_api::PtyOpenParams {
+            .pty_open(fxg_pty::channel::PtyOpenParams {
                 pty_id: "pty-b".to_owned(),
                 ..params
             })
@@ -1461,9 +1358,9 @@ mod tests {
         assert_eq!(terminals[0].path, canonical);
         assert_eq!(terminals[0].attached, 2);
 
-        daemon.state().pty_detach(&first.pty_id).await;
+        daemon.state().pty_detach(&first.pty_id);
         assert_eq!(daemon.state().pty().list()[0].attached, 1);
-        daemon.state().pty_detach(&first.pty_id).await;
+        daemon.state().pty_detach(&first.pty_id);
         assert_eq!(daemon.state().pty().list()[0].attached, 0);
 
         daemon.shutdown();
@@ -1472,8 +1369,6 @@ mod tests {
 
     #[tokio::test]
     async fn different_terminal_ids_open_separate_shells() {
-        use fxg_api::ClientApiBackend as _;
-
         let (daemon, dir) = start_test_daemon().await;
         let workdir = dir.path().join("workspace");
         std::fs::create_dir_all(&workdir).expect("mkdir");
@@ -1482,7 +1377,7 @@ mod tests {
             .resolve_and_register_project(&workdir)
             .await
             .expect("register project");
-        let params = fxg_api::PtyOpenParams {
+        let params = fxg_pty::channel::PtyOpenParams {
             pty_id: "pty-a".to_owned(),
             node_id: daemon.state().node_id().into(),
             path: workdir.to_string_lossy().into_owned(),
@@ -1501,7 +1396,7 @@ mod tests {
             .expect("open first");
         let second = daemon
             .state()
-            .pty_open(fxg_api::PtyOpenParams {
+            .pty_open(fxg_pty::channel::PtyOpenParams {
                 pty_id: "pty-b".to_owned(),
                 terminal_id: Some("tab-2".to_owned()),
                 ..params.clone()
@@ -1515,7 +1410,7 @@ mod tests {
 
         let reopened = daemon
             .state()
-            .pty_open(fxg_api::PtyOpenParams {
+            .pty_open(fxg_pty::channel::PtyOpenParams {
                 pty_id: "pty-c".to_owned(),
                 ..params
             })
@@ -1524,164 +1419,6 @@ mod tests {
         assert!(reopened.attached);
         assert_eq!(reopened.pty_id, first.pty_id);
 
-        daemon.shutdown();
-        daemon.wait().await;
-    }
-
-    #[tokio::test]
-    async fn pty_ws_replays_retained_output_after_reattach() {
-        use base64::Engine as _;
-        use futures_util::{SinkExt, StreamExt};
-        use fxg_protocol::client_api::{PtyClientMessage, PtyServerMessage};
-        use std::time::Duration;
-        use tokio_tungstenite::tungstenite::Message as WsMessage;
-        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
-        async fn next_message(
-            socket: &mut tokio_tungstenite::WebSocketStream<
-                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-            >,
-        ) -> PtyServerMessage {
-            loop {
-                let message = tokio::time::timeout(Duration::from_secs(15), socket.next())
-                    .await
-                    .expect("pty ws timed out")
-                    .expect("pty ws closed")
-                    .expect("pty ws error");
-                if let WsMessage::Text(text) = message {
-                    return serde_json::from_str(&text).expect("valid pty message");
-                }
-            }
-        }
-
-        let (daemon, dir) = start_test_daemon().await;
-        let workdir = dir.path().join("workspace");
-        std::fs::create_dir_all(&workdir).expect("mkdir");
-        daemon
-            .state()
-            .resolve_and_register_project(&workdir)
-            .await
-            .expect("register project");
-        let open = serde_json::to_string(&PtyClientMessage::Open {
-            node_id: daemon.state().node_id().into(),
-            path: workdir.to_string_lossy().into_owned(),
-            session_id: None,
-            terminal_id: Some("tab-1".to_owned()),
-            cols: 80,
-            rows: 24,
-            new: false,
-        })
-        .expect("open message");
-        let addr = daemon.http_addr();
-        let url = format!("ws://{addr}/api/v1/pty/ws");
-        let token = daemon.state().auth_token();
-
-        // First connection: spawn the workspace shell.
-        let mut request = url.as_str().into_client_request().expect("ws request");
-        request.headers_mut().insert(
-            "authorization",
-            format!("Bearer {token}").parse().expect("auth header"),
-        );
-        let (mut socket, _) = tokio_tungstenite::connect_async(request)
-            .await
-            .expect("connect ws");
-        socket
-            .send(WsMessage::Text(open.clone().into()))
-            .await
-            .expect("send open");
-        let pty_id = match next_message(&mut socket).await {
-            PtyServerMessage::Opened {
-                pty_id, attached, ..
-            } => {
-                assert!(!attached);
-                pty_id
-            }
-            other => panic!("expected opened, got {other:?}"),
-        };
-
-        let input = serde_json::to_string(&PtyClientMessage::Input {
-            data_b64: base64::engine::general_purpose::STANDARD.encode(b"printf 'marker-42\n'\n"),
-        })
-        .expect("input message");
-        socket
-            .send(WsMessage::Text(input.into()))
-            .await
-            .expect("send input");
-
-        // Drain until the shell produced the marker.
-        let mut saw_marker = false;
-        for _ in 0..40 {
-            if let PtyServerMessage::Output { data_b64, .. } = next_message(&mut socket).await {
-                let data = base64::engine::general_purpose::STANDARD
-                    .decode(data_b64.as_bytes())
-                    .expect("base64");
-                if String::from_utf8_lossy(&data).contains("marker-42") {
-                    saw_marker = true;
-                    break;
-                }
-            }
-        }
-        assert!(saw_marker, "the shell output was not received");
-        drop(socket);
-
-        // The socket close only detaches the client.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while daemon
-            .state()
-            .pty()
-            .list()
-            .first()
-            .is_some_and(|info| info.attached > 0)
-            && std::time::Instant::now() < deadline
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-
-        // Second connection: the same workspace reuses the shell and replays the
-        // retained output before any new input.
-        let mut request = url.as_str().into_client_request().expect("ws request");
-        request.headers_mut().insert(
-            "authorization",
-            format!("Bearer {token}").parse().expect("auth header"),
-        );
-        let (mut socket, _) = tokio_tungstenite::connect_async(request)
-            .await
-            .expect("reconnect ws");
-        socket
-            .send(WsMessage::Text(open.into()))
-            .await
-            .expect("send open");
-        let opened = next_message(&mut socket).await;
-        match &opened {
-            PtyServerMessage::Opened {
-                pty_id: reused,
-                attached,
-                ..
-            } => {
-                assert!(attached);
-                assert_eq!(reused, &pty_id);
-            }
-            other => panic!("expected opened, got {other:?}"),
-        }
-
-        let mut replayed = String::new();
-        for _ in 0..40 {
-            if let PtyServerMessage::Output { data_b64, .. } = next_message(&mut socket).await {
-                let data = base64::engine::general_purpose::STANDARD
-                    .decode(data_b64.as_bytes())
-                    .expect("base64");
-                replayed.push_str(&String::from_utf8_lossy(&data));
-                if replayed.contains("marker-42") {
-                    break;
-                }
-            }
-        }
-        assert!(
-            replayed.contains("marker-42"),
-            "retained output was not replayed: {replayed:?}"
-        );
-
-        drop(socket);
         daemon.shutdown();
         daemon.wait().await;
     }

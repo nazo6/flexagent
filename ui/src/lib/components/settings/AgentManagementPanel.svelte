@@ -19,7 +19,7 @@
     embedded = false,
   }: { nodeId?: string; agentId: string; agentName?: string; embedded?: boolean } = $props();
 
-  const targetNode = $derived(nodeId !== "" ? nodeId : (sync.connection.systemInfo?.node_id ?? ""));
+  const targetNode = $derived(nodeId);
   let snapshot = $state<AgentManagementSnapshot | null>(null);
   const displayName = $derived(snapshot?.agent_name ?? (agentName !== "" ? agentName : agentId));
   let loading = $state(false);

@@ -38,15 +38,15 @@ E2E暗号化を行わないため、ハブ側で会話履歴の構造化クエ�
 
 | 項目                                 | ノード (`node.db`)                                   | ハブ (`hub.db`)                                                    |
 | :----------------------------------- | :--------------------------------------------------- | :----------------------------------------------------------------- |
-| `nodes`                              | 自分自身の1行のみ（FK参照・ローカルUI用）            | 全ノード（`NodeHello` で更新。`token_hash` はハブのみ使用）        |
+| `nodes`                              | 自分自身の1行のみ（FK参照・実行状態用）              | 全ノード（`NodeHello` で更新。`token_hash` はハブのみ使用）        |
 | `projects` / `project_node_bindings` | 自ノードが関与する分のみ                             | 全ノード分（ノード報告の集約。ハブが権威）                         |
 | `sessions`                           | **権威**。自分のセッションのみ。直接書き込む         | **投影**。全ノード分。イベント適用でのみ更新                       |
 | `session_events`                     | 自分のセッションのイベント。水位より後が Outbox 対象 | 全イベントの冪等追記。`cursor` はハブ配信用カーソル                |
-| `session_events_fts`                 | ローカル直結UIの検索用                               | 全セッション横断検索用                                             |
-| `drafts`                             | 直結した端末のコンポーザー下書き                     | ハブ接続端末のコンポーザー下書き（イベントログには載せない）       |
+| `session_events_fts`                 | 未使用（トリガは維持）                               | 全セッション横断検索用                                             |
+| `drafts`                             | 未使用                                               | コンポーザー下書き（イベントログには載せない）                     |
 | `permission_requests`                | 自分のセッション分の投影                             | 全会話分の投影（未解決の承認）                                     |
-| `push_subscriptions`                 | ノード直結 PWA 購読管理（VAPID。ハブとは独立）       | ハブ接続 PWA 購読管理（VAPID）                                     |
-| `audit_logs`                         | ローカル直結操作（CLI / `localhost:7860`）の記録     | ハブ経由操作の記録（同期対象外。各ストアが自分の観測事実のみ記録） |
+| `push_subscriptions`                 | 未使用                                               | PWA 購読管理（VAPID）                                              |
+| `audit_logs`                         | ノードが受けた操作（ハブの RPC / コマンド）の記録    | ハブ経由操作の記録（同期対象外。各ストアが自分の観測事実のみ記録） |
 | `sessions.synced_up_to_node_seq`     | 使用（ハブが ACK した水位）                          | 未使用（常に 0）                                                   |
 | `sessions.last_node_seq`             | 永続化済み最新の `node_seq`（次はこの値 + 1 を採番） | 投影に適用済みの最大 `node_seq`                                    |
 
@@ -77,10 +77,10 @@ PermissionResolved    → permission_requests.status / resolved_by / resolved_at
 ElicitationRequest    → elicitation_requests 行を upsert (status = 'pending')
 ElicitationResolved   → elicitation_requests.status / content_json / resolved_by /
                         resolved_at
-SessionArchived       → sessions.archived_at (archived = false で NULL に戻す)
 SessionPermissionPolicyChanged → sessions.permission_policy
 SessionDeleted        → sessions.deleted_at = tombstone イベントの created_at
                         + 本文イベントのパージ
+                        + session_organization 行の削除
                         (本イベント (tombstone) と sessions 行は残す)
 ```
 
@@ -109,10 +109,10 @@ SessionDeleted        → sessions.deleted_at = tombstone イベントの create
   `node_seq > synced_up_to_node_seq` の単純な述語になり、ACK 時の更新も O(1)
   です。
 - **カーソル (`session_events.cursor`)**: そのDB（`node.db` / `hub.db`）が
-  イベントを取り込んだ順の AUTOINCREMENT 連番です。クライアント（CLI / Web
-  UI）の 差分再開カーソルとして使用します。**接続先ストア以外の cursor
-  は意味を持ちません** （ハブ接続時はハブの cursor、ローカル直結時はノードの
-  cursor を使用）。
+  イベントを取り込んだ順の AUTOINCREMENT 連番です。クライアント（Web UI /
+  PWA）の 差分再開カーソルとして使用します。クライアントは常にハブへ接続する
+  ため、**常にハブの cursor を使います** （ノードの cursor は
+  クライアントには見えません）。
   - 重複イベントは IGNORE されるため cursor には欠番が生じ得ますが、再開は
     `cursor > 最後に受信した cursor` で行うため欠番は問題になりません。
 
@@ -130,7 +130,7 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 | `sessions`                                                                                    | セッション状態。ノードが権威、ハブはイベントからの投影。承認ポリシー・使用量・アーカイブ / 削除状態もここに投影する。 |
 | `session_events`                                                                              | Append-only のイベントログ。`cursor` はストアへの取り込み順、`node_seq` はセッション内の論理順。                      |
 | `session_events_fts`                                                                          | `session_events` の FTS5 (trigram) 検索インデックス。                                                                 |
-| `drafts`                                                                                      | コンポーザーの下書き。セッションに従属せず、イベントログには載せない。接続先ストアが権威。                            |
+| `drafts`                                                                                      | コンポーザーの下書き。セッションに従属せず、イベントログには載せない。ハブのみが読み書きする。                        |
 | `permission_requests` / `elicitation_requests`                                                | 未解決の承認 / 質問を引くための投影テーブル。                                                                         |
 | `push_subscriptions`                                                                          | 各ストア（ハブ / ノード）の Web Push (VAPID) 購読。                                                                   |
 | `audit_logs`                                                                                  | 各ストアが自分の観測した操作を記録する監査ログ。同期対象外。                                                          |
@@ -145,8 +145,9 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 - `sessions.last_node_seq` はノードでは永続化済み最新、ハブでは投影に適用済み最大。
 - `sessions.synced_up_to_node_seq` はノード専用の ACK 水位。ハブでは未使用。
 - `sessions.deleted_at` は tombstone。行は残し、本文イベントと承認 / 質問をパージする。
-- `sessions.archived_at` は可逆な可視性フラグ。
 - `sessions.permission_policy` は `ask` / `auto_allow_all`。
+- 整理メタデータ（Archive / Pin）は `session_organization` にあり、
+  `session_events` の投影ではない（イベント再生で変化しない）。
 
 ### 1.2 設定の所有者
 
@@ -168,13 +169,15 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 `session_events` / Outbox には載せません（設計:
 [`docs/proposals/2026-11-27-composer-drafts-and-sync.md`](./proposals/2026-11-27-composer-drafts-and-sync.md)）。
 
-- 接続先ストア（ハブ接続時は `hub.db`、ノード直結時は `node.db`）がそのスコープの権威。
+- クライアント面はハブのみ（`docs/proposals/2026-11-30-hub-only-client-surface.md`）
+  なので、`hub.db` が唯一の権威。`node.db` のテーブルは単一スキーマ原則のために
+  存在するが未使用。
 - 更新は `revision` + `expected_revision` の楽観ロック。競合は `REVISION_MISMATCH`。
 - 削除は `deleted_at` の tombstone（将来の node ⇔ hub 複製のため）。
 - 変更は Client WS の `DraftChanged { draft_id, revision, deleted }` で接続中のクライアントへ通知する。本文は通知に載せず、`GET /api/v1/drafts/:id` で再取得する。
 - `session_id` に外部キーは張らない。下書きはセッションより長生きし、セッションなし下書きも持つため。
 - 添付は v1 ではメタデータのみ保存し、実体は端末に残す。
-- v1 では node ⇔ hub の下書き複製を行わない。ハブ接続とノード直結で下書きは独立する。
+- v1 では node ⇔ hub の下書き複製を行わない。ハブとノードで下書きは独立する。
 
 ## 2. 正データと派生カラム
 
@@ -200,10 +203,10 @@ Truth）とするため、テーブル上の以下のカラムは
   の FK 整合を保つためです（保存量は数百バイト）。削除済みセッションは
   一覧・取得の双方から除外され (`deleted_at IS NULL`)、イベント追記は
   破棄されます（再送 tombstone 自体は冪等）。
-- **アーカイブは可逆な可視性フラグ**: `archived_at` が非 NULL
-  のセッションは既定の一覧から除外され、`include_archived`
-  指定時のみ返却されます。イベントログは保持され、`SessionArchived {
-  archived: false }` で復元できます。
+- **アーカイブは可逆な整理メタデータ**: `session_organization` の
+  `archived_at` が非 NULL のセッションは `archive_state=active` から除外されます。
+  イベントログは保持され、`archived_at = NULL` に戻せば復元できます。
+  `session_events` には載らないため、ハブはノードがオフラインでも整理できます。
 - **一時VMの仮セッション行**: 一時VMプロビジョニング中（`NodeHello` 前）は、
   ハブが `sessions` 行を `status = 'provisioning'`
   で先行挿入します（`upsert_provisional_session`。イベントではなく投影行）。
@@ -217,10 +220,9 @@ Truth）とするため、テーブル上の以下のカラムは
 - **共通クレート `fxg-db`**:
   単一スキーマ・単一マイグレーションセット・単一のクエリ層を持ち、
   実行ロール（`Node` / `Hub`）パラメータで挙動（Outbox 送信 / 中継 / Push
-  等）だけを分岐させます。 ローカルWeb UI（`http://localhost:7860`）が `node.db`
-  を読む際も、ハブWeb UIが `hub.db`
-  を読む際も、同じJSONレスポンス型（`SessionDetail`,
-  `SessionEvent`）を返却できます。
+  等）だけを分岐させます。ハブ Web UI が `hub.db` を読む場合も、CLI と
+  ノードの制御 API が `node.db` を読む場合も、同じ JSON レスポンス型
+  (`SessionDetail`, `SessionEvent`) を返却できます。
 - **ノードの自己登録**: ノードは起動時に `nodes` テーブルへ自分自身の行を upsert
   し、 プロジェクト解決結果を `projects` / `project_node_bindings` へ upsert
   します （ハブへの `NodeHello` 報告と同一の情報源）。

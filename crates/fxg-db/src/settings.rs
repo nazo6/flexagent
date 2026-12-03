@@ -53,8 +53,8 @@ pub async fn ensure_node_settings(
     sqlx::query!(
         r#"
         INSERT INTO node_settings
-            (id, name, project_scan_dirs_json, tray, vapid_subject, revision, updated_at)
-        VALUES (1, ?, '[]', NULL, NULL, 1, ?)
+            (id, name, project_scan_dirs_json, revision, updated_at)
+        VALUES (1, ?, '[]', 1, ?)
         ON CONFLICT(id) DO NOTHING
         "#,
         default_name,
@@ -71,7 +71,7 @@ pub async fn ensure_node_settings(
 pub async fn get_node_settings(pool: &SqlitePool) -> Result<Option<NodeSettings>, DbError> {
     let row = sqlx::query!(
         r#"
-        SELECT name, project_scan_dirs_json, tray, vapid_subject, revision, updated_at
+        SELECT name, project_scan_dirs_json, revision, updated_at
           FROM node_settings
          WHERE id = 1
         "#,
@@ -83,8 +83,6 @@ pub async fn get_node_settings(pool: &SqlitePool) -> Result<Option<NodeSettings>
     Ok(Some(NodeSettings {
         name: row.name,
         project_scan_dirs,
-        tray: row.tray.map(|value| value != 0),
-        vapid_subject: row.vapid_subject,
         revision: revision_u64(row.revision)?,
         updated_at: row.updated_at,
     }))
@@ -97,22 +95,17 @@ pub async fn update_node_settings(
 ) -> Result<NodeSettings, DbError> {
     let scan_dirs_json = serde_json::to_string(&request.project_scan_dirs)?;
     let expected = i64::try_from(request.expected_revision).unwrap_or(i64::MAX);
-    let tray = request.tray.map(|value| if value { 1 } else { 0 });
     let result = sqlx::query!(
         r#"
         UPDATE node_settings
            SET name = ?,
                project_scan_dirs_json = ?,
-               tray = ?,
-               vapid_subject = ?,
                revision = revision + 1,
                updated_at = ?
          WHERE id = 1 AND revision = ?
         "#,
         request.name,
         scan_dirs_json,
-        tray,
-        request.vapid_subject,
         now_ms(),
         expected,
     )

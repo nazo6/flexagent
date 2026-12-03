@@ -281,20 +281,19 @@ fn render_node_banner(
         .unwrap_or_else(|| "none".to_owned());
     let sync_str = hub_url
         .map(fxg_protocol::config::hub_http_origin)
-        .unwrap_or_else(|| "standalone (local only)".to_owned());
+        .unwrap_or_else(|| "not paired (run `fxg node pair`)".to_owned());
 
     let mut fields = KvList::new()
         .indent(2)
         .field("Node ID:", node_id)
-        .field("HTTP/WS API:", format!("http://{http_addr}"));
+        .field("Control API:", format!("http://{http_addr}"));
     if let Some(token) = auth_token {
-        fields = fields
-            .field("Web UI:", format!("http://{http_addr}/?token={token}"))
-            .field_with("Auth Token:", token, Role::Warning);
-    } else {
-        fields = fields.field("Web UI:", format!("http://{http_addr}/"));
+        fields = fields.field_with("Auth Token:", token, Role::Warning);
     }
-    fields = fields.field("Log File:", log_str).field("Hub:", sync_str);
+    fields = fields
+        .field("Log File:", log_str)
+        .field("Hub:", sync_str)
+        .field("Web UI:", "served by the hub (fxg hub web)");
 
     Banner::new(
         format!("FlexAgent node v{}", env!("CARGO_PKG_VERSION")),
@@ -419,8 +418,11 @@ mod tests {
         assert!(colored_node.contains("\x1b["));
         // Value column must start at column 16 (`  ` + 12 chars + 2 spaces) in plain output,
         // including `Hub:` after the longest label `HTTP/WS API:`.
-        assert!(plain_node.contains("\n  Hub:          standalone (local only)\n"));
-        assert!(colored_node.contains("\n  \x1b[1mHub:\x1b[0m          standalone (local only)\n"));
+        assert!(plain_node.contains("\n  Hub:          not paired (run `fxg node pair`)\n"));
+        assert!(
+            colored_node
+                .contains("\n  \x1b[1mHub:\x1b[0m          not paired (run `fxg node pair`)\n")
+        );
 
         print_node_banner("node_test", "127.0.0.1:7860", None, None, None);
         print_hub_banner("0.0.0.0:8080", &paths, None, Some("test_token_123"));

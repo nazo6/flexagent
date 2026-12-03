@@ -1,6 +1,6 @@
 //! Provides a placeholder so that compilation works even when `ui/build` is absent.
 //!
-//! Release builds run `pnpm --dir ui build` (`mise run build:ui`) first and embed the
+//! Release builds run `pnpm --dir ui run build` first and embed the
 //! output via `rust-embed`. When compiling without building the UI, a minimal
 //! `index.html` reporting that the UI has not been built is embedded instead.
 
@@ -15,8 +15,8 @@ const PLACEHOLDER_INDEX: &str = r#"<!doctype html>
   <body style="font-family: system-ui; padding: 2rem">
     <h1>FlexAgent UI not built</h1>
     <p>
-      This binary does not bundle the Web UI. Run <code>mise run build:ui</code>
-      (or <code>pnpm --dir ui build</code>) and rebuild.
+      This binary does not bundle the Web UI. Run <code>pnpm --dir ui run build</code>
+      (or <code>mise run build</code>) and rebuild.
     </p>
   </body>
 </html>

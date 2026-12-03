@@ -11,8 +11,8 @@
     sessionNeedsAttention,
     sessionStatusLabel,
   } from "#lib/session-status.ts";
-  import { pinned } from "#lib/stores/pinned.svelte.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
+  import { toast } from "svelte-sonner";
   import { motion } from "#lib/motion.svelte.ts";
   import { cn } from "#lib/utils.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -20,6 +20,9 @@
   import { slide } from "svelte/transition";
   import BrandIcon from "#lib/components/BrandIcon.svelte";
   import ConnectionMenu from "#lib/components/ConnectionMenu.svelte";
+  import * as Popover from "#lib/components/ui/popover/index.ts";
+  import * as Select from "#lib/components/ui/select/index.ts";
+  import { Button } from "#lib/components/ui/button/index.ts";
   import ProblemBadge from "#lib/components/ProblemBadge.svelte";
   import SessionActionsMenu from "#lib/components/session/SessionActionsMenu.svelte";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
@@ -27,17 +30,22 @@
   import PanelLeftCloseIcon from "@lucide/svelte/icons/panel-left-close";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
+  import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
+  import GitForkIcon from "@lucide/svelte/icons/git-fork";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import PinIcon from "@lucide/svelte/icons/pin";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SearchIcon from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
+  import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
+  import LayoutListIcon from "@lucide/svelte/icons/layout-list";
+  import CheckIcon from "@lucide/svelte/icons/check";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import XIcon from "@lucide/svelte/icons/x";
 
@@ -47,10 +55,7 @@
 
   let { onNavigate }: Props = $props();
 
-  let searchQuery = $state("");
-  let attentionOnly = $state(false);
-  let showArchivedSection = $state(false);
-  let brand = $state<ReturnType<typeof BrandIcon> | null>(null);
+  type SidebarTab = "active" | "archived" | "all";
 
   /**
    * Projects the user collapsed are remembered per device. The sidebar is the
@@ -58,6 +63,67 @@
    * travelling to the node or the hub.
    */
   const COLLAPSED_PROJECTS_KEY = "fxg:sidebar_collapsed_projects";
+  /** Selected tab is per device; a fresh session opens on `Active`. */
+  const TAB_KEY = "fxg:sidebar_tab";
+  /** Grouping mode and fork nesting are per device. */
+  const VIEW_KEY = "fxg:sidebar_view";
+
+  type ViewMode = "project" | "worktree" | "time";
+
+  function loadView(): { mode: ViewMode; nestForks: boolean } {
+    if (typeof localStorage === "undefined") return { mode: "project", nestForks: false };
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
+      if (raw === null || typeof raw !== "object") return { mode: "project", nestForks: false };
+      const value = raw as { mode?: unknown; nestForks?: unknown };
+      const mode = value.mode === "worktree" || value.mode === "time" ? value.mode : "project";
+      return { mode, nestForks: value.nestForks === true };
+    } catch {
+      return { mode: "project", nestForks: false };
+    }
+  }
+
+  function saveView(mode: ViewMode, nestForksEnabled: boolean): void {
+    if (typeof localStorage === "undefined") return;
+    try {
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ mode, nestForks: nestForksEnabled }));
+    } catch {
+      /* storage may be full or disabled */
+    }
+  }
+  /** Rows per project shown by the `Archived` / `All` tabs before "show more". */
+  const PER_PROJECT_PREVIEW = 5;
+  /** Upper bound of the `Active` tab (it expands every active session). */
+  const ACTIVE_TAB_LIMIT = 200;
+
+  function loadTab(): SidebarTab {
+    if (typeof localStorage === "undefined") return "active";
+    const stored = localStorage.getItem(TAB_KEY);
+    return stored === "archived" || stored === "all" ? stored : "active";
+  }
+
+  function saveTab(tab: SidebarTab): void {
+    if (typeof localStorage === "undefined") return;
+    try {
+      localStorage.setItem(TAB_KEY, tab);
+    } catch {
+      /* storage may be full or disabled */
+    }
+  }
+
+  const initialView = loadView();
+
+  let searchQuery = $state("");
+  let activeTab = $state<SidebarTab>(loadTab());
+  let viewMode = $state<ViewMode>(initialView.mode);
+  let nestForks = $state(initialView.nestForks);
+  let viewOpen = $state(false);
+  let filterOpen = $state(false);
+  let filterNodeId = $state<string | null>(null);
+  let filterAgentId = $state<string | null>(null);
+  let filterStatus = $state<string | null>(null);
+  let attentionOnly = $state(false);
+  let brand = $state<ReturnType<typeof BrandIcon> | null>(null);
 
   function loadCollapsedProjects(): Record<string, boolean> {
     if (typeof localStorage === "undefined") return {};
@@ -94,8 +160,9 @@
     currentPath.startsWith("/sessions/") ? currentPath.replace("/sessions/", "") : null,
   );
 
-  function toggleProject(projectId: string) {
-    collapsedProjects[projectId] = !collapsedProjects[projectId];
+  /** Collapse state is keyed by group (`project:` / `worktree:` / `time:`). */
+  function toggleGroup(key: string) {
+    collapsedProjects[key] = !collapsedProjects[key];
     saveCollapsedProjects();
   }
 
@@ -109,39 +176,160 @@
     );
   }
 
-  function isProjectCollapsed(projectId: string): boolean {
+  function isGroupCollapsed(key: string): boolean {
+    // A search narrows the list to matches; hiding them behind a collapsed
+    // group would look like no results.
     if (searchQuery.trim() !== "") return false;
-    return collapsedProjects[projectId] ?? false;
+    return collapsedProjects[key] ?? false;
   }
 
-  function matchesSearch(session: SessionSummary, query: string): boolean {
-    if (!query) return true;
-    const q = query.toLowerCase();
-    return (
-      session.title.toLowerCase().includes(q) ||
-      session.project_id.toLowerCase().includes(q) ||
-      session.local_path.toLowerCase().includes(q) ||
-      (session.git_branch?.toLowerCase().includes(q) ?? false) ||
-      session.agent_id.toLowerCase().includes(q)
+  /**
+   * Loads the sidebar list for the current tab, search and filters.
+   *
+   * The hub applies them server-side, so results are not limited to the
+   * sessions this browser happens to have loaded. `per_project_limit` keeps the
+   * `Archived` / `All` tabs to a few rows per project.
+   */
+  function refreshSidebar(): void {
+    // The per-project preview belongs to the Project view: Worktree / Time
+    // re-bucket the rows, so a per-project cap would hide sessions behind a
+    // "Show N more" affordance those views do not render.
+    const perProjectLimit =
+      viewMode === "project" && activeTab !== "active" ? PER_PROJECT_PREVIEW : null;
+    void sync.refreshSidebar({
+      archiveState: activeTab,
+      query: searchQuery,
+      nodeId: filterNodeId,
+      agentId: filterAgentId,
+      statuses: filterStatus ? [filterStatus] : [],
+      perProjectLimit,
+      limit: ACTIVE_TAB_LIMIT,
+    });
+  }
+
+  // Debounce typing so a burst of keystrokes issues one request.
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  $effect(() => {
+    // Read the inputs so the effect re-runs on every change.
+    const tab = activeTab;
+    const query = searchQuery;
+    const nodeId = filterNodeId;
+    const agentId = filterAgentId;
+    const status = filterStatus;
+    // Archive / pin changes move rows between tabs and change the pinned order.
+    const organizationRevision = sync.organizationSeq;
+    // A new session can join the filtered list; projection-only changes are
+    // patched in place instead (see the sync store).
+    const sidebarRevision = sync.sidebarRevision;
+    void tab;
+    void query;
+    void nodeId;
+    void agentId;
+    void status;
+    void organizationRevision;
+    void sidebarRevision;
+    if (searchTimer !== null) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      refreshSidebar();
+    }, 250);
+    return () => {
+      if (searchTimer !== null) clearTimeout(searchTimer);
+    };
+  });
+
+  /**
+   * Archive / restore with an Undo toast.
+   *
+   * Archiving unpins server-side, so Undo restores the pin too when the row was
+   * pinned before the click.
+   */
+  async function toggleArchive(session: SessionSummary, wasArchived: boolean): Promise<void> {
+    const wasPinned = session.pinned_at !== null;
+    try {
+      await sync.updateOrganization(session.session_id, {
+        archived: !wasArchived,
+      });
+      toast.success(wasArchived ? m.shell_unarchive_toast() : m.shell_archive_toast(), {
+        action: {
+          label: m.shell_undo(),
+          onClick: () => {
+            void sync
+              .updateOrganization(session.session_id, {
+                archived: wasArchived,
+                pinned: wasArchived ? undefined : wasPinned,
+              })
+              .catch((error) =>
+                toast.error(error instanceof Error ? error.message : String(error)),
+              );
+          },
+        },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function selectTab(tab: SidebarTab): void {
+    if (activeTab === tab) return;
+    activeTab = tab;
+    attentionOnly = false;
+    saveTab(tab);
+  }
+
+  /** Arrow keys move between the archive tabs (roving tabindex). */
+  function onTablistKeydown(event: KeyboardEvent): void {
+    const order: SidebarTab[] = ["active", "archived", "all"];
+    const index = order.indexOf(activeTab);
+    let next: number;
+    switch (event.key) {
+      case "ArrowRight":
+        next = (index + 1) % order.length;
+        break;
+      case "ArrowLeft":
+        next = (index - 1 + order.length) % order.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = order.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    selectTab(order[next]);
+    const buttons = (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+      '[role="tab"]',
     );
+    buttons[next]?.focus();
   }
 
-  const filteredSessions = $derived(
-    sync.sessions
-      .filter((session) => session.archived_at === null)
-      .filter((session) => matchesSearch(session, searchQuery.trim())),
+  const filterCount = $derived(
+    (filterNodeId !== null ? 1 : 0) +
+      (filterAgentId !== null ? 1 : 0) +
+      (filterStatus !== null ? 1 : 0),
   );
 
-  // Archived sessions (collapsed by default)
-  const archivedSessions = $derived(
-    sync.sessions
-      .filter((session) => session.archived_at !== null)
-      .filter((session) => matchesSearch(session, searchQuery.trim()))
-      .toSorted((a, b) => (b.archived_at ?? 0) - (a.archived_at ?? 0)),
+  function resetFilters(): void {
+    filterNodeId = null;
+    filterAgentId = null;
+    filterStatus = null;
+  }
+
+  /** Node / agent options come from the loaded projections. */
+  const agentOptions = $derived(
+    // Derive from the unfiltered list: deriving from `sidebarSessions` would
+    // shrink the choices to the current filter, making the others unreachable.
+    [...new Set(sync.sessions.map((session) => session.agent_id))].toSorted(),
   );
+
+  const filteredSessions = $derived(sync.sidebarSessions);
 
   // Sessions needing attention across all projects (waiting sessions stay
   // visible even when archived; errors drop out once this device has seen them).
+  // Derived from the unfiltered list so a tab change cannot hide an approval.
   const needsAttentionSessions = $derived(
     sync.sessions
       .filter((session) =>
@@ -188,68 +376,258 @@
     attentionOnly && needsAttentionSessions.length > 0 && searchQuery.trim() === "",
   );
 
-  interface ProjectSessionGroup {
-    projectId: string;
-    projectName: string;
-    sessions: SessionSummary[];
-    pendingCount: number;
-    runningCount: number;
-    /** Whether the project has any session server-side (loaded page or not) */
-    hasSessions: boolean;
+  /** One row of the sidebar: a session plus its fork nesting depth. */
+  interface SidebarRow {
+    session: SessionSummary;
+    depth: number;
   }
 
-  // Session groups by project
-  const projectGroups = $derived.by(() => {
-    const groups: ProjectSessionGroup[] = [];
-    const projectMap = new Map<string, string>();
-    const projectsWithSessions = new Set<string>();
+  interface SessionGroup {
+    key: string;
+    title: string;
+    /** Secondary line (branch / date bucket hint), if any */
+    subtitle: string | null;
+    /** Whether this group can show "N more" from a per-project cursor */
+    projectId: string | null;
+    rows: SidebarRow[];
+    pendingCount: number;
+    runningCount: number;
+    /** Whether the group has any session server-side (loaded or not) */
+    hasSessions: boolean;
+    /** Sessions in this group that the server did not return */
+    hiddenCount: number;
+  }
 
-    for (const p of sync.projects) {
-      projectMap.set(p.project_id, p.name);
-      if (p.has_sessions) projectsWithSessions.add(p.project_id);
+  /** Server-side session count of one project in one archive state. */
+  function projectTotal(projectId: string, state: "active" | "archived"): number {
+    const project = sync.projects.find((p) => p.project_id === projectId);
+    if (!project) return 0;
+    return (
+      (state === "active" ? project.active_session_count : project.archived_session_count) ?? 0
+    );
+  }
+
+  /**
+   * Orders sessions for display: pinned first, then most recently updated.
+   *
+   * The server already returns them in this order; sorting again keeps the
+   * grouping helpers correct for the Worktree / Time views, which re-bucket.
+   */
+  function compareSessions(a: SessionSummary, b: SessionSummary): number {
+    const aPinned = a.pinned_at !== null ? 1 : 0;
+    const bPinned = b.pinned_at !== null ? 1 : 0;
+    if (aPinned !== bPinned) return bPinned - aPinned;
+    return b.updated_at - a.updated_at;
+  }
+
+  /**
+   * Builds the display rows of one group.
+   *
+   * Fork nesting is opt-in. A forked session is only indented when its parent is
+   * in the same group; otherwise it stays a normal row so it cannot disappear
+   * from a filtered or paged list.
+   */
+  function buildRows(sessions: SessionSummary[], nest: boolean): SidebarRow[] {
+    const ordered = sessions.toSorted(compareSessions);
+    if (!nest) return ordered.map((session) => ({ session, depth: 0 }));
+
+    const byId = new Map(ordered.map((session) => [session.session_id, session]));
+    const children = new Map<string, SessionSummary[]>();
+    const roots: SessionSummary[] = [];
+    for (const session of ordered) {
+      const parentId = session.parent_session_id;
+      if (parentId !== null && byId.has(parentId) && parentId !== session.session_id) {
+        const list = children.get(parentId) ?? [];
+        list.push(session);
+        children.set(parentId, list);
+      } else {
+        roots.push(session);
+      }
     }
 
-    const allProjectIds = new Set<string>();
-    for (const s of filteredSessions) {
-      allProjectIds.add(s.project_id);
+    const rows: SidebarRow[] = [];
+    const visited = new Set<string>();
+    const walk = (session: SessionSummary, depth: number) => {
+      if (visited.has(session.session_id) || depth > 8) return;
+      visited.add(session.session_id);
+      rows.push({ session, depth });
+      for (const child of children.get(session.session_id) ?? []) walk(child, depth + 1);
+    };
+    for (const root of roots) walk(root, 0);
+    // A cycle or an over-deep chain must not drop sessions.
+    for (const session of ordered) {
+      if (!visited.has(session.session_id)) walk(session, 0);
     }
-    for (const p of sync.projects) {
-      allProjectIds.add(p.project_id);
-    }
+    return rows;
+  }
 
-    for (const pId of allProjectIds) {
-      const projSessions = filteredSessions
-        .filter((s) => s.project_id === pId)
-        .toSorted((a, b) => {
-          const aPinned = pinned.isPinned(a.session_id) ? 1 : 0;
-          const bPinned = pinned.isPinned(b.session_id) ? 1 : 0;
-          if (aPinned !== bPinned) return bPinned - aPinned;
-          return b.updated_at - a.updated_at;
+  function countsOf(sessions: SessionSummary[]) {
+    return {
+      pendingCount: sessions.filter((s) => isWaitingSessionStatus(s.status)).length,
+      runningCount: sessions.filter((s) => s.status === "running").length,
+    };
+  }
+
+  /**
+   * Time buckets: Pinned, Today, Yesterday, Last 7 days, Older.
+   *
+   * Buckets are computed once per render from the current clock; a session
+   * moves between them only when the list refreshes, which is enough for a
+   * sidebar.
+   */
+  const DAY_MS = 86_400_000;
+
+  type TimeBucket = "pinned" | "today" | "yesterday" | "last_7_days" | "older";
+
+  function timeBucketOf(session: SessionSummary, now: number): TimeBucket {
+    if (session.pinned_at !== null) return "pinned";
+    const startOfToday = new Date(now).setHours(0, 0, 0, 0);
+    if (session.updated_at >= startOfToday) return "today";
+    if (session.updated_at >= startOfToday - DAY_MS) return "yesterday";
+    if (session.updated_at >= now - 7 * DAY_MS) return "last_7_days";
+    return "older";
+  }
+
+  const SESSION_GROUPS = $derived.by((): SessionGroup[] => {
+    const sessions = filteredSessions;
+    const projectName = (projectId: string) =>
+      sync.projects.find((p) => p.project_id === projectId)?.name ?? projectId;
+    const filtering = searchQuery.trim() !== "" || filterCount > 0;
+
+    if (viewMode === "time") {
+      const now = Date.now();
+      const order: TimeBucket[] = ["pinned", "today", "yesterday", "last_7_days", "older"];
+      const labels: Record<TimeBucket, string> = {
+        pinned: m.shell_bucket_pinned(),
+        today: m.shell_bucket_today(),
+        yesterday: m.shell_bucket_yesterday(),
+        last_7_days: m.shell_bucket_last_7_days(),
+        older: m.shell_bucket_older(),
+      };
+      const buckets = new Map<TimeBucket, SessionSummary[]>();
+      for (const session of sessions) {
+        const bucket = timeBucketOf(session, now);
+        const list = buckets.get(bucket) ?? [];
+        list.push(session);
+        buckets.set(bucket, list);
+      }
+      return order
+        .filter((bucket) => (buckets.get(bucket)?.length ?? 0) > 0)
+        .map((bucket) => {
+          const list = buckets.get(bucket) ?? [];
+          return {
+            key: `time:${bucket}`,
+            title: labels[bucket],
+            subtitle: null,
+            projectId: null,
+            rows: buildRows(list, nestForks),
+            ...countsOf(list),
+            hasSessions: true,
+            hiddenCount: 0,
+          };
         });
+    }
 
-      if (searchQuery.trim() !== "" && projSessions.length === 0) {
+    // Project / Worktree: group by a key, then show a header per key.
+    const groups = new Map<string, { title: string; subtitle: string | null; projectId: string }>();
+    const members = new Map<string, SessionSummary[]>();
+
+    if (viewMode === "project") {
+      for (const project of sync.projects) {
+        const key = `project:${project.project_id}`;
+        groups.set(key, {
+          title: project.name,
+          subtitle: null,
+          projectId: project.project_id,
+        });
+      }
+      for (const session of sessions) {
+        const key = `project:${session.project_id}`;
+        if (!groups.has(key)) {
+          groups.set(key, {
+            title: projectName(session.project_id),
+            subtitle: null,
+            projectId: session.project_id,
+          });
+        }
+      }
+    } else {
+      for (const session of sessions) {
+        const key = `worktree:${session.project_id}:${session.local_path}`;
+        if (!groups.has(key)) {
+          const project = projectName(session.project_id);
+          const branch = session.git_branch ?? session.local_path;
+          // A main checkout is named by its project; a worktree by its branch,
+          // with the project as the secondary line.
+          groups.set(key, {
+            title: session.is_worktree ? branch : project,
+            subtitle: session.is_worktree ? project : branch,
+            projectId: session.project_id,
+          });
+        }
+      }
+    }
+
+    for (const [key, group] of groups) {
+      const list = sessions.filter((session) => {
+        const sessionKey =
+          viewMode === "project"
+            ? `project:${session.project_id}`
+            : `worktree:${session.project_id}:${session.local_path}`;
+        return sessionKey === key;
+      });
+      const total =
+        viewMode === "project"
+          ? activeTab === "all"
+            ? projectTotal(group.projectId, "active") + projectTotal(group.projectId, "archived")
+            : projectTotal(group.projectId, activeTab === "archived" ? "archived" : "active")
+          : list.length;
+      // A registered project without sessions stays visible on `Active` so it
+      // can offer "Start a session". Narrowed lists drop empty groups, and
+      // `Archived` hides projects with nothing archived.
+      const dropEmpty = filtering && list.length === 0;
+      const dropArchivedEmpty =
+        viewMode === "project" && list.length === 0 && activeTab === "archived" && total === 0;
+      if (dropEmpty || dropArchivedEmpty) {
+        groups.delete(key);
         continue;
       }
-
-      const pendingCount = projSessions.filter((s) => isWaitingSessionStatus(s.status)).length;
-      const runningCount = projSessions.filter((s) => s.status === "running").length;
-
-      groups.push({
-        projectId: pId,
-        projectName: projectMap.get(pId) ?? pId,
-        sessions: projSessions,
-        pendingCount,
-        runningCount,
-        hasSessions: projectsWithSessions.has(pId) || projSessions.length > 0,
-      });
+      members.set(key, list);
     }
 
-    // Sort projects with the most recently updated sessions first
-    return groups.toSorted((a, b) => {
-      const aLatest = a.sessions[0]?.updated_at ?? 0;
-      const bLatest = b.sessions[0]?.updated_at ?? 0;
-      return bLatest - aLatest;
-    });
+    return [...groups.entries()]
+      .map(([key, group]) => {
+        const list = members.get(key) ?? [];
+        const total =
+          viewMode === "project"
+            ? activeTab === "all"
+              ? projectTotal(group.projectId, "active") + projectTotal(group.projectId, "archived")
+              : projectTotal(group.projectId, activeTab === "archived" ? "archived" : "active")
+            : list.length;
+        const hasSessions =
+          viewMode === "project"
+            ? (sync.projects.find((p) => p.project_id === group.projectId)?.has_sessions ??
+                false) ||
+              list.length > 0
+            : list.length > 0;
+        return {
+          key,
+          title: group.title,
+          subtitle: group.subtitle,
+          projectId: viewMode === "project" ? group.projectId : null,
+          rows: buildRows(list, nestForks),
+          ...countsOf(list),
+          hasSessions,
+          // Worktree groups have no per-worktree cursor, so "show more" only
+          // applies to the project view.
+          hiddenCount: viewMode === "project" ? Math.max(0, total - list.length) : 0,
+        } satisfies SessionGroup;
+      })
+      .toSorted((a, b) => {
+        const aLatest = a.rows[0]?.session.updated_at ?? 0;
+        const bLatest = b.rows[0]?.session.updated_at ?? 0;
+        return bLatest - aLatest;
+      });
   });
 
   /**
@@ -261,7 +639,7 @@
   let projectsSeen = false;
 
   $effect(() => {
-    if (projectsSeen || projectGroups.length === 0) return;
+    if (projectsSeen || SESSION_GROUPS.length === 0) return;
     projectsSeen = true;
     requestAnimationFrame(() => {
       projectsReady = true;
@@ -378,23 +756,228 @@
     </a>
   </nav>
 
-  <!-- Search bar -->
+  <!-- Search bar + filters -->
   <div class="border-b px-2 py-2">
-    <div class="relative flex items-center">
-      <SearchIcon class="text-muted-foreground absolute left-2 size-4 pointer-events-none" />
-      <input
-        type="text"
-        bind:value={searchQuery}
-        oninput={() => (attentionOnly = false)}
-        placeholder={m.shell_search_placeholder()}
-        aria-label={m.shell_search_placeholder()}
-        class="bg-chip placeholder:text-muted-foreground focus-visible:ring-ring/40 h-8 w-full rounded-md border border-border pr-2 pl-7 text-[13px] outline-none focus-visible:ring-2"
-      />
+    <div class="flex items-center gap-1">
+      <div class="relative flex min-w-0 flex-1 items-center">
+        <SearchIcon class="text-muted-foreground absolute left-2 size-4 pointer-events-none" />
+        <input
+          type="text"
+          bind:value={searchQuery}
+          oninput={() => (attentionOnly = false)}
+          placeholder={m.shell_search_placeholder()}
+          aria-label={m.shell_search_placeholder()}
+          class="bg-chip placeholder:text-muted-foreground focus-visible:ring-ring/40 h-8 w-full rounded-md border border-border pr-2 pl-7 text-[13px] outline-none focus-visible:ring-2"
+        />
+      </div>
+      <Popover.Root bind:open={filterOpen}>
+        <Popover.Trigger
+          class={cn(
+            "relative flex size-8 shrink-0 items-center justify-center rounded-md border border-border transition-colors",
+            filterCount > 0
+              ? "bg-selection text-foreground"
+              : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+          )}
+          title={m.shell_filter_button()}
+          aria-label={m.shell_filter_button()}
+        >
+          <SlidersHorizontalIcon class="size-3.5" />
+          {#if filterCount > 0}
+            <span
+              class="bg-signal text-background absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full text-[9px] font-bold tabular-nums"
+            >
+              {filterCount}
+            </span>
+          {/if}
+        </Popover.Trigger>
+        <Popover.Content align="end" class="w-64 p-3">
+          <div class="flex flex-col gap-2.5">
+            <label class="flex flex-col gap-1 text-[11px] font-semibold">
+              {m.shell_filter_node()}
+              <Select.Root
+                type="single"
+                value={filterNodeId ?? "any"}
+                onValueChange={(value) => (filterNodeId = value === "any" ? null : value)}
+              >
+                <Select.Trigger size="sm" class="w-full text-[12px]">
+                  <span>
+                    {filterNodeId
+                      ? (sync.nodes.find((node) => node.node_id === filterNodeId)?.name ??
+                        filterNodeId)
+                      : m.shell_tab_all()}
+                  </span>
+                </Select.Trigger>
+                <Select.Content>
+                  <Select.Item value="any" label={m.shell_tab_all()}>
+                    {m.shell_tab_all()}
+                  </Select.Item>
+                  {#each sync.nodes as node (node.node_id)}
+                    <Select.Item value={node.node_id} label={node.name}>{node.name}</Select.Item>
+                  {/each}
+                </Select.Content>
+              </Select.Root>
+            </label>
+
+            <label class="flex flex-col gap-1 text-[11px] font-semibold">
+              {m.shell_filter_agent()}
+              <Select.Root
+                type="single"
+                value={filterAgentId ?? "any"}
+                onValueChange={(value) => (filterAgentId = value === "any" ? null : value)}
+              >
+                <Select.Trigger size="sm" class="w-full text-[12px]">
+                  <span>{filterAgentId ?? m.shell_tab_all()}</span>
+                </Select.Trigger>
+                <Select.Content>
+                  <Select.Item value="any" label={m.shell_tab_all()}>
+                    {m.shell_tab_all()}
+                  </Select.Item>
+                  {#each agentOptions as agentId (agentId)}
+                    <Select.Item value={agentId} label={agentId}>{agentId}</Select.Item>
+                  {/each}
+                </Select.Content>
+              </Select.Root>
+            </label>
+
+            <label class="flex flex-col gap-1 text-[11px] font-semibold">
+              {m.shell_filter_status()}
+              <Select.Root
+                type="single"
+                value={filterStatus ?? "any"}
+                onValueChange={(value) => (filterStatus = value === "any" ? null : value)}
+              >
+                <Select.Trigger size="sm" class="w-full text-[12px]">
+                  <span>{filterStatus ?? m.shell_tab_all()}</span>
+                </Select.Trigger>
+                <Select.Content>
+                  <Select.Item value="any" label={m.shell_tab_all()}>
+                    {m.shell_tab_all()}
+                  </Select.Item>
+                  <Select.Item value="waiting_permission" label="waiting_permission">
+                    {m.status_waiting_permission()}
+                  </Select.Item>
+                  <Select.Item value="waiting_input" label="waiting_input">
+                    {m.status_waiting_input()}
+                  </Select.Item>
+                  <Select.Item value="running" label="running">{m.status_running()}</Select.Item>
+                  <Select.Item value="error" label="error">{m.status_error()}</Select.Item>
+                </Select.Content>
+              </Select.Root>
+            </label>
+
+            {#if filterCount > 0}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                class="justify-start text-[12px]"
+                onclick={resetFilters}
+              >
+                {m.shell_filter_reset({ count: filterCount })}
+              </Button>
+            {/if}
+          </div>
+        </Popover.Content>
+      </Popover.Root>
+
+      <!-- View popover: grouping + fork nesting -->
+      <Popover.Root bind:open={viewOpen}>
+        <Popover.Trigger
+          class={cn(
+            "flex size-8 shrink-0 items-center justify-center rounded-md border border-border transition-colors",
+            viewMode !== "project"
+              ? "bg-selection text-foreground"
+              : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+          )}
+          title={m.shell_view_button()}
+          aria-label={m.shell_view_button()}
+        >
+          <LayoutListIcon class="size-3.5" />
+        </Popover.Trigger>
+        <Popover.Content align="end" class="w-56 p-3">
+          <div class="flex flex-col gap-3">
+            <div class="flex flex-col gap-1">
+              <span class="text-[11px] font-semibold">{m.shell_view_button()}</span>
+              <div class="flex flex-col gap-0.5">
+                {#each [{ id: "project" as ViewMode, label: m.shell_view_project() }, { id: "worktree" as ViewMode, label: m.shell_view_worktree() }, { id: "time" as ViewMode, label: m.shell_view_time() }] as option (option.id)}
+                  <button
+                    type="button"
+                    class={cn(
+                      "flex items-center justify-between rounded-md px-2 py-1 text-left text-[12px] transition-colors",
+                      viewMode === option.id
+                        ? "bg-selection text-foreground"
+                        : "hover:bg-accent/50 text-muted-foreground hover:text-foreground",
+                    )}
+                    aria-pressed={viewMode === option.id}
+                    onclick={() => {
+                      viewMode = option.id;
+                      saveView(viewMode, nestForks);
+                      refreshSidebar();
+                    }}
+                  >
+                    <span>{option.label}</span>
+                    {#if viewMode === option.id}
+                      <CheckIcon class="size-3" />
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            <label class="flex items-center justify-between gap-2 text-[12px]">
+              <span>{m.shell_nest_forks()}</span>
+              <input
+                type="checkbox"
+                class="accent-signal size-3.5"
+                checked={nestForks}
+                onchange={(event) => {
+                  nestForks = event.currentTarget.checked;
+                  saveView(viewMode, nestForks);
+                }}
+              />
+            </label>
+          </div>
+        </Popover.Content>
+      </Popover.Root>
+    </div>
+
+    <!-- Archive tabs: Active / Archived / All -->
+    <div
+      class="mt-2 flex items-center gap-0.5"
+      role="tablist"
+      aria-label={m.shell_projects()}
+      tabindex="-1"
+      onkeydown={onTablistKeydown}
+    >
+      {#each [{ id: "active" as SidebarTab, label: m.shell_tab_active() }, { id: "archived" as SidebarTab, label: m.shell_tab_archived() }, { id: "all" as SidebarTab, label: m.shell_tab_all() }] as tab (tab.id)}
+        <button
+          type="button"
+          id={`sidebar-tab-${tab.id}`}
+          role="tab"
+          aria-selected={activeTab === tab.id}
+          aria-controls="sidebar-sessions"
+          tabindex={activeTab === tab.id ? 0 : -1}
+          class={cn(
+            "flex-1 rounded-md px-1.5 py-1 text-[11px] font-semibold transition-colors select-none",
+            activeTab === tab.id
+              ? "bg-selection text-foreground ring-1 ring-signal/40 ring-inset"
+              : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+          )}
+          onclick={() => selectTab(tab.id)}
+        >
+          {tab.label}
+        </button>
+      {/each}
     </div>
   </div>
 
   <!-- Session list (grouped by project) -->
-  <div class="scrollbar-thin flex-1 overflow-y-auto p-2">
+  <div
+    id="sidebar-sessions"
+    class="scrollbar-thin flex-1 overflow-y-auto p-2"
+    role="tabpanel"
+    aria-labelledby={`sidebar-tab-${activeTab}`}
+  >
     <!-- Attention is a filter over the list, not a second copy of it: the
          same session must not appear twice. -->
     {#if needsAttentionSessions.length > 0 && searchQuery.trim() === ""}
@@ -439,23 +1022,23 @@
           </li>
         {/each}
       </ul>
-    {:else if projectGroups.length === 0}
+    {:else if SESSION_GROUPS.length === 0}
       <div class="text-muted-foreground p-3 text-center text-[13px]">
         {searchQuery ? m.shell_no_matching_results() : m.shell_no_projects_yet()}
       </div>
     {:else}
       <div class="flex flex-col gap-2.5">
-        {#each projectGroups as group (group.projectId)}
-          {@const isCollapsed = isProjectCollapsed(group.projectId)}
+        {#each SESSION_GROUPS as group (group.key)}
+          {@const isCollapsed = isGroupCollapsed(group.key)}
           <div animate:flip={{ duration: motion.duration(180) }} class="flex flex-col">
-            <!-- Project header -->
+            <!-- Group header (project / worktree / time bucket) -->
             <div
               class="group/proj flex items-center justify-between rounded-md px-1.5 py-1 text-[13px] hover:bg-muted/40 transition-colors"
             >
               <button
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-1.5 text-left font-semibold text-foreground/90 select-none"
-                onclick={() => toggleProject(group.projectId)}
+                onclick={() => toggleGroup(group.key)}
               >
                 <span class="text-muted-foreground shrink-0">
                   {#if isCollapsed}
@@ -464,8 +1047,14 @@
                     <ChevronDownIcon class="size-4" />
                   {/if}
                 </span>
-                <FolderGit2Icon class="size-4 text-muted-foreground shrink-0" />
-                <span class="truncate">{group.projectName}</span>
+                {#if viewMode === "worktree"}
+                  <GitBranchIcon class="size-4 text-muted-foreground shrink-0" />
+                {:else if viewMode === "time"}
+                  <HistoryIcon class="size-4 text-muted-foreground shrink-0" />
+                {:else}
+                  <FolderGit2Icon class="size-4 text-muted-foreground shrink-0" />
+                {/if}
+                <span class="truncate">{group.title}</span>
                 {#if group.pendingCount > 0}
                   <Badge variant="destructive" class="px-1 py-0 text-[11px] leading-tight shrink-0">
                     {group.pendingCount}
@@ -481,43 +1070,46 @@
 
               <div class="flex items-center gap-1 shrink-0 ml-1">
                 <span class="text-muted-foreground text-[11px]">
-                  {group.sessions.length}
+                  {group.rows.length}
                 </span>
-                <a
-                  href={`/?project=${encodeURIComponent(group.projectId)}`}
-                  onclick={handleLinkClick}
-                  class="hover:bg-accent text-muted-foreground/60 hover:text-foreground rounded p-0.5 transition-colors"
-                  title={m.shell_start_new_session_in_project({ project: group.projectName })}
-                >
-                  <PlusIcon class="size-3" />
-                </a>
+                {#if group.projectId !== null}
+                  <a
+                    href={`/?project=${encodeURIComponent(group.projectId)}`}
+                    onclick={handleLinkClick}
+                    class="hover:bg-accent text-muted-foreground/60 hover:text-foreground rounded p-0.5 transition-colors"
+                    title={m.shell_start_new_session_in_project({ project: group.title })}
+                  >
+                    <PlusIcon class="size-3" />
+                  </a>
+                {/if}
               </div>
             </div>
 
-            <!-- Sessions in the project -->
+            {#if group.subtitle !== null}
+              <div class="text-muted-foreground -mt-0.5 mb-0.5 truncate px-1.5 pl-8 text-[11px]">
+                {group.subtitle}
+              </div>
+            {/if}
+
+            <!-- Sessions in the group -->
             {#if !isCollapsed}
               <ul
                 transition:slide|local={{ duration: projectsReady ? motion.duration(160) : 0 }}
                 class="ml-2.5 border-l border-border/60 pl-2 flex list-none flex-col gap-0.5 p-0 mt-0.5"
               >
-                {#each group.sessions as session (session.session_id)}
-                  <li animate:flip={{ duration: motion.duration(180) }}>
-                    {@render sessionRow(session)}
+                {#each group.rows as row (row.session.session_id)}
+                  <li
+                    animate:flip={{ duration: motion.duration(180) }}
+                    style={row.depth > 0 ? `margin-left: ${row.depth * 0.75}rem` : undefined}
+                  >
+                    {@render sessionRow(row.session, row.depth > 0)}
                   </li>
                 {/each}
-                {#if group.sessions.length === 0 && !sync.hasLoadedProjectSessions(group.projectId)}
+                {#if group.hiddenCount > 0 && group.projectId !== null}
                   <li class="py-1 px-1.5">
-                    {#if group.hasSessions}
-                      {@render loadSessionsButton(group.projectId, m.shell_load_sessions())}
-                    {:else}
-                      {@render startSessionLink(group.projectId)}
-                    {/if}
+                    {@render showMoreButton(group.projectId, group.hiddenCount)}
                   </li>
-                {:else if sync.hasMoreSessions(group.projectId)}
-                  <li class="py-1 px-1.5">
-                    {@render loadSessionsButton(group.projectId, m.shell_load_older_sessions())}
-                  </li>
-                {:else if group.sessions.length === 0}
+                {:else if group.rows.length === 0 && group.projectId !== null && !group.hasSessions}
                   <li class="py-1 px-1.5 text-[11px] text-muted-foreground">
                     {@render startSessionLink(group.projectId)}
                   </li>
@@ -526,43 +1118,22 @@
             {/if}
           </div>
         {/each}
-      </div>
-    {/if}
 
-    <!-- Archived sessions (collapsible; hidden while the attention filter owns
-         the list, since that list already includes archived waiting sessions) -->
-    {#if archivedSessions.length > 0 && !attentionFilterActive}
-      <div class="mt-3 border-t pt-2">
-        <button
-          type="button"
-          class="text-muted-foreground hover:text-foreground flex w-full items-center justify-between px-1 py-0.5 text-[11px] font-semibold tracking-wider uppercase select-none"
-          onclick={() => (showArchivedSection = !showArchivedSection)}
-        >
-          <span class="flex items-center gap-1.5">
-            <ArchiveIcon class="size-3" />
-            <span>{m.shell_archived()}</span>
-            <span class="bg-muted rounded-full px-1.5 py-0.2 text-[11px]">
-              {archivedSessions.length}
-            </span>
-          </span>
-          {#if showArchivedSection}
-            <ChevronDownIcon class="size-3" />
-          {:else}
-            <ChevronRightIcon class="size-3" />
-          {/if}
-        </button>
-
-        {#if showArchivedSection}
-          <ul
-            transition:slide|local={{ duration: motion.duration(160) }}
-            class="mt-1 flex list-none flex-col gap-0.5 p-0"
-          >
-            {#each archivedSessions as session (session.session_id)}
-              <li animate:flip={{ duration: motion.duration(180) }}>
-                {@render sessionRow(session)}
-              </li>
-            {/each}
-          </ul>
+        <!-- Global continuation for the Worktree / Time views -->
+        {#if viewMode !== "project" && sync.sidebarHasMorePage()}
+          <div class="pt-1">
+            <button
+              type="button"
+              class="text-muted-foreground hover:text-foreground hover:bg-accent flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] select-none disabled:opacity-60"
+              disabled={sync.sidebarLoading}
+              onclick={() => void sync.loadMoreSidebarPage()}
+            >
+              {#if sync.sidebarLoading}
+                <LoaderCircleIcon class="size-3 animate-spin" />
+              {/if}
+              {m.shell_load_more()}
+            </button>
+          </div>
         {/if}
       </div>
     {/if}
@@ -575,17 +1146,17 @@
   </div>
 </aside>
 
-{#snippet loadSessionsButton(projectId: string, label: string)}
+{#snippet showMoreButton(projectId: string, remaining: number)}
   <button
     type="button"
     class="text-muted-foreground hover:text-foreground hover:bg-accent flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] select-none disabled:opacity-60"
-    disabled={sync.sessionsLoadingMore(projectId)}
-    onclick={() => void sync.loadMoreSessions(projectId)}
+    disabled={sync.sidebarLoadingMore(projectId)}
+    onclick={() => void sync.loadMoreSidebar(projectId)}
   >
-    {#if sync.sessionsLoadingMore(projectId)}
+    {#if sync.sidebarLoadingMore(projectId)}
       <LoaderCircleIcon class="size-3 animate-spin" />
     {/if}
-    {label}
+    {remaining > 0 ? m.shell_show_more({ count: remaining }) : m.shell_show_more_unknown()}
   </button>
 {/snippet}
 
@@ -600,7 +1171,7 @@
   </a>
 {/snippet}
 
-{#snippet sessionRow(session: SessionSummary)}
+{#snippet sessionRow(session: SessionSummary, forked = false)}
   {@const isActive = activeSessionId === session.session_id}
   {@const isArchived = session.archived_at !== null}
   {@const isWaiting = isWaitingSessionStatus(session.status)}
@@ -609,7 +1180,7 @@
   {@const attentionLabel = isWaiting || isError ? sessionAttentionBadgeLabel(session.status) : null}
   {@const node = getNode(session.node_id)}
   {@const nodeAvail = getNodeAvailability(node, sync.wsConnected, sync.wsReconnecting)}
-  {@const isPinned = pinned.isPinned(session.session_id)}
+  {@const isPinned = session.pinned_at !== null}
   {@const isUnread = sync.hasUnread(session.session_id)}
   <Tooltip.Provider delayDuration={400}>
     <Tooltip.Root>
@@ -670,6 +1241,15 @@
             {/if}
 
             <!-- Title -->
+            {#if forked}
+              <span
+                class="text-muted-foreground shrink-0"
+                title={m.session_details_forked_from()}
+                aria-label={m.session_details_forked_from()}
+              >
+                <GitForkIcon class="size-3" />
+              </span>
+            {/if}
             <span class="min-w-0 flex-1 truncate">{session.title}</span>
 
             {#if attentionLabel}
@@ -710,25 +1290,48 @@
               <div
                 class="session-row-actions flex shrink-0 items-center gap-1 overflow-hidden transition-opacity"
               >
-                <!-- Archive / delete menu -->
-                <SessionActionsMenu {session} align="end" iconClass="size-3.5" />
-
-                <!-- Pin button -->
+                <!-- One-click archive (archived rows restore) -->
                 <button
                   type="button"
-                  class={cn(
-                    "hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors",
-                    isPinned && "text-signal",
-                  )}
-                  title={isPinned ? m.shell_unpin() : m.shell_pin()}
+                  class="hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors"
+                  title={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
+                  aria-label={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
                   onclick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    pinned.toggle(session.session_id);
+                    void toggleArchive(session, isArchived);
                   }}
                 >
-                  <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
+                  {#if isArchived}
+                    <ArchiveRestoreIcon class="size-3" />
+                  {:else}
+                    <ArchiveIcon class="size-3" />
+                  {/if}
                 </button>
+
+                <!-- Delete / rename menu -->
+                <SessionActionsMenu {session} align="end" iconClass="size-3.5" />
+
+                <!-- Pin button. Archiving always unpins and pinning an archived
+                     session is rejected, so archived rows do not offer it. -->
+                {#if !isArchived}
+                  <button
+                    type="button"
+                    class={cn(
+                      "hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors",
+                      isPinned && "text-signal",
+                    )}
+                    title={isPinned ? m.shell_unpin() : m.shell_pin()}
+                    aria-label={isPinned ? m.shell_unpin() : m.shell_pin()}
+                    onclick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void sync.pinSession(session.session_id, !isPinned);
+                    }}
+                  >
+                    <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
+                  </button>
+                {/if}
               </div>
             </div>
           </a>

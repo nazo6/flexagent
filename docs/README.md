@@ -9,15 +9,16 @@ Protocol）対応コーディングエージェントを「好きな場所から
 ## コアコンセプト
 
 1. **単一バイナリ (`fxg`) による完結**:
-   - Rust製の単一バイナリ `fxg` に、**CLI (`fxg session new` 等)**、**ノード
+   - Rust製の単一バイナリ `fxg` に、**CLI (ライフサイクル操作)**、**ノード
      (`fxg node`)**、**ハブ
      (`fxg hub`)**、および **Web UI / PWA (`rust-embed`)**
-     をすべて内包します。
+     をすべて内包します。クライアント面 (Web UI / REST / WS / Push) は
+     ハブだけが提供し、ノードはループバックの制御 API のみを持ちます。
 2. **ローカルファースト & 遅延同期 (Store-and-Forward)**:
    - 各ノード（PC / VPS / WSL）がローカルSQLite (`node.db`)
-     とローカルWeb UI (`http://localhost:7860`。7860 が使用中の場合は空きポートへ
-     フォールバックし、実際のアドレスは `<state>/node/node.addr` に記録)
-     を持ち、ハブが停止していても100%自立稼働します。ハブ復旧時に未送信イベントを自動同期します。
+     とイベントログを持ち、セッションの実行と記録はハブが停止していても
+     継続します。UI と操作はハブ経由に一本化され、ハブ復旧時に未送信イベントを
+     自動同期します。
 3. **UIの完全統一 (Web / Desktop / Android PWA)**:
    - PCブラウザもAndroid端末も、単一の **PWA (Progressive Web App) + Web Push
      (VAPID)** で操作します。ネイティブアプリのビルド環境（Android SDK /
@@ -31,7 +32,8 @@ Protocol）対応コーディングエージェントを「好きな場所から
      ノードを配置して別ノードとして統合）。
 6. **LAN/VPN限定運用とブラウザ攻撃防御 (Defense in Depth)**:
    - ハブはLAN/プライベートVPN（Tailscale等）限定公開を前提とし、ノードは
-     `127.0.0.1:7860`（既定。衝突時はループバックの空きポート）のみにバインド。
+     `127.0.0.1:7860`（既定。衝突時はループバックの空きポート）の制御 API
+     のみにバインド。
      暗号論的トークン認証、Host/Originヘッダ検証（DNS
      Rebinding/CSWSH対策）、リモートPTY制御、および緊急キルスイッチ（Panic
      Button）を標準装備します。
@@ -82,11 +84,11 @@ flexagent/
 ├── crates/
 │   ├── fxg-protocol/           # 共通型定義・ACP正規化イベント・WS/Stdioメッセージ (specta対応)
 │   ├── fxg-db/                 # SQLiteスキーマ管理・クエリレイヤー (hub.db / node.db 共用・分離)
-│   ├── fxg-pty/                # ConPTY/Unix PTY・Windows Job Object・プロセスツリー管理
-│   ├── fxg-agent/                # ACP Driver（extension 込） / ACP Registry / OpenCodeNativeDriver・AgentCatalog・ローカル PATH コマンド解決
-│   ├── fxg-api/                # Client API 共通層 (REST/WS/PTY ルーター・ClientApiBackend・Web Push・静的UI配信)
-│   ├── fxg-node/               # ノード実装 (ローカルWeb/WS配信・Outbox同期・Project解決)
-│   ├── fxg-hub/                # ハブ実装 (Axum・ノード管理・イベント集約・プロビジョナー)
+│   ├── fxg-pty/                # ConPTY/Unix PTY・Windows Job Object・プロセスツリー管理・PTY 中継チャネル型
+│   ├── fxg-runtime/            # 共通ランタイム基盤 (listen addr 解決・Host/Origin 検証・認証トークン・カウンタ・ログ解決・shutdown)
+│   ├── fxg-agent/              # ACP Driver（extension 込） / ACP Registry / OpenCodeNativeDriver・AgentCatalog・ローカル PATH コマンド解決
+│   ├── fxg-node/               # ノード実装 (loopback 制御 API・Outbox同期・Project解決)
+│   ├── fxg-hub/                # ハブ実装 (Axum Client REST/WS/PTY WS/Push・静的UI配信・ノード管理・イベント集約・プロビジョナー)
 │   ├── fxg-ui-assets/          # `ui/build` を rust-embed でバイナリに同梱
 │   └── fxg-cli/                # `fxg` バイナリエントリポイント (CLI / node / hub サブコマンド・Web UI自動オープン)
 └── ui/                         # 共通フロントエンド (SvelteKit / Svelte 5 SPA + TypeScript + Tailwind v4 + shadcn-svelte)

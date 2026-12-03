@@ -1,6 +1,6 @@
 //! Server settings, secrets and project profiles.
 
-use fxg_api::{ApiError, ClientInfo};
+use crate::api::{ApiError, ClientInfo};
 use fxg_protocol::SecretId;
 use fxg_protocol::client_api::{ProvisionerSummary, ProvisionersResponse};
 use fxg_protocol::common::ErrorCode;
@@ -270,7 +270,7 @@ fn validate_provisioner(name: &str, definition: &ProvisionerDefinition) -> Resul
     Ok(())
 }
 
-pub(super) fn secret_error(err: HubError) -> ApiError {
+pub(crate) fn secret_error(err: HubError) -> ApiError {
     match err {
         HubError::SecretInvalid(message) => ApiError::from_code(ErrorCode::SecretInvalid, message),
         HubError::Db(fxg_db::DbError::SecretInUse { id, used_by }) => ApiError::from_code(

@@ -23,7 +23,6 @@ import type {
   IssueNodeTokenRequest,
   IssueNodeTokenResponse,
   KillSwitchResponse,
-  MetaResponse,
   NodeSettingsSnapshot,
   NodeSummary,
   NodeTokenSummary,
@@ -59,8 +58,8 @@ import type {
   DiagnosticsResponse,
   SearchHit,
   SearchResponse,
-  SessionArchiveRequest,
-  SessionArchiveResponse,
+  SessionOrganizationResponse,
+  UpdateSessionOrganizationRequest,
   SessionImportRequest,
   SessionImportResponse,
   SessionRenameRequest,
@@ -181,17 +180,12 @@ export class ApiClient {
   // Auth / system
   // ------------------------------------------------------------------
 
-  /** `GET /api/v1/meta` (no auth required; used to detect the connection type). */
-  meta(): Promise<MetaResponse> {
-    return this.#request("GET", "/api/v1/meta");
-  }
-
   /** `GET /api/v1/system/info` */
   systemInfo(): Promise<SystemInfoResponse> {
     return this.#request("GET", "/api/v1/system/info");
   }
 
-  /** `POST /api/v1/auth/login` (issues the role-scoped session Cookie on success). */
+  /** `POST /api/v1/auth/login` (issues the session Cookie on success). */
   async authLogin(token: string): Promise<void> {
     const previous = this.#token;
     this.#token = token;
@@ -205,7 +199,7 @@ export class ApiClient {
     }
   }
 
-  /** `POST /api/v1/auth/logout` (invalidates the role-scoped session Cookie). */
+  /** `POST /api/v1/auth/logout` (invalidates the session Cookie). */
   authLogout(): Promise<void> {
     return this.#request("POST", "/api/v1/auth/logout", { body: {} });
   }
@@ -579,9 +573,15 @@ export class ApiClient {
     filter: {
       projectId?: string | null;
       nodeId?: string | null;
+      agentId?: string | null;
+      /** Comma-separated statuses (`waiting_permission,waiting_input`). */
       status?: string | null;
-      /** Whether to include archived sessions (default `false` = exclude). */
-      includeArchived?: boolean | null;
+      /** `active` (default) / `archived` / `all` */
+      archiveState?: "active" | "archived" | "all" | null;
+      /** Metadata search (title / project / path / branch / agent). */
+      q?: string | null;
+      /** Per-project cap for grouped sidebars (`projectId` unset only). */
+      perProjectLimit?: number | null;
       limit?: number;
       /** Opaque `next_cursor` of the previous page. */
       cursor?: string | null;
@@ -591,8 +591,11 @@ export class ApiClient {
       query: {
         project_id: filter.projectId,
         node_id: filter.nodeId,
+        agent_id: filter.agentId,
         status: filter.status,
-        include_archived: filter.includeArchived,
+        archive_state: filter.archiveState,
+        q: filter.q,
+        per_project_limit: filter.perProjectLimit,
         limit: filter.limit,
         cursor: filter.cursor,
       },
@@ -696,7 +699,6 @@ export class ApiClient {
     });
   }
 
-  /** `POST /api/v1/sessions/:id/archive` (archive / restore). */
   /** `POST /api/v1/sessions/:id/title` (rename). */
   renameSession(sessionId: string, request: SessionRenameRequest): Promise<SessionRenameResponse> {
     return this.#request("POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/title`, {
@@ -704,13 +706,16 @@ export class ApiClient {
     });
   }
 
-  archiveSession(
+  /** `PATCH /api/v1/sessions/:id/organization` (archive / pin). */
+  updateSessionOrganization(
     sessionId: string,
-    request: SessionArchiveRequest,
-  ): Promise<SessionArchiveResponse> {
-    return this.#request("POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/archive`, {
-      body: request,
-    });
+    request: UpdateSessionOrganizationRequest,
+  ): Promise<SessionOrganizationResponse> {
+    return this.#request(
+      "PATCH",
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/organization`,
+      { body: request },
+    );
   }
 
   /** `DELETE /api/v1/sessions/:id` (delete; erases the conversation log irreversibly). */
@@ -752,12 +757,6 @@ export class ApiClient {
   // ------------------------------------------------------------------
   // Agent management / access tokens (Phase D)
   // ------------------------------------------------------------------
-
-  /** `GET /api/v1/agents` (ACP Registry catalog + node install status). */
-  async agents(): Promise<AgentSummary[]> {
-    const response = await this.#request<AgentsResponse>("GET", "/api/v1/agents");
-    return response.agents;
-  }
 
   /** `POST /api/v1/nodes/:id/agents/refresh` (force-refresh the catalog) */
   refreshAgentsCatalog(nodeId: string): Promise<AgentOpResponse> {

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE sessions\n           SET title = 'New Session',\n               status = ?,\n               current_mode = NULL,\n               permission_policy = 'ask',\n               available_modes_json = '[]',\n               available_commands_json = '[]',\n               config_options_json = '[]',\n               usage_json = NULL,\n               agent_session_id = NULL,\n               fork_scope = 'none',\n               deleted_at = NULL,\n               last_node_seq = 0,\n               updated_at = created_at\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "98e85c16364c47633a23b8f7adfd1c40f74ba06104cb7be59a76b4d1880bcc2f"
+}

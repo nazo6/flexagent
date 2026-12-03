@@ -27,9 +27,7 @@
 
   const canShowMore = $derived(hits.length >= limit && limit < SEARCH_MAX);
 
-  const scopeLabel = $derived(
-    connection.role === "hub" ? m.search_scope_hub() : m.search_scope_node(),
-  );
+  const scopeLabel = m.search_scope_hub();
 
   async function runSearch(needle: string, nextLimit: number): Promise<void> {
     if (searching) return;

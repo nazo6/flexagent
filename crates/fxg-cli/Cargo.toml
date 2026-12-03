@@ -14,24 +14,20 @@ path = "src/main.rs"
 anstream = "1.0.0"
 anstyle = "1.0.14"
 anyhow = { workspace = true }
-comfy-table = { version = "8.0.1", features = ["custom_styling"] }
 dirs.workspace = true
 dunce.workspace = true
-futures-util = { workspace = true }
 fxg-agent = { workspace = true }
-fxg-api = { workspace = true }
 fxg-db = { workspace = true }
 fxg-hub = { workspace = true }
 fxg-node = { workspace = true }
 fxg-protocol = { workspace = true }
+fxg-runtime = { workspace = true }
 libc.workspace = true
 opener = "0.9.0"
-png = "0.18"
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -41,16 +37,8 @@ usage-rs = { workspace = true }
 tempfile = { workspace = true }
 usage-rs = { workspace = true, features = ["test"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-tray-icon = { version = "0.26", default-features = false, features = ["ksni"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-tao = "0.37"
-tray-icon = { version = "0.26", default-features = false }
-
 [target.'cfg(target_os = "windows")'.dependencies]
-tray-icon = { version = "0.26", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
 [lints]
 workspace = true

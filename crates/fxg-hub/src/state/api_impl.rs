@@ -1,98 +1,37 @@
-//! `ClientApiBackend` implementation for the hub.
+//! Hub client-facing operations (command relay, Node RPC, PTY relay, tokens).
 //!
 //! Session lifecycle methods live in `sessions.rs`; hub settings and secrets live in
 //! `settings.rs`.
 
-use async_trait::async_trait;
-use fxg_api::{
-    ApiError, ClientApiBackend, ClientCommand, ClientEvent, ClientInfo, PtyChannelError,
-    PtyChannelEvent, PtyOpenOutcome, PtyOpenParams, SystemExtras, auth,
-};
-use fxg_db::Db;
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{
+    AgentAuthMethodsResponse, AgentCapabilitiesPreview, AgentLoginRequest, AgentLoginResponse,
     AgentManagementSnapshot, AgentMcpAction, AgentMcpDefinition, AgentOpResponse,
-    AgentUsageResponse, AgentsResponse, ConnectionRole, CreateSessionRequest,
-    CreateSessionResponse, CreateWorktreeRequest, ExternalSessionListResponse,
+    AgentUsageResponse, AgentsResponse, CreateWorktreeRequest, ExternalSessionListResponse,
     IssueNodeTokenRequest, IssueNodeTokenResponse, KillSwitchResponse, NodeTokenSummary,
-    NodeTokensResponse, ProjectLinkRequest, ProjectLinkResponse, ProjectScanRequest,
-    ProjectScanResponse, ProjectUnlinkRequest, ProjectUnlinkResponse, ProvisionersResponse,
-    PruneWorktreesRequest, PushSubscribeRequest, PushSubscribeResponse, RemoveWorktreeRequest,
-    RespondElicitationRequest, RespondElicitationResponse, RespondPermissionRequest,
-    RespondPermissionResponse, ResumeSessionRequest, ResumeSessionResponse,
-    RotateAuthTokenResponse, SessionArchiveRequest, SessionArchiveResponse, SessionImportRequest,
-    SessionImportResponse, SessionRenameRequest, SessionRenameResponse, WorktreeInfo,
-    WorktreesResponse,
+    NodeTokensResponse, ProbeAgentRequest, ProjectLinkRequest, ProjectLinkResponse, ProjectPreview,
+    ProjectPreviewRequest, ProjectScanRequest, ProjectScanResponse, ProjectUnlinkRequest,
+    ProjectUnlinkResponse, PruneWorktreesRequest, PushSubscribeRequest, PushSubscribeResponse,
+    RemoveWorktreeRequest, RotateAuthTokenResponse, SessionImportRequest, SessionImportResponse,
+    WorktreeInfo, WorktreesResponse,
 };
 use fxg_protocol::common::{
-    AgentAction, CommandResult, ComponentHealth, ComponentName, DiffScope, ErrorCode,
-    WorkspaceDiffResponse, WorktreeAction,
+    AgentAction, CommandResult, DiffScope, WorkspaceDiffResponse, WorktreeAction,
 };
 use fxg_protocol::node_hub::{HubToNodeMsg, NodeRpcRequest, NodeRpcResponse};
-use fxg_protocol::settings::{
-    HubSettingsSnapshot, SecretsResponse, UpdateHubSettingsRequest, UpsertSecretRequest,
-};
 use fxg_protocol::util::uuid_v7;
-use fxg_protocol::{NodeId, SecretId};
+use fxg_protocol::{NodeId, ProjectId};
+use fxg_pty::channel::{PtyChannelError, PtyChannelEvent, PtyOpenOutcome, PtyOpenParams};
+use fxg_runtime::auth;
 use tokio::sync::broadcast;
 
+use crate::api::{ApiError, ClientCommand, ClientInfo};
+
 use super::HubState;
-use super::settings::secret_error;
 
-#[async_trait]
-impl ClientApiBackend for HubState {
-    fn db(&self) -> &Db {
-        &self.inner.db
-    }
-
-    fn request_shutdown(&self) -> bool {
-        HubState::request_shutdown(self);
-        true
-    }
-
-    fn auth_token(&self) -> String {
-        HubState::auth_token(self)
-    }
-
-    fn connection_role(&self) -> ConnectionRole {
-        ConnectionRole::Hub
-    }
-
-    fn diagnostics_counters(&self) -> Option<&fxg_api::DiagnosticsCounters> {
-        Some(HubState::diagnostics_counters(self))
-    }
-
-    fn data_dir(&self) -> Option<std::path::PathBuf> {
-        Some(self.inner.options.paths.data_dir())
-    }
-
-    fn log_path(&self) -> Option<std::path::PathBuf> {
-        Some(self.inner.options.paths.log_path())
-    }
-
-    async fn role_health(&self, now: i64) -> Vec<ComponentHealth> {
-        vec![ComponentHealth::ok(ComponentName::Hub, now)]
-    }
-
-    async fn system_extras(&self) -> Result<SystemExtras, ApiError> {
-        Ok(SystemExtras {
-            vapid_public_key: Some(self.inner.push.public_key().to_owned()),
-            ..SystemExtras::default()
-        })
-    }
-
-    fn subscribe_client_events(&self) -> broadcast::Receiver<ClientEvent> {
-        self.inner.client_events.subscribe()
-    }
-
-    fn publish_client_event(&self, event: ClientEvent) {
-        fxg_protocol::discard_with!(
-            self.inner.client_events.send(event),
-            "broadcast a client event"
-        );
-    }
-
-    async fn dispatch_command(&self, command: ClientCommand) -> CommandResult {
+impl HubState {
+    /// Executes a command from Client WS or REST and returns a `CommandResult`.
+    pub(crate) async fn dispatch_command(&self, command: ClientCommand) -> CommandResult {
         let command_id = command.command_id().to_owned();
         let (node_id, message) = match &command {
             ClientCommand::SendPrompt {
@@ -122,13 +61,28 @@ impl ClientApiBackend for HubState {
         };
 
         match node_id {
-            Ok(node_id) => self.run_ws_command(&node_id, &command_id, message).await,
+            Ok(node_id) => {
+                let result = self.run_ws_command(&node_id, &command_id, message).await;
+                // A prompt sent to an archived session activates it again (the
+                // request may have come from any client, including one still on
+                // the Archived tab).
+                if let ClientCommand::SendPrompt { session_id, .. } = &command
+                    && result.success
+                    && let Err(err) = self.unarchive_after_prompt(session_id).await
+                {
+                    tracing::warn!(
+                        session_id = session_id.as_str(),
+                        "failed to clear the archive flag after a prompt: {err}"
+                    );
+                }
+                result
+            }
             // Return immediately without queueing when the node is offline or the session unknown
             Err(err) => command_failure(command_id, err),
         }
     }
 
-    async fn prune_worktrees(
+    pub(crate) async fn prune_worktrees(
         &self,
         project_id: &str,
         request: PruneWorktreesRequest,
@@ -161,18 +115,13 @@ impl ClientApiBackend for HubState {
         Ok(())
     }
 
-    async fn scan_projects(
+    pub(crate) async fn scan_projects(
         &self,
         node_id: &str,
         request: ProjectScanRequest,
         client: ClientInfo,
     ) -> Result<ProjectScanResponse, ApiError> {
-        if !self
-            .inner
-            .hub
-            .is_online(&fxg_protocol::NodeId::from(node_id))
-            .await
-        {
+        if !self.inner.hub.is_online(&NodeId::from(node_id)).await {
             return Err(ApiError::node_offline(
                 node_id,
                 format!("node is offline: {node_id}"),
@@ -180,7 +129,7 @@ impl ClientApiBackend for HubState {
         }
         let response = match self
             .node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::ProjectScan {
                     dir: request.dir.clone(),
                 },
@@ -205,18 +154,13 @@ impl ClientApiBackend for HubState {
         Ok(response)
     }
 
-    async fn link_project(
+    pub(crate) async fn link_project(
         &self,
         node_id: &str,
         request: ProjectLinkRequest,
         client: ClientInfo,
     ) -> Result<ProjectLinkResponse, ApiError> {
-        if !self
-            .inner
-            .hub
-            .is_online(&fxg_protocol::NodeId::from(node_id))
-            .await
-        {
+        if !self.inner.hub.is_online(&NodeId::from(node_id)).await {
             return Err(ApiError::node_offline(
                 node_id,
                 format!("node is offline: {node_id}"),
@@ -224,7 +168,7 @@ impl ClientApiBackend for HubState {
         }
         let response = match self
             .node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::ProjectLink {
                     project_id: request.project_id.clone(),
                     local_path: request.local_path.clone(),
@@ -250,18 +194,13 @@ impl ClientApiBackend for HubState {
         Ok(response)
     }
 
-    async fn unlink_project(
+    pub(crate) async fn unlink_project(
         &self,
         node_id: &str,
         request: ProjectUnlinkRequest,
         client: ClientInfo,
     ) -> Result<ProjectUnlinkResponse, ApiError> {
-        if !self
-            .inner
-            .hub
-            .is_online(&fxg_protocol::NodeId::from(node_id))
-            .await
-        {
+        if !self.inner.hub.is_online(&NodeId::from(node_id)).await {
             return Err(ApiError::node_offline(
                 node_id,
                 format!("node is offline: {node_id}"),
@@ -269,7 +208,7 @@ impl ClientApiBackend for HubState {
         }
         let response = match self
             .node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::UnlinkProject {
                     local_path: request.local_path.clone(),
                 },
@@ -293,20 +232,51 @@ impl ClientApiBackend for HubState {
         Ok(response)
     }
 
-    async fn list_agents(&self) -> Result<AgentsResponse, ApiError> {
-        // The hub does not pick a representative node anymore.
-        Err(ApiError::from_code(
-            ErrorCode::InvalidState,
-            "specify a node: GET /api/v1/nodes/{node_id}/agents",
-        ))
+    pub(crate) async fn inspect_project(
+        &self,
+        node_id: &str,
+        request: ProjectPreviewRequest,
+        client: ClientInfo,
+    ) -> Result<ProjectPreview, ApiError> {
+        let response = self
+            .execute_node_rpc(
+                &NodeId::from(node_id),
+                NodeRpcRequest::InspectProject {
+                    local_path: request.local_path,
+                },
+                Some(client),
+            )
+            .await?;
+        match response {
+            NodeRpcResponse::ProjectPreview { preview } => Ok(preview),
+            _ => Err(ApiError::internal("unexpected node RPC response")),
+        }
     }
 
-    async fn list_agents_node(&self, node_id: &str) -> Result<AgentsResponse, ApiError> {
-        let mut response = match self
-            .node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
-                NodeRpcRequest::ListAgents,
+    pub(crate) async fn add_project(
+        &self,
+        node_id: &str,
+        request: ProjectPreviewRequest,
+        client: ClientInfo,
+    ) -> Result<ProjectPreview, ApiError> {
+        let response = self
+            .execute_node_rpc(
+                &NodeId::from(node_id),
+                NodeRpcRequest::AddProject {
+                    local_path: request.local_path,
+                },
+                Some(client),
             )
+            .await?;
+        match response {
+            NodeRpcResponse::ProjectPreview { preview } => Ok(preview),
+            _ => Err(ApiError::internal("unexpected node RPC response")),
+        }
+    }
+
+    pub(crate) async fn list_agents_node(&self, node_id: &str) -> Result<AgentsResponse, ApiError> {
+        let mut response = match self
+            .node_rpc(&NodeId::from(node_id), NodeRpcRequest::ListAgents)
             .await?
         {
             NodeRpcResponse::Agents { response } => response,
@@ -325,7 +295,32 @@ impl ClientApiBackend for HubState {
         Ok(response)
     }
 
-    async fn agent_usage(
+    pub(crate) async fn probe_agent_config(
+        &self,
+        node_id: &str,
+        agent_id: &str,
+        request: ProbeAgentRequest,
+        client: ClientInfo,
+    ) -> Result<AgentCapabilitiesPreview, ApiError> {
+        let response = self
+            .execute_node_rpc(
+                &NodeId::from(node_id),
+                NodeRpcRequest::ProbeAgentConfig {
+                    agent_id: agent_id.to_owned(),
+                    local_path: request.local_path,
+                    force: request.force,
+                    initial_config: request.initial_config,
+                },
+                Some(client),
+            )
+            .await?;
+        match response {
+            NodeRpcResponse::AgentCapabilities { preview } => Ok(preview),
+            _ => Err(ApiError::internal("unexpected node RPC response")),
+        }
+    }
+
+    pub(crate) async fn agent_usage(
         &self,
         node_id: &str,
         agent_id: &str,
@@ -334,7 +329,7 @@ impl ClientApiBackend for HubState {
     ) -> Result<AgentUsageResponse, ApiError> {
         let response = self
             .execute_node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::AgentUsage {
                     agent_id: agent_id.to_owned(),
                     local_path,
@@ -349,14 +344,14 @@ impl ClientApiBackend for HubState {
         }
     }
 
-    async fn agent_auth_methods(
+    pub(crate) async fn agent_auth_methods(
         &self,
         node_id: &str,
         agent_id: &str,
-    ) -> Result<fxg_protocol::client_api::AgentAuthMethodsResponse, ApiError> {
+    ) -> Result<AgentAuthMethodsResponse, ApiError> {
         let response = self
             .execute_node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::AgentAuthMethods {
                     agent_id: agent_id.to_owned(),
                 },
@@ -365,22 +360,22 @@ impl ClientApiBackend for HubState {
             .await?;
         match response {
             NodeRpcResponse::AgentAuthMethods { methods } => {
-                Ok(fxg_protocol::client_api::AgentAuthMethodsResponse { methods })
+                Ok(AgentAuthMethodsResponse { methods })
             }
             _ => Err(ApiError::internal("unexpected node RPC response")),
         }
     }
 
-    async fn agent_login(
+    pub(crate) async fn agent_login(
         &self,
         node_id: &str,
         agent_id: &str,
-        request: fxg_protocol::client_api::AgentLoginRequest,
+        request: AgentLoginRequest,
         client: ClientInfo,
-    ) -> Result<fxg_protocol::client_api::AgentLoginResponse, ApiError> {
+    ) -> Result<AgentLoginResponse, ApiError> {
         let response = self
             .execute_node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::AgentLogin {
                     agent_id: agent_id.to_owned(),
                     method_id: request.method_id.clone(),
@@ -402,20 +397,20 @@ impl ClientApiBackend for HubState {
                     }),
                 )
                 .await;
-                Ok(fxg_protocol::client_api::AgentLoginResponse { agent_id })
+                Ok(AgentLoginResponse { agent_id })
             }
             _ => Err(ApiError::internal("unexpected node RPC response")),
         }
     }
 
-    async fn agent_management(
+    pub(crate) async fn agent_management(
         &self,
         node_id: &str,
         agent_id: &str,
     ) -> Result<AgentManagementSnapshot, ApiError> {
         let response = self
             .execute_node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::AgentManagement {
                     agent_id: agent_id.to_owned(),
                 },
@@ -428,7 +423,7 @@ impl ClientApiBackend for HubState {
         }
     }
 
-    async fn agent_mcp_action(
+    pub(crate) async fn agent_mcp_action(
         &self,
         node_id: &str,
         agent_id: &str,
@@ -437,7 +432,7 @@ impl ClientApiBackend for HubState {
     ) -> Result<AgentManagementSnapshot, ApiError> {
         let response = self
             .execute_node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::AgentMcpAction {
                     agent_id: agent_id.to_owned(),
                     name: name.to_owned(),
@@ -452,7 +447,7 @@ impl ClientApiBackend for HubState {
         }
     }
 
-    async fn agent_mcp_upsert(
+    pub(crate) async fn agent_mcp_upsert(
         &self,
         node_id: &str,
         agent_id: &str,
@@ -461,7 +456,7 @@ impl ClientApiBackend for HubState {
     ) -> Result<AgentManagementSnapshot, ApiError> {
         let response = self
             .execute_node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::AgentMcpUpsert {
                     agent_id: agent_id.to_owned(),
                     name: name.to_owned(),
@@ -476,7 +471,7 @@ impl ClientApiBackend for HubState {
         }
     }
 
-    async fn agent_mcp_remove(
+    pub(crate) async fn agent_mcp_remove(
         &self,
         node_id: &str,
         agent_id: &str,
@@ -484,7 +479,7 @@ impl ClientApiBackend for HubState {
     ) -> Result<AgentManagementSnapshot, ApiError> {
         let response = self
             .execute_node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::AgentMcpRemove {
                     agent_id: agent_id.to_owned(),
                     name: name.to_owned(),
@@ -498,18 +493,13 @@ impl ClientApiBackend for HubState {
         }
     }
 
-    async fn manage_agent(
+    pub(crate) async fn manage_agent(
         &self,
         node_id: &str,
         action: AgentAction,
         client: ClientInfo,
     ) -> Result<AgentOpResponse, ApiError> {
-        if !self
-            .inner
-            .hub
-            .is_online(&fxg_protocol::NodeId::from(node_id))
-            .await
-        {
+        if !self.inner.hub.is_online(&NodeId::from(node_id)).await {
             return Err(ApiError::node_offline(
                 node_id,
                 format!("node is offline: {node_id}"),
@@ -517,7 +507,7 @@ impl ClientApiBackend for HubState {
         }
         let message = match self
             .node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::ManageAgent {
                     action: action.clone(),
                 },
@@ -541,11 +531,11 @@ impl ClientApiBackend for HubState {
         Ok(AgentOpResponse { message })
     }
 
-    async fn rotate_auth_token(
+    pub(crate) async fn rotate_web_auth_token(
         &self,
         client: ClientInfo,
     ) -> Result<RotateAuthTokenResponse, ApiError> {
-        let token = HubState::rotate_auth_token(self).map_err(ApiError::internal)?;
+        let token = self.rotate_auth_token().map_err(ApiError::internal)?;
         self.record_audit(
             fxg_db::audit::actions::AUTH_TOKEN_ROTATE,
             &client,
@@ -556,7 +546,7 @@ impl ClientApiBackend for HubState {
         Ok(RotateAuthTokenResponse { token })
     }
 
-    async fn node_tokens(&self) -> Result<NodeTokensResponse, ApiError> {
+    pub(crate) async fn node_tokens(&self) -> Result<NodeTokensResponse, ApiError> {
         let tokens = self
             .inner
             .db
@@ -574,7 +564,7 @@ impl ClientApiBackend for HubState {
         })
     }
 
-    async fn issue_node_token(
+    pub(crate) async fn issue_node_token(
         &self,
         request: IssueNodeTokenRequest,
         client: ClientInfo,
@@ -612,7 +602,11 @@ impl ClientApiBackend for HubState {
         })
     }
 
-    async fn revoke_node_token(&self, node_id: &str, client: ClientInfo) -> Result<(), ApiError> {
+    pub(crate) async fn revoke_node_token(
+        &self,
+        node_id: &str,
+        client: ClientInfo,
+    ) -> Result<(), ApiError> {
         self.inner
             .db
             .set_node_token_hash(node_id, None)
@@ -628,15 +622,7 @@ impl ClientApiBackend for HubState {
         Ok(())
     }
 
-    async fn create_session(
-        &self,
-        request: CreateSessionRequest,
-        client: ClientInfo,
-    ) -> Result<CreateSessionResponse, ApiError> {
-        self.create_session_impl(request, client).await
-    }
-
-    async fn import_session(
+    pub(crate) async fn import_session(
         &self,
         request: SessionImportRequest,
         client: ClientInfo,
@@ -679,7 +665,7 @@ impl ClientApiBackend for HubState {
         })
     }
 
-    async fn list_external_sessions(
+    pub(crate) async fn list_external_sessions(
         &self,
         node_id: Option<&str>,
         agents: &[String],
@@ -690,7 +676,7 @@ impl ClientApiBackend for HubState {
         })?;
         let response = self
             .node_rpc(
-                &fxg_protocol::NodeId::from(node_id),
+                &NodeId::from(node_id),
                 NodeRpcRequest::ListExternalSessions {
                     agents: agents.to_vec(),
                     force,
@@ -703,60 +689,10 @@ impl ClientApiBackend for HubState {
         }
     }
 
-    async fn respond_permission(
+    pub(crate) async fn list_worktrees(
         &self,
-        session_id: &str,
-        request_id: &str,
-        request: RespondPermissionRequest,
-        client: ClientInfo,
-    ) -> Result<RespondPermissionResponse, ApiError> {
-        self.respond_permission_impl(session_id, request_id, request, client)
-            .await
-    }
-
-    async fn respond_elicitation(
-        &self,
-        session_id: &str,
-        elicitation_id: &str,
-        request: RespondElicitationRequest,
-        client: ClientInfo,
-    ) -> Result<RespondElicitationResponse, ApiError> {
-        self.respond_elicitation_impl(session_id, elicitation_id, request, client)
-            .await
-    }
-
-    async fn resume_session(
-        &self,
-        session_id: &str,
-        request: ResumeSessionRequest,
-        client: ClientInfo,
-    ) -> Result<ResumeSessionResponse, ApiError> {
-        self.resume_session_impl(session_id, request, client).await
-    }
-
-    async fn archive_session(
-        &self,
-        session_id: &str,
-        request: SessionArchiveRequest,
-        client: ClientInfo,
-    ) -> Result<SessionArchiveResponse, ApiError> {
-        self.archive_session_impl(session_id, request, client).await
-    }
-
-    async fn rename_session(
-        &self,
-        session_id: &str,
-        request: SessionRenameRequest,
-        client: ClientInfo,
-    ) -> Result<SessionRenameResponse, ApiError> {
-        self.rename_session_impl(session_id, request, client).await
-    }
-
-    async fn delete_session(&self, session_id: &str, client: ClientInfo) -> Result<(), ApiError> {
-        self.delete_session_impl(session_id, client).await
-    }
-
-    async fn list_worktrees(&self, project_id: &str) -> Result<WorktreesResponse, ApiError> {
+        project_id: &str,
+    ) -> Result<WorktreesResponse, ApiError> {
         let projects = self
             .inner
             .db
@@ -782,7 +718,7 @@ impl ClientApiBackend for HubState {
         Ok(WorktreesResponse { worktrees })
     }
 
-    async fn create_worktree(
+    pub(crate) async fn create_worktree(
         &self,
         project_id: &str,
         request: CreateWorktreeRequest,
@@ -798,7 +734,7 @@ impl ClientApiBackend for HubState {
             .node_rpc(
                 &request.node_id,
                 NodeRpcRequest::ManageWorktree {
-                    project_id: project_id.into(),
+                    project_id: ProjectId::from(project_id),
                     action: WorktreeAction::Add {
                         branch: request.branch.clone(),
                         base_branch: request.base_branch.clone(),
@@ -829,7 +765,7 @@ impl ClientApiBackend for HubState {
         Ok(info)
     }
 
-    async fn remove_worktree(
+    pub(crate) async fn remove_worktree(
         &self,
         project_id: &str,
         request: RemoveWorktreeRequest,
@@ -844,7 +780,7 @@ impl ClientApiBackend for HubState {
         self.node_rpc(
             &request.node_id,
             NodeRpcRequest::ManageWorktree {
-                project_id: project_id.into(),
+                project_id: ProjectId::from(project_id),
                 action: WorktreeAction::Remove {
                     path: request.path.clone(),
                     force: request.force,
@@ -868,7 +804,7 @@ impl ClientApiBackend for HubState {
         Ok(())
     }
 
-    async fn workspace_diff(
+    pub(crate) async fn workspace_diff(
         &self,
         session_id: &str,
         scope: DiffScope,
@@ -893,46 +829,7 @@ impl ClientApiBackend for HubState {
         }
     }
 
-    async fn provisioners(&self) -> Result<ProvisionersResponse, ApiError> {
-        Ok(self.provisioner_summaries())
-    }
-
-    async fn upsert_provisioner(
-        &self,
-        name: &str,
-        definition: fxg_protocol::settings::ProvisionerDefinition,
-        client: ClientInfo,
-    ) -> Result<ProvisionersResponse, ApiError> {
-        self.save_provisioner(name, definition, &client).await
-    }
-
-    async fn delete_provisioner(&self, name: &str, client: ClientInfo) -> Result<(), ApiError> {
-        self.remove_provisioner(name, &client).await
-    }
-
-    async fn provisioner_test(
-        &self,
-        name: &str,
-    ) -> Result<fxg_protocol::client_api::ProvisionerTestResponse, ApiError> {
-        crate::provisioner::provisioner_test(self, name).await
-    }
-
-    async fn hub_settings(&self) -> Result<HubSettingsSnapshot, ApiError> {
-        self.hub_settings_snapshot()
-            .await
-            .map_err(ApiError::internal)
-    }
-
-    async fn update_hub_settings(
-        &self,
-        request: UpdateHubSettingsRequest,
-    ) -> Result<HubSettingsSnapshot, ApiError> {
-        self.update_hub_settings(&request)
-            .await
-            .map_err(ApiError::internal)
-    }
-
-    async fn execute_node_rpc(
+    pub(crate) async fn execute_node_rpc(
         &self,
         node_id: &NodeId,
         request: NodeRpcRequest,
@@ -942,29 +839,7 @@ impl ClientApiBackend for HubState {
         self.inner.hub.rpc(node_id, &request_id, request).await
     }
 
-    async fn hub_secrets(&self) -> Result<SecretsResponse, ApiError> {
-        HubState::hub_secrets(self)
-            .await
-            .map_err(ApiError::internal)
-    }
-
-    async fn upsert_hub_secret(
-        &self,
-        secret_id: &SecretId,
-        request: UpsertSecretRequest,
-    ) -> Result<SecretsResponse, ApiError> {
-        HubState::upsert_hub_secret(self, secret_id, &request)
-            .await
-            .map_err(secret_error)
-    }
-
-    async fn delete_hub_secret(&self, secret_id: &SecretId) -> Result<SecretsResponse, ApiError> {
-        HubState::delete_hub_secret(self, secret_id)
-            .await
-            .map_err(secret_error)
-    }
-
-    async fn kill_switch(
+    pub(crate) async fn kill_switch(
         &self,
         reason: &str,
         client: ClientInfo,
@@ -991,23 +866,26 @@ impl ClientApiBackend for HubState {
         })
     }
 
-    async fn push_subscribe(
+    pub(crate) async fn push_subscribe(
         &self,
         request: PushSubscribeRequest,
         client: ClientInfo,
     ) -> Result<PushSubscribeResponse, ApiError> {
-        fxg_api::push::register_subscription(&self.inner.db, &request, &client).await
+        crate::push::register_subscription(&self.inner.db, &request, &client).await
     }
 
-    async fn pty_open(&self, params: PtyOpenParams) -> Result<PtyOpenOutcome, PtyChannelError> {
+    pub(crate) async fn pty_open(
+        &self,
+        params: PtyOpenParams,
+    ) -> Result<PtyOpenOutcome, PtyChannelError> {
         self.inner.hub.pty_open(params).await
     }
 
-    async fn pty_attach(&self, pty_id: &str) -> Result<PtyOpenOutcome, PtyChannelError> {
+    pub(crate) async fn pty_attach(&self, pty_id: &str) -> Result<PtyOpenOutcome, PtyChannelError> {
         self.inner.hub.pty_attach(pty_id).await
     }
 
-    async fn pty_subscribe(
+    pub(crate) async fn pty_subscribe(
         &self,
         pty_id: &str,
     ) -> Result<broadcast::Receiver<PtyChannelEvent>, PtyChannelError> {
@@ -1018,7 +896,7 @@ impl ClientApiBackend for HubState {
             .ok_or_else(|| PtyChannelError::not_found(format!("pty session not found: {pty_id}")))
     }
 
-    async fn pty_write(&self, pty_id: &str, data: &[u8]) -> Result<(), PtyChannelError> {
+    pub(crate) async fn pty_write(&self, pty_id: &str, data: &[u8]) -> Result<(), PtyChannelError> {
         use base64::Engine as _;
         let data_b64 = base64::engine::general_purpose::STANDARD.encode(data);
         self.inner
@@ -1033,7 +911,12 @@ impl ClientApiBackend for HubState {
             .await
     }
 
-    async fn pty_resize(&self, pty_id: &str, cols: u16, rows: u16) -> Result<(), PtyChannelError> {
+    pub(crate) async fn pty_resize(
+        &self,
+        pty_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), PtyChannelError> {
         self.inner
             .hub
             .pty_send(
@@ -1047,7 +930,7 @@ impl ClientApiBackend for HubState {
             .await
     }
 
-    async fn pty_kill(&self, pty_id: &str) -> Result<(), PtyChannelError> {
+    pub(crate) async fn pty_kill(&self, pty_id: &str) -> Result<(), PtyChannelError> {
         self.inner
             .hub
             .pty_send(
@@ -1059,21 +942,14 @@ impl ClientApiBackend for HubState {
             .await
     }
 
-    async fn pty_detach(&self, pty_id: &str) {
+    pub(crate) async fn pty_detach(&self, pty_id: &str) {
         self.inner.hub.pty_detach(pty_id).await;
     }
-}
 
-/// Helper that builds a `CommandResult`, with `session_id` on success.
-fn command_failure(command_id: CommandId, err: ApiError) -> CommandResult {
-    CommandResult::failure(command_id, err.into_info())
-}
-
-impl HubState {
     /// Relays a WS command to a node and returns the `CommandResult`.
     async fn run_ws_command(
         &self,
-        node_id: &fxg_protocol::NodeId,
+        node_id: &NodeId,
         command_id: &CommandId,
         message: HubToNodeMsg,
     ) -> CommandResult {
@@ -1082,4 +958,9 @@ impl HubState {
             Err(err) => command_failure(command_id.clone(), err),
         }
     }
+}
+
+/// Helper that builds a `CommandResult`.
+fn command_failure(command_id: CommandId, err: ApiError) -> CommandResult {
+    CommandResult::failure(command_id, err.into_info())
 }

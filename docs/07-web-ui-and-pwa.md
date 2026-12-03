@@ -1,6 +1,6 @@
 # 07. Web UI / Android PWA (`ui/`) 設計
 
-PC ブラウザ、ローカル直結 (`node.addr`、既定 `localhost:7860`)、および Android スマートフォン（ホーム画面追加 PWA）のすべてを単一のレスポンシブ SPA で提供します。
+PC ブラウザと Android スマートフォン（ホーム画面追加 PWA）の両方を、ハブが配信する単一のレスポンシブ SPA で提供します。ノードは Web UI を配信しません。
 
 ---
 
@@ -13,7 +13,7 @@ PC ブラウザ、ローカル直結 (`node.addr`、既定 `localhost:7860`)、�
 - **型安全性**: Rust の `fxg-protocol` から `specta` で自動生成された型定義 (`ui/src/lib/generated/bindings.ts`) をインポートする。
 - **状態管理 & 同期**:
   - Svelte 5 Runes (`$state`, `$derived`) を用いた `*.svelte.ts` クラスベースの WebSocket 差分同期ストア。
-  - 接続先ストア（ハブ / ローカルノード）の `cursor` を保存し、再接続時に `Subscribe { since_cursor }` で差分再開する。DB 再作成・リセット時はカーソルの巻き戻りを検知してタイムラインを破棄し、0 から全量を再同期する。
+  - ハブの `cursor` を保存し、再接続時に `Subscribe { since_cursor }` で差分再開する。DB 再作成・リセット時はカーソルの巻き戻りを検知してタイムラインを破棄し、0 から全量を再同期する。
   - イベントは `event_id` / `(session_id, node_seq)` で upsert し、`LiveStreamDelta` と永続イベントを `message_id` でマージする。
 - **Runes のリアクティブ境界 (`Map` / `Set`)**:
   - `$state` が深く Proxy 化するのは plain object と配列だけのため、時間とともに書き換わるコレクション（`messageDeltas` / `thoughtDeltas` / `toolProgress` / `terminalDeltas` / `pendingPrompts` / `provisioningLogs` 等）は `svelte/reactivity` の `SvelteMap` / `SvelteSet` を使うか、更新のたびに値ごと再代入する（`ui/src/lib/sync/timeline-reactivity.test.svelte.ts` で回帰防止）。
@@ -72,6 +72,7 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 
 1. **サイドバー & 注意喚起（Needs attention）**:
    - ナビゲーション（New / Projects / External / Search / Settings）はアイコンと短いラベルの 1 行にまとめ、セッション一覧へ縦幅を優先する。ラベルの全文はツールチップで示す。
+   - サイドバーは **`Active` / `Archived` / `All`** の 3 タブで切り替え、View ポップオーバーで **`Project` / `Worktree` / `Time`** のグルーピングと Fork 親子ネスト（既定 OFF）を選ぶ（いずれも端末ローカルの `localStorage["fxg:sidebar_view"]`）。`Worktree` は main checkout をプロジェクト名、worktree をブランチ名で見出しにし、同一 Worktree 上のセッションをまとめる。`Time` は `Pinned` / `Today` / `Yesterday` / `Last 7 days` / `Older` のバケットで時系列に並べる。Fork ネストは親が同じグループに存在するときだけ子をインデントし、親が未読み込み・別タブ・削除済みなら通常行として残す（消えない）。（選択タブは端末ローカルの `localStorage["fxg:sidebar_tab"]`）。`Active` は全件、`Archived` / `All` はプロジェクトごとに初期 5 件＋「Show N more」で追加読み込みする。検索・フィルタ（Node / Agent / Status）・タブはハブ API に渡してサーバー側で適用し、端末に読み込み済みの範囲に限定しない。行のホバーアクションからワンクリックで Archive / Unarchive でき、Undo トーストで取り消せる（Archive 時に Pin されていた場合は Undo で Pin も戻す）。Pin は `SessionSummary.pinned_at` を正とし、アーカイブ済みセッションは常に非表示にならない（要対応の承認は Archived タブでも Needs attention に残す）。
    - 専用の承認 Inbox 画面は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、サイドバー上部の「Needs attention」フィルタ・プロジェクト別件数バッジ・各セッション行のステータスアイコン＆ピルで強調表示する。`waiting_permission` / `waiting_input` は対応が必要な間ずっと対象（アーカイブ済みでも残す）。`error` は終端状態であり、端末ローカルの既読状態で「未確認」の間だけ対象とし、セッションを開くかメニューの「Dismiss attention」で解除する。解除後も行の `Error` ピルとヘッダーのステータスは残し、新しい error イベントで再び対象へ戻す。フィルタは同じセッションを一覧の別の場所に重複表示せず、押すと要対応セッションだけの一覧へ切り替わる（サイドバーの検索入力中は解除される）。`running` は signal 色の回転インジケータで実行中を常時示し、`idle` とは区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
    - 未読・既読は端末ローカル（`localStorage`）の状態で、ノード / ハブへは同期しない。ノードのオンライン状態は通常行では緑ドットを出さず、ノード停止・切断など利用できない場合のみ表示する。
    - 承認・質問への回答は該当セッションのチャット内インラインカードで行う。
@@ -104,11 +105,11 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 3. **統一コンポーザー**:
    - 新規セッション画面とセッション詳細画面で同一コンポーザーを使用。「文脈行（新規のみ）→ 入力 → セレクタ行（Agent / Mode / Model / その他）→ アクション行（添付 / 自動承認 / その他 / 中断 / 送信）」の順を固定し、未存在項目は非表示にするだけで位置を動かさない。添付チップの一覧と画像添付ボタンは `ComposerAttachments` / `ComposerAttachImageButton` を共有し、2 画面で同じ見た目・削除・再選択の挙動にする。
    - セッション詳細の入力欄は既定 2 行（内容に応じて自動伸長、上限あり）とし、会話タイムラインへ縦スペースを優先配分する。
-   - 入力途中のプロンプトは複数の下書きとして接続先ストア（ハブは `hub.db`、ノード直結は `node.db`）に保存し、そのストアに接続する端末間で共有する。下書きは本文を初めて入力した時点で作成し、空のコンポーザーは保存しない。コンポーザーの Drafts メニューから切替・新規作成・リネーム・削除ができ、本文はデバウンス付きで自動保存する。保存中 / 未保存の状態を表示し、失敗時はその場で再試行できる。選択中の下書きは端末ローカルの `localStorage` に保持し、内容は同期しない。添付はメモリ内に保持し、v1 では内容を同期しない。送信に成功した下書きは破棄する（空の下書きは用意しない）。セッションなし下書きの一覧・切替もこのメニューで行い、専用の一覧画面は持たない。編集が競合した場合はサーバー側の内容を採用し、手元の本文は複製として残す。他端末の更新は Client WS の `DraftChanged` で反映し、編集中の端末は未保存の変更を優先する。
+   - 入力途中のプロンプトは複数の下書きとしてハブの `hub.db` に保存し、そのストアに接続する端末間で共有する。下書きは本文を初めて入力した時点で作成し、空のコンポーザーは保存しない。コンポーザーの Drafts メニューから切替・新規作成・リネーム・削除ができ、本文はデバウンス付きで自動保存する。保存中 / 未保存の状態を表示し、失敗時はその場で再試行できる。選択中の下書きは端末ローカルの `localStorage` に保持し、内容は同期しない。添付はメモリ内に保持し、v1 では内容を同期しない。送信に成功した下書きは破棄する（空の下書きは用意しない）。セッションなし下書きの一覧・切替もこのメニューで行い、専用の一覧画面は持たない。編集が競合した場合はサーバー側の内容を採用し、手元の本文は複製として残す。他端末の更新は Client WS の `DraftChanged` で反映し、編集中の端末は未保存の変更を優先する。
    - 送信時、ネイティブ復元対応エージェントであれば停止済みセッションでも自動再開（Auto Resume on Send）して送信する（非対応時はメニューの Resume から履歴 Replay）。
 4. **Problem center & 接続スイッチャー**:
    - ブラウザで収集したエラー / 警告はサイドバー下部・モバイルヘッダーの件数バッジから開く **Problem center** シートに集約し、レイアウトを押し下げない。
-   - 接続先バッジは Hub 接続時・Standalone Node 直結時（`Standalone` 表示）を区別し、緊急停止（Kill Switch）は Hub 設定の Process タブに配置する。
+   - 接続先バッジはハブへの接続状態を表示し、緊急停止（Kill Switch）は Hub 設定の Process タブに配置する。
 
 ---
 
@@ -157,7 +158,7 @@ Web ターミナルは `ghostty-web`（WASM 版 `libghostty-vt` + Canvas 2D）�
 - **Window Controls Overlay (WCO)**: インストール済みデスクトップ Chromium では `env(titlebar-area-*)` と `.wco-*` クラス（`ui/src/app.css`）により OS タイトルバーとアプリトップバーを統合する。
 - **Service Worker (`ui/src/service-worker/index.ts`)**:
   - `$app/manifest` と `$app/env` を用いた App Shell キャッシュ（`/api/**` は常にネットワーク素通し）。
-  - **Web Push (VAPID)**: ハブ（`<data>/hub/vapid.json` / `hub.db`）とノード単体（`<data>/node/vapid.json` / `node.db`）がそれぞれ独立して `push_subscriptions` を管理する（RFC 8291 / 8292）。
+  - **Web Push (VAPID)**: ハブ（`<data>/hub/vapid.json` / `hub.db`）だけが `push_subscriptions` を管理する（RFC 8291 / 8292）。ノードは Web Push を送らない。
   - **通知種別**:
     - 承認リクエスト: `[Approve]` / `[Reject]` アクションボタン付き（Service Worker からバックグラウンドで `POST /api/v1/sessions/:id/permissions/:req_id/respond` を実行。`ALREADY_RESOLVED` は正常終了扱い）。
     - 質問 (`elicitation`): ボタンなし、タップでセッションを開く。
@@ -171,8 +172,8 @@ Web ターミナルは `ghostty-web`（WASM 版 `libghostty-vt` + Canvas 2D）�
 HTTP アドレスで直接開かれることが多いため、使えない機能を明示しつつ、
 それ以外の基本機能は HTTP でも動作させます。
 
-- **HTTP でも動作する**: 認証（Bearer / ロール別 `fxg_session_<role>` Cookie）、セッション一覧・
-  チャット、Web PTY、ファイル差分、設定、接続先切り替え。
+- **HTTP でも動作する**: 認証（Bearer / `fxg_session_hub` Cookie）、セッション一覧・
+  チャット、Web PTY、ファイル差分、設定。
 - **HTTP では制限される**（ブラウザの仕様であり、サーバー側の制限ではない）:
   - Service Worker と PWA インストール（オフライン App Shell を含む）
   - Web Push の購読・通知、Notification API
@@ -189,5 +190,5 @@ HTTP アドレスで直接開かれることが多いため、使えない機能
   `Requires HTTPS or localhost (secure context)` と表示して購読ボタンを無効化する。
   Notification API 自体が無い環境では権限を「拒否」ではなく「未要求」として扱う。
 - 制限を解除するには、TLS リバースプロキシで HTTPS 配信するか `localhost` で開く。
-  HTTP のまま公開する場合も、ハブ / ノードは LAN / VPN の内側に限定する
+  HTTP のまま公開する場合も、ハブは LAN / VPN の内側に限定する
   （[`docs/01-architecture-and-sync.md`](./01-architecture-and-sync.md) §7）。

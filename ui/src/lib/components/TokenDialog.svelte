@@ -12,8 +12,8 @@
   let token = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
-  /** Role-scoped cookie that stores the Web access token. */
-  const cookieName = $derived(connection.role === "hub" ? "fxg_session_hub" : "fxg_session_node");
+  /** Session cookie that stores the Web access token. */
+  const cookieName = "fxg_session_hub";
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -45,11 +45,7 @@
         {m.token_dialog_title()}
       </Dialog.Title>
       <Dialog.Description>
-        {#if connection.role === "hub"}
-          {m.token_dialog_description_hub()}
-        {:else}
-          {m.token_dialog_description_local_node()}
-        {/if}
+        {m.token_dialog_description_hub()}
         {m.token_cookie_note_before()} <code>{cookieName}</code>
         {m.token_cookie_note_after()}
       </Dialog.Description>
@@ -62,24 +58,15 @@
           id="fxg-token"
           type="password"
           autocomplete="off"
-          placeholder={connection.role === "hub"
-            ? m.token_placeholder_hub()
-            : m.token_placeholder_node()}
+          placeholder={m.token_placeholder_hub()}
           bind:value={token}
           disabled={busy}
         />
         <p class="text-muted-foreground text-[13px]">
-          {#if connection.role === "hub"}
-            {m.token_help_hub_prefix()} <code>fxg hub access-token show</code>
-            {m.token_help_hub_mid()}
-            {m.token_help_hub_docker()}
-            <code>docker compose exec hub fxg hub access-token show</code>.
-          {:else}
-            {m.token_help_node_prefix()} <code>fxg node access-token show</code>
-            {m.token_help_node_mid()}
-            {m.token_help_node_docker()}
-            <code>docker compose exec node fxg node access-token show</code>.
-          {/if}
+          {m.token_help_hub_prefix()} <code>fxg hub access-token show</code>
+          {m.token_help_hub_mid()}
+          {m.token_help_hub_docker()}
+          <code>docker compose exec hub fxg hub access-token show</code>.
         </p>
       </div>
 

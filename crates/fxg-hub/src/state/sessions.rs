@@ -1,12 +1,12 @@
 //! Session lifecycle operations and their node / project resolution helpers.
 
-use fxg_api::{ApiError, ClientInfo};
+use crate::api::{ApiError, ClientInfo};
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{
     CreateSessionRequest, CreateSessionResponse, RespondElicitationRequest,
     RespondElicitationResponse, RespondPermissionRequest, RespondPermissionResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionArchiveRequest, SessionArchiveResponse,
-    SessionRenameRequest, SessionRenameResponse,
+    ResumeSessionRequest, ResumeSessionResponse, SessionOrganizationResponse, SessionRenameRequest,
+    SessionRenameResponse, UpdateSessionOrganizationRequest,
 };
 use fxg_protocol::common::{ErrorCode, WorktreeAction};
 use fxg_protocol::node_hub::{HubToNodeMsg, NodeRpcRequest, NodeRpcResponse};
@@ -108,7 +108,7 @@ impl HubState {
 }
 
 impl HubState {
-    pub(super) async fn create_session_impl(
+    pub(crate) async fn create_session_impl(
         &self,
         request: CreateSessionRequest,
         client: ClientInfo,
@@ -361,7 +361,7 @@ impl HubState {
         })
     }
 
-    pub(super) async fn respond_permission_impl(
+    pub(crate) async fn respond_permission_impl(
         &self,
         session_id: &str,
         request_id: &str,
@@ -421,7 +421,7 @@ impl HubState {
         }
     }
 
-    pub(super) async fn respond_elicitation_impl(
+    pub(crate) async fn respond_elicitation_impl(
         &self,
         session_id: &str,
         elicitation_id: &str,
@@ -479,7 +479,7 @@ impl HubState {
         }
     }
 
-    pub(super) async fn resume_session_impl(
+    pub(crate) async fn resume_session_impl(
         &self,
         session_id: &str,
         request: ResumeSessionRequest,
@@ -545,47 +545,109 @@ impl HubState {
         })
     }
 
-    pub(super) async fn archive_session_impl(
+    /// Restores an archived session to `Active` after a prompt was accepted.
+    pub(super) async fn unarchive_after_prompt(
         &self,
-        session_id: &str,
-        request: SessionArchiveRequest,
-        client: ClientInfo,
-    ) -> Result<SessionArchiveResponse, ApiError> {
-        // Relay to the executing node (existence check / offline is returned by `session_node`)
-        let node_id = self
-            .session_node(&fxg_protocol::SessionId::from(session_id))
-            .await?;
-        let archived_at = match self
-            .node_rpc(
-                &node_id,
-                NodeRpcRequest::ArchiveSession {
-                    session_id: session_id.into(),
-                    archived: request.archived,
+        session_id: &fxg_protocol::SessionId,
+    ) -> Result<(), ApiError> {
+        let (archived_at, _) = self
+            .inner
+            .db
+            .session_organization(session_id)
+            .await
+            .map_err(ApiError::from)?;
+        if archived_at.is_none() {
+            return Ok(());
+        }
+        let response = self
+            .inner
+            .db
+            .update_session_organization(
+                session_id,
+                &UpdateSessionOrganizationRequest {
+                    archived: Some(false),
+                    pinned: None,
                 },
             )
-            .await?
+            .await
+            .map_err(ApiError::from)?;
+        fxg_protocol::discard_with!(
+            self.inner
+                .client_events
+                .send(crate::api::ClientEvent::SessionOrganizationChanged {
+                    session_id: response.session_id.clone(),
+                    archived_at: response.archived_at,
+                    pinned_at: response.pinned_at,
+                }),
+            "broadcast an automatic unarchive"
+        );
+        Ok(())
+    }
+
+    /// Applies an archive / pin change to `hub.db`.
+    ///
+    /// Organization metadata is hub-owned: no node RPC is involved, so an
+    /// offline node or a discarded ephemeral VM can be organized immediately.
+    pub(crate) async fn update_session_organization_impl(
+        &self,
+        session_id: &str,
+        request: UpdateSessionOrganizationRequest,
+        client: ClientInfo,
+    ) -> Result<SessionOrganizationResponse, ApiError> {
+        if request.archived == Some(true) && request.pinned == Some(true) {
+            return Err(ApiError::bad_request(
+                "a session cannot be archived and pinned at the same time",
+            ));
+        }
+        let session_id = fxg_protocol::SessionId::from(session_id);
+        // Pin / archive conflicts are a client error, not an internal one, so
+        // the database's `InvalidPayload` is checked here first.
+        let (current_archived_at, _) = self
+            .inner
+            .db
+            .session_organization(&session_id)
+            .await
+            .map_err(ApiError::from)?;
+        if request.pinned == Some(true)
+            && current_archived_at.is_some()
+            && request.archived != Some(false)
         {
-            NodeRpcResponse::Archive { archived_at } => archived_at,
-            _ => return Err(ApiError::internal("unexpected node RPC response")),
-        };
+            return Err(ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                fxg_protocol::common::ErrorCode::InvalidState,
+                "cannot pin an archived session; restore it first",
+            ));
+        }
+        let response = self
+            .inner
+            .db
+            .update_session_organization(&session_id, &request)
+            .await
+            .map_err(ApiError::from)?;
         self.record_audit(
-            fxg_db::audit::actions::SESSION_ARCHIVE,
+            fxg_db::audit::actions::SESSION_ORGANIZATION_UPDATE,
             &client,
-            Some(session_id),
+            Some(session_id.as_str()),
             serde_json::json!({
-                "node_id": node_id,
-                "archived": request.archived,
-                "archived_at": archived_at,
+                "archived": response.archived_at.is_some(),
+                "pinned": response.pinned_at.is_some(),
             }),
         )
         .await;
-        Ok(SessionArchiveResponse {
-            session_id: session_id.into(),
-            archived_at,
-        })
+        fxg_protocol::discard_with!(
+            self.inner
+                .client_events
+                .send(crate::api::ClientEvent::SessionOrganizationChanged {
+                    session_id: response.session_id.clone(),
+                    archived_at: response.archived_at,
+                    pinned_at: response.pinned_at,
+                }),
+            "broadcast a session organization change"
+        );
+        Ok(response)
     }
 
-    pub(super) async fn rename_session_impl(
+    pub(crate) async fn rename_session_impl(
         &self,
         session_id: &str,
         request: SessionRenameRequest,
@@ -620,7 +682,7 @@ impl HubState {
         })
     }
 
-    pub(super) async fn delete_session_impl(
+    pub(crate) async fn delete_session_impl(
         &self,
         session_id: &str,
         client: ClientInfo,

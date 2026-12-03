@@ -1,0 +1,254 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT s.session_id AS \"session_id!: SessionId\",\n               s.project_id AS \"project_id!: ProjectId\",\n               s.node_id AS \"node_id!: NodeId\",\n               s.local_path, s.git_branch,\n               s.is_worktree AS \"is_worktree: bool\",\n               s.agent_id, s.agent_session_id,\n               s.parent_session_id AS \"parent_session_id: SessionId\",\n               s.title, s.status AS \"status: SessionStatus\", s.current_mode,\n               s.permission_policy AS \"permission_policy: PermissionPolicy\", s.usage_json,\n               s.last_node_seq, s.fork_scope AS \"fork_scope: ForkScope\",\n               s.created_at, s.updated_at,\n               o.archived_at AS \"org_archived_at\", o.pinned_at AS \"org_pinned_at\"\n          FROM sessions s\n          LEFT JOIN session_organization o ON o.session_id = s.session_id\n         WHERE s.session_id = ? AND s.deleted_at IS NULL\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!: SessionId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "project_id!: ProjectId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "node_id!: NodeId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "name": "local_path",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "local_path"
+          }
+        }
+      },
+      {
+        "name": "git_branch",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "git_branch"
+          }
+        }
+      },
+      {
+        "name": "is_worktree: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "is_worktree"
+          }
+        }
+      },
+      {
+        "name": "agent_id",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "agent_id"
+          }
+        }
+      },
+      {
+        "name": "agent_session_id",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "agent_session_id"
+          }
+        }
+      },
+      {
+        "name": "parent_session_id: SessionId",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "parent_session_id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "status: SessionStatus",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "current_mode",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "current_mode"
+          }
+        }
+      },
+      {
+        "name": "permission_policy: PermissionPolicy",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "permission_policy"
+          }
+        }
+      },
+      {
+        "name": "usage_json",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "usage_json"
+          }
+        }
+      },
+      {
+        "name": "last_node_seq",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_node_seq"
+          }
+        }
+      },
+      {
+        "name": "fork_scope: ForkScope",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "fork_scope"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "org_archived_at",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_organization",
+            "name": "archived_at"
+          }
+        }
+      },
+      {
+        "name": "org_pinned_at",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_organization",
+            "name": "pinned_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "000a5a8705010e31c8c08c77ed7c094dc3f5e1c4e788c7a0f206f5273f93a924"
+}

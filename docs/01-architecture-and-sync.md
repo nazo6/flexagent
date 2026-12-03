@@ -12,7 +12,7 @@ flowchart TB
     subgraph Clients["クライアント群"]
         AndroidPWA["Android PWA<br/>(Web Push + WS)"]
         Browser["PC Browser / PWA"]
-        CLI["fxg CLI<br/>(`fxg session new` 等)"]
+        CLI["fxg CLI<br/>(hub / node のライフサイクルのみ)"]
     end
 
     subgraph HubGroup["ハブ (`fxg hub`) - LAN / VPN限定"]
@@ -26,14 +26,12 @@ flowchart TB
     end
 
     subgraph Node["常駐ノード (`fxg node start` on Win / Mac / Linux / WSL)"]
-        LocalAPI["Local HTTP/WS Server (:7860)<br/>(Token / Host・Origin検証)"]
-        NodePush["Web Push (VAPID) Sender"]
+        ControlAPI["Control API (:7860, loopback)<br/>healthz / info / pairing / shutdown"]
         SyncWorker["Outbox Sync Worker<br/>(Outbound WS Client)"]
         SessionMgr["Session & Agent Manager"]
         NodeDB[("node.db (SQLite)<br/>hub.db と同一スキーマ")]
 
-        LocalAPI --> SessionMgr
-        LocalAPI --> NodePush
+        ControlAPI --> SessionMgr
         SessionMgr --> NodeDB
         NodeDB --> SyncWorker
     end
@@ -44,20 +42,23 @@ flowchart TB
         EphNode <--> EphAgent
     end
 
-    CLI <-->|"1. Local HTTP REST / WS (既定 127.0.0.1:7860 / 衝突時は動的ポート)"| LocalAPI
-    Browser <-->|"2a. 通常時: LANハブ接続 (:8080)"| HubAPI
-    Browser -.->|"2b. シングルノード / 障害時直結 (:7860 / TLSプロキシ)"| LocalAPI
-    AndroidPWA <-->|"LAN / VPN (Tailscale等) 経由 WS / Push (ハブまたは単独ノード)"| HubAPI
-    AndroidPWA -.->|"シングルノード直結 (WS / Push)"| LocalAPI
+    CLI <-->|"1. Control API (loopback のみ)"| ControlAPI
+    Browser <-->|"2. LAN / VPN (Tailscale 等) 経由 WS / Push"| HubAPI
+    AndroidPWA <-->|"2. LAN / VPN (Tailscale 等) 経由 WS / Push"| HubAPI
     SyncWorker ===>|"3a. 常駐ノード: 常時接続 Outbound WS"| HubAPI
     Prov <==>|"3b. 一時ノード: 子プロセス stdin/stdout パイプ (JSON Lines)<br/>(VPN・ポート開放・ネットワーク設定一切不要)"| EphNode
 ```
 
-> ローカル HTTP/WS の待受は既定で `127.0.0.1:7860`。7860 が使用中で
+> **クライアント面はハブのみ**。ノードは Web UI / REST / Client WS / Web Push を
+> 提供せず、待受は loopback の制御 API（`healthz` / `info` / `pairing` /
+> `shutdown`）だけである（設計:
+> [`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md)）。
+>
+> 制御 API の待受は既定で `127.0.0.1:7860`。7860 が使用中で
 > `--listen` / `node.toml` の `listen_addr` が明示されていない場合のみ、`127.0.0.1:0`
 > （ephemeral port）へフォールバックし、実際のアドレスを
-> `<state>/node/node.addr` に書き出す。
-> CLI・`fxg node web`・ブラウザのローカル直結はこのファイルを優先する。
+> `<state>/node/node.addr` に書き出す。`fxg node status` / `pair` / `unpair` /
+> `stop` はこのファイルを優先する。
 
 ### 各モードの起動方法（単一バイナリ `fxg`）
 
@@ -65,22 +66,26 @@ flowchart TB
   `fxg hub start --port 8080`
   を起動（LANまたはプライベートVPN内のみ公開し、パブリック露出は行わない）。
 - **常駐ノード**: 各開発マシン（Windows, Mac, Linux, WSL）で
-  `fxg node start` を常駐（デフォルトで `127.0.0.1:7860`
-  のローカルループバックのみバインド）。
+  `fxg node start` を常駐（デフォルトで `127.0.0.1:7860` の制御 API のみバインド。
+  ハブへはアウトバウンド WS で接続する）。
 - **一時VM / サンドボックスノード**: ハブが Docker / Incus / Google
   Colab (`google-colab-cli`)
   等のコマンドを子プロセスとしてスポーンし、その標準入出力パイプ上で
-  `fxg internal stdio --ephemeral` を直結起動（CLI の `--provisioner`
-  もハブの API 経由で要求されるため、ハブ必須）。
-- **CLI**: 開発者がターミナルで `fxg session new <agent>` を実行。
+  `fxg internal stdio --ephemeral` を直結起動（プロビジョナはハブの API
+  経由で要求されるため、ハブ必須）。
+- **CLI**: 開発者がターミナルで `fxg node start` / `fxg hub start` / `fxg node pair`
+  などのライフサイクル操作を実行する。セッション作成・整理・承認はハブ Web UI
+  から行う。
 
-### 運用トポロジーの 3 パターン
+### 運用トポロジーの 2 パターン
 
-| パターン                     | 構成                                                                      | 主な用途・特徴                                                                                                |
-| :--------------------------- | :------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------ |
-| **Hub + 複数 Node**          | `fxg hub` + 1 台以上の `fxg node`                                         | 標準構成。全ノード横断検索、一時 VM、中央 Web Push を利用可能                                                 |
-| **シングルノード直結**       | `fxg node` 単体（`allowed_hosts` / `allowed_origins` + リバースプロキシ） | ハブ不要。ノード自身が Web UI・Web Push (`<data>/node/vapid.json`) を提供し、Outbox 警告は抑止 (`Standalone`) |
-| **一時 VM / サンドボックス** | `fxg hub` + `fxg internal stdio --ephemeral`                              | Docker / Incus / Colab 等を `stdin/stdout` パイプ直結で起動し、終了時に `DrainAndShutdown` 後に破棄           |
+クライアント面はハブのみなので、ノード単体運用（スタンドアロン）は存在しない。
+単一マシンでも hub と node の 2 プロセスを起動する。
+
+| パターン                     | 構成                                         | 主な用途・特徴                                                                                      |
+| :--------------------------- | :------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
+| **Hub + 複数 Node**          | `fxg hub` + 1 台以上の `fxg node`            | 標準構成。全ノード横断検索、一時 VM、中央 Web Push。単一マシンでも hub + node の 2 プロセスで動かす |
+| **一時 VM / サンドボックス** | `fxg hub` + `fxg internal stdio --ephemeral` | Docker / Incus / Colab 等を `stdin/stdout` パイプ直結で起動し、終了時に `DrainAndShutdown` 後に破棄 |
 
 ---
 
@@ -234,11 +239,9 @@ sequenceDiagram
 Android PWAやWeb UIから「プロンプト送信 (`prompt`)」「権限承認
 (`respond_permission`)」「中断 (`cancel`)」を行った場合の経路です：
 
-1. **通常時（ハブ経由）**: `Android PWA` ➔ `fxg hub` ➔ (Outbound
-   WSの逆方向RPC) ➔ `fxg node` ➔ `Agent`
-2. **ローカル直結時（ハブ停止時）**: `PC CLI` または
-   `localhost:7860 Web UI` ➔ `fxg node` ➔ `Agent`
-3. **承認リクエスト (`PermissionRequest`) の競合防止**:
+1. **経路はハブのみ**: `Android PWA` / `Web UI` ➔ `fxg hub` ➔ (Outbound
+   WSの逆方向RPC) ➔ `fxg node` ➔ `Agent`。ノード直結の経路は持たない。
+2. **承認リクエスト (`PermissionRequest`) の競合防止**:
    - エージェントが `session/request_permission` を発行すると、`request_id`
      が生成され `status = 'pending'` となります。
    - スマホ（Android PWA）とPCブラウザ（Web UI）の両方に承認プロンプトが表示されます。
@@ -250,19 +253,16 @@ Android PWAやWeb UIから「プロンプト送信 (`prompt`)」「権限承認
 
 ### 3.1 同期の鮮度と競合解決（マルチクライアント整合性）
 
-ローカル直結 (`localhost:7860`) とハブ経由 (`:8080`)
-の2経路で同一セッションを閲覧・操作しても、**セッション状態の論理的な正解は常にノード
-(`node.db`)
-が一元管理**するため、データの不整合は発生しません。表示タイムラグと操作競合は以下の原則で扱います：
+複数のブラウザ / PWA がハブ経由 (`:8080`) で同一セッションを閲覧・操作しても、
+**セッション状態の論理的な正解は常にノード (`node.db`) が一元管理**するため、
+データの不整合は発生しません。表示タイムラグと操作競合は以下の原則で扱います：
 
 1. **表示鮮度の原則**:
-   - ローカル直結: イベント発生と同時（ミリ秒未満〜数ms）に反映。
    - ハブ経由: ノード→ハブの同期 + 配信の分だけ遅延する（目安: LAN
      で十数ms、VPN 越しで数十〜数百ms）。この差は許容仕様とし、UI
-     は未同期イベント件数（Outbox
-     残数）と最終同期時刻を表示して状態を可視化する。ハブ未設定のスタンドアロン運用では
-     将来ペアリングしたときに備えて Outbox 自体は DB 上に保持しつつ、`system/info`
-     の未同期件数・ヘルス劣化判定・UI の未同期バッジは抑制する。
+     は未同期イベント件数（Outbox 残数）と最終同期時刻を表示して状態を可視化する。
+     未ペアリングのノードは Outbox を保持したまま、`fxg node status` で
+     未同期件数を確認できる（ハブが無いため UI は無い）。
 2. **重複排除と順序付け**:
    - クライアントは受信イベントを `event_id` / `(session_id, node_seq)` をキーに
      upsert し、重複配信（`LiveStreamDelta`
@@ -363,8 +363,7 @@ Logical Project (例: github.com/nazo6/flexagent)
   Worktree（パス、ブランチ、HEAD）を返します。セッション起動・プロジェクト追加
   では、解決した `(node_id, local_path)` を binding として登録します。ハブの
   Worktree 一覧は `NodeHello` で報告された binding から構築されるため、fxg が
-  まだ登録していない Worktree や HEAD は含みません（HEAD はノード直結の
-  Worktree API で取得します）。
+  まだ登録していない Worktree や HEAD は含みません（HEAD はノードの Worktree API で取得します）。
 - binding に変化（Worktree の追加・削除・ブランチ切替）があった場合、ノードは
   `NodeProjectReport` を含む `NodeHello` を再送し、`hub.db` の
   `project_node_bindings` を更新します。
@@ -375,11 +374,10 @@ Logical Project (例: github.com/nazo6/flexagent)
 
 ### 5.2 Worktree のライフサイクル操作
 
-GUI（Web UI / PWA）やCLIから以下のWorktree操作をシームレスに実行できます：
+GUI（Web UI / PWA）から以下のWorktree操作をシームレスに実行できます：
 
 1. **新規Worktree作成とセッション同時起動**:
-   - `fxg session new <agent> --worktree feat/new-api` や
-     GUIの「＋新規Worktreeで開始」から、`git worktree add -b feat/new-api <path> <base_branch>`
+   - UI の「＋新規Worktreeで開始」から、`git worktree add -b feat/new-api <path> <base_branch>`
      を自動実行してそのパスでエージェントを立ち上げます。
 2. **作業完了後の後片付け**:
    - マージ後またはセッション完了時に、GUIからワンクリックで
@@ -405,7 +403,7 @@ Node）** をサポートします。
 (`stdin / stdout`) 上で直接 `NodeToHubMsg` / `HubToNodeMsg` (JSON Lines)
 をやり取りする `fxg internal stdio` 方式** を採用します。
 プロビジョナーコマンドは常に **ハブ (`fxg hub`)
-ホスト上**で起動され、 CLI の `fxg session new --provisioner` もハブの API
+ホスト上**で起動され、 Web UI の新規セッションフォームもハブの API
 経由で要求されます
 （ハブが停止している環境では一時VM起動は行えません。ノード単独での一時VM起動は非対応です）。
 
@@ -515,22 +513,14 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
     などのプライベートVPNメッシュ内のみでの接続を前提とします。パブリックインターネットへの直接露出（ルータのポート開放・クラウドのセキュリティグループ全開放等）は行いません。`0.0.0.0`
     バインドはファイアウォール / VPN で隔離されたLAN内に限定して使用します。
 - **ノード (`fxg node`)**:
-  - ローカルWeb/WSサーバー (`LocalAPI`) は、デフォルトで
-    **`127.0.0.1:7860`（ローカルループバックのみ）** に厳格バインドします。
+  - 待受は **ループバックの制御 API だけ**です（既定 `127.0.0.1:7860`。
     7860 が使用中の場合はループバックの ephemeral port にフォールバックし、
-    実際のアドレスは `<state>/node/node.addr` に記録します。
-    明示的な `--listen` / `node.toml` の `listen_addr` がある場合はその
-    アドレスに従います。
-  - 同一LAN内の他端末から直接PCのローカルAPI
-    を叩くことはできず、すべてのリモート操作はハブ経由で中継されます
-    （明示的に LAN アドレスへバインドした場合を除く）。
-  - ループバック以外のホスト名でノードの Web UI を公開する場合
-    （リバースプロキシ / node 単体運用）、ハブと同じく
-    `node.toml` の `allowed_hosts` / `allowed_origins` に公開ホストと
-    オリジンを列挙する必要があります。既定は空で、ループバック以外は拒否します。
-    ノードに直接接続する場合もハブ経由と同じトークン認証が必要で、トークンを
-    持つクライアントは Web PTY（対話シェル）を操作できます。公開する場合は
-    ハブと同じく LAN / VPN / TLS プロキシの内側に限定してください。
+    実際のアドレスは `<state>/node/node.addr` に記録します）。公開するのは
+    `healthz` / `readyz` / `control/info` / `control/pairing` /
+    `control/shutdown` の 5 ルートのみで、製品 API・Web UI・PTY WS は持ちません。
+  - 製品面のリクエストはすべてハブが中継します。ノードへ直接ブラウザを
+    接続する経路はないため、`node.toml` に `allowed_hosts` / `allowed_origins`
+    はありません。
 
 ### 7.2 ブラウザ固有の攻撃防止（Localhost保護）
 
@@ -541,38 +531,37 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
 1. **Host ヘッダ検証 (DNS Rebinding 対策)**:
    - リクエストの `Host` ヘッダを検査し、実際に bind したループバック
      アドレス（既定は `localhost:7860` / `127.0.0.1:7860`、フォールバック時は
-     動的ポート）、または明示的に設定された `allowed_hosts`
-     （ハブは `hub.toml`、ノードは `node.toml`）以外は `403 Forbidden`
-     で即座に拒否します。
+     動的ポート）、またはハブに明示設定された `allowed_hosts`（`hub.toml`）
+     以外は `403 Forbidden` で即座に拒否します。ノードの制御 API は
+     loopback のみを許可します。
 2. **Origin ヘッダ検証 (Cross-Site WebSocket Hijacking 対策)**:
-   - WebSocketハンドシェイク（`/api/v1/client/ws`, `/api/v1/pty/ws`）時に
+   - ハブの WebSocket ハンドシェイク（`/api/v1/client/ws`, `/api/v1/pty/ws`）時に
      `Origin` ヘッダを検証し、許可されていない外部ドメイン（例:
      `http://evil.com`）からの接続を拒否します。許可するのは同一オリジンと
-     `allowed_origins`（ハブは `hub.toml`、ノードは `node.toml`）だけです。
+     `allowed_origins`（`hub.toml`）だけです。
      `Origin` を持たない非ブラウザクライアントは許可します。
 
 ### 7.3 認証トークンモデルとCookie注入
 
 1. **暗号論的トークンの自動生成**:
-   - 初回起動時（または
-     `fxg node access-token rotate` / `fxg hub access-token rotate`）、安全な64文字のランダム文字列（`auth_token`）を生成し、ノードは `<data>/node/auth_token`、ハブは `<data>/hub/auth_token`
-     にパーミッション `0600` で保存します。
+   - 初回起動時（または `fxg hub access-token rotate`）、安全な64文字のランダム文字列（`auth_token`）を生成し、ハブは `<data>/hub/auth_token`
+     にパーミッション `0600` で保存します。ノードも制御 API 用に `<data>/node/auth_token`
+     を持つが、ブラウザ向けの Cookie は発行しません。
 2. **Web UI 初回アクセスとCookieの安全な設定**:
-   - ローカルCLIから `fxg node web` を実行すると、`node.addr` のアドレスを使った
-     トークン付きURL `http://<node.addr のアドレス>/?token=<AUTH_TOKEN>`
-     （既定は `http://localhost:7860/?token=<AUTH_TOKEN>`）がブラウザで開かれます。
+   - `fxg hub web`（または `fxg hub start` のバナー）が提示するトークン付き URL
+     `http://<hub のアドレス>/?token=<AUTH_TOKEN>` をブラウザで開きます。
+     ノードの Web UI は存在しません。
    - Web UI は URL のトークンで `POST /api/v1/auth/login` を呼び、サーバーは
-     トークンを検証後、`Set-Cookie: fxg_session_<role>=<TOKEN>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`
-     を発行します。Cookie 名はロール別 (`fxg_session_node` / `fxg_session_hub`)
-     です。Cookie はホスト単位でポートを区別しないため、同じホストで hub と
-     node を開いても互いのログインを上書きしません。以降のリクエストはCookieまたは
+     トークンを検証後、`Set-Cookie: fxg_session_hub=<TOKEN>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`
+     を発行します。Cookie 名は `fxg_session_hub`（以前のロール別運用との後方互換のため名前を維持）。
+     以降のリクエストはCookieまたは
      `Authorization: Bearer <AUTH_TOKEN>`
      ヘッダでのみ受け付け、未認証アクセスはローカルであっても `401 Unauthorized`
      で遮断します。
-   - 認証不要のエンドポイントは、接続先種別を返す `GET /api/v1/meta` と
-     `GET /healthz` / `GET /readyz` です (Host / Origin 検証は適用)。Web UI は
-     接続先種別の判定を `GET /api/v1/meta` のみで行い（ホスト名等からの推測はしない）、
-     トークン入力ダイアログをハブ / ローカルノードで正しく表示します。
+   - 認証不要のエンドポイントはハブ・ノード共通で
+     `GET /healthz` / `GET /readyz` のみです (Host / Origin 検証は適用)。
+     ノードの制御 API は `GET /healthz` / `GET /readyz` 以外は
+     loopback + Bearer トークンを要求します。
 3. **Node ⇔ Hub 間のペアリング認証（ノード個別トークン）**:
    - 常駐ノードがハブのWebSocketへ接続する際、`Authorization: Bearer <NODE_TOKEN>`
      で認証します。
@@ -605,7 +594,7 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
 Web PTY（対話シェル起動）は権限が強い操作ですが、ハブ / ノードのトークンを持つ
 クライアントはエージェント経由でも任意のコマンドを実行できるため、PTY の可否を
 別のスイッチでは制限しません。以前の `allow_remote_pty` は、ハブ経由のクライアントが
-設定自体を有効化でき、ノード直結では無視されるため、セキュリティ境界として
+設定自体を有効化でき、実効的な制限にならないため、セキュリティ境界として
 機能していませんでした。アクセス制御はトークン認証とネットワーク境界 (§7.1) に
 一本化します。
 
@@ -629,6 +618,6 @@ Web PTY（対話シェル起動）は権限が強い操作ですが、ハブ / �
     `kill-all` は置きません（全ノード一斉の緊急停止はハブの kill switch に一本化）。
 - **監査ログ (Audit Log)**:
   - ツール承認（`PermissionResolved`）、Worktree操作、一時VMプロビジョニング、セッション起動の送信元（IP、クライアント種別、認証主体）を `audit_logs` に永続記録します。プロンプト送信は会話履歴の `UserMessage` イベント（`client_source` 付き）として `session_events` に記録します。
-  - ハブ経由の操作は `hub.db`、ローカル直結（`localhost:7860` /
-    CLI）の操作は実行ノードの `node.db` にも記録し、どちらのAPI接続でも
-    `/api/v1/audit/logs` から参照できるようにします。
+  - ハブ経由の操作は `hub.db`、ノードが受けた操作（ハブからリレーされた
+    RPC・コマンド）は実行ノードの `node.db` にも記録します。参照はハブの
+    `/api/v1/audit/logs` と `/api/v1/nodes/{node_id}/audit/logs` から行います。
