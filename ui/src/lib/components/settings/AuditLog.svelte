@@ -67,6 +67,7 @@
     workspace_git_commit: m.settings_audit_action_workspace_git_commit(),
     workspace_git_pull: m.settings_audit_action_workspace_git_pull(),
     workspace_git_push: m.settings_audit_action_workspace_git_push(),
+    workspace_file_write: m.settings_audit_action_workspace_file_write(),
     worktree_manage: m.settings_audit_action_worktree_manage(),
     session_resume: m.settings_audit_action_session_resume(),
   };

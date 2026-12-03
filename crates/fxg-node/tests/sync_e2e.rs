@@ -1571,6 +1571,150 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
         listing.json().await.expect("workspace listing");
     assert_eq!(listing.root_path, canonical_repo);
 
+    // Reading, saving under the observed hash, and rejecting a stale save.
+    use fxg_protocol::client_api::{
+        WorkspaceFileContent, WorkspaceFsGrepResponse, WorkspaceFsWriteRequest,
+        WorkspaceFsWriteResponse,
+    };
+
+    let http = reqwest::Client::new();
+    let file_url = |path: &str| {
+        let mut url = reqwest::Url::parse(&format!(
+            "http://127.0.0.1:{port}/api/v1/nodes/node-1/workspace/fs/file"
+        ))
+        .expect("workspace fs file url");
+        url.query_pairs_mut().append_pair("path", path);
+        url
+    };
+    let readme = repo.path().join("README.md");
+    let readme_path = readme.to_string_lossy().into_owned();
+    let original: fxg_protocol::client_api::WorkspaceFileView = http
+        .get(file_url(&readme_path))
+        .bearer_auth(&client_token)
+        .send()
+        .await
+        .expect("read workspace file")
+        .error_for_status()
+        .expect("read workspace file status")
+        .json()
+        .await
+        .expect("read workspace file body");
+    let WorkspaceFileContent::Text {
+        content_hash: original_hash,
+        ..
+    } = original.content
+    else {
+        panic!("the seeded README must be text");
+    };
+
+    let write_url = format!("http://127.0.0.1:{port}/api/v1/nodes/node-1/workspace/fs/write");
+    let new_text = "# test\n\nworkspace-grep-marker\n";
+    let saved: WorkspaceFsWriteResponse = http
+        .post(&write_url)
+        .bearer_auth(&client_token)
+        .json(&WorkspaceFsWriteRequest {
+            path: readme_path.clone(),
+            text: new_text.to_owned(),
+            expected_content_hash: Some(original_hash.clone()),
+        })
+        .send()
+        .await
+        .expect("write workspace file")
+        .error_for_status()
+        .expect("write workspace file status")
+        .json()
+        .await
+        .expect("write workspace file body");
+    assert_eq!(saved.size, new_text.len() as u64);
+    assert_eq!(
+        std::fs::read_to_string(&readme).expect("read the saved file"),
+        new_text
+    );
+
+    // The same observed hash is stale now: the node reports a conflict.
+    let conflict = http
+        .post(&write_url)
+        .bearer_auth(&client_token)
+        .json(&WorkspaceFsWriteRequest {
+            path: readme_path.clone(),
+            text: "stale\n".to_owned(),
+            expected_content_hash: Some(original_hash),
+        })
+        .send()
+        .await
+        .expect("stale write");
+    assert_eq!(conflict.status(), reqwest::StatusCode::CONFLICT);
+
+    // Creating an existing path without an expected hash is also a conflict.
+    let created_twice = http
+        .post(&write_url)
+        .bearer_auth(&client_token)
+        .json(&WorkspaceFsWriteRequest {
+            path: readme_path.clone(),
+            text: "again\n".to_owned(),
+            expected_content_hash: None,
+        })
+        .send()
+        .await
+        .expect("create existing file");
+    assert_eq!(created_twice.status(), reqwest::StatusCode::CONFLICT);
+
+    // Text search is relayed to the node and follows the ignore rules.
+    let mut grep_url = reqwest::Url::parse(&format!(
+        "http://127.0.0.1:{port}/api/v1/nodes/node-1/workspace/fs/grep"
+    ))
+    .expect("workspace fs grep url");
+    grep_url
+        .query_pairs_mut()
+        .append_pair("path", &workspace_path)
+        .append_pair("q", "WORKSPACE-GREP-MARKER");
+    let found: WorkspaceFsGrepResponse = http
+        .get(grep_url.clone())
+        .bearer_auth(&client_token)
+        .send()
+        .await
+        .expect("grep workspace")
+        .error_for_status()
+        .expect("grep workspace status")
+        .json()
+        .await
+        .expect("grep workspace body");
+    assert!(found.files_scanned >= 1, "{found:?}");
+    assert_eq!(found.matches.len(), 1, "{found:?}");
+    assert_eq!(found.matches[0].relative_path, "README.md");
+    assert_eq!(found.matches[0].line_number, 3);
+    assert_eq!(found.matches[0].line, "workspace-grep-marker");
+
+    grep_url
+        .query_pairs_mut()
+        .append_pair("case_sensitive", "true");
+    let exact: WorkspaceFsGrepResponse = http
+        .get(grep_url)
+        .bearer_auth(&client_token)
+        .send()
+        .await
+        .expect("case-sensitive grep")
+        .error_for_status()
+        .expect("case-sensitive grep status")
+        .json()
+        .await
+        .expect("case-sensitive grep body");
+    assert!(exact.matches.is_empty(), "{exact:?}");
+
+    // A save may not escape the workspace.
+    let outside = http
+        .post(&write_url)
+        .bearer_auth(&client_token)
+        .json(&WorkspaceFsWriteRequest {
+            path: "/tmp/fxg-outside-the-workspace.txt".to_owned(),
+            text: "nope\n".to_owned(),
+            expected_content_hash: None,
+        })
+        .send()
+        .await
+        .expect("outside write");
+    assert_eq!(outside.status(), reqwest::StatusCode::FORBIDDEN);
+
     let url = format!("ws://127.0.0.1:{port}/api/v1/pty/ws");
     let open = serde_json::to_string(&PtyClientMessage::Open {
         node_id: NodeId::from("node-1"),

@@ -16,8 +16,9 @@ use crate::client_api::{
     AgentCapabilitiesPreview, AgentManagementSnapshot, AgentMcpAction, AgentMcpDefinition,
     AgentsResponse, DiagnosticsResponse, FsBrowseResponse, ProjectLinkResponse, ProjectPreview,
     ProjectScanResponse, ProjectUnlinkResponse, TerminalsResponse, WorkspaceFileView,
-    WorkspaceFsListResponse, WorkspaceFsSearchResponse, WorkspaceGitCommitResponse,
-    WorkspaceGitStatusResponse, WorkspaceGitSyncResponse, WorktreeInfo,
+    WorkspaceFsGrepResponse, WorkspaceFsListResponse, WorkspaceFsSearchResponse,
+    WorkspaceFsWriteResponse, WorkspaceGitCommitResponse, WorkspaceGitStatusResponse,
+    WorkspaceGitSyncResponse, WorktreeInfo,
 };
 use crate::common::{
     AgentAction, AgentAuthMethodInfo, AgentUsageLimits, AuditLogEntry, ClientSource, DataSafety,
@@ -36,7 +37,7 @@ use crate::{CommandId, NodeId, ProjectId, SecretId, SessionId};
 /// The node and the hub must come from the same `fxg` release. A node
 /// with a mismatching protocol version is rejected at `NodeHello`; backward
 /// compatibility shims are intentionally not provided.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 /// Synchronization state of a session held by the node (reported in `NodeHello`).
 ///
 /// The hub compares it with `last_node_seq` in its own DB and returns
@@ -300,6 +301,26 @@ pub enum NodeRpcRequest {
         /// File path
         path: String,
     },
+    /// Write a file inside a registered workspace.
+    WorkspaceFsWrite {
+        /// File path
+        path: String,
+        /// New UTF-8 file content
+        text: String,
+        /// SHA-256 hex digest the client read, or `None` to create a new file
+        expected_content_hash: Option<String>,
+    },
+    /// Search the text of files inside a registered workspace.
+    WorkspaceFsGrep {
+        /// Workspace directory to search (its access root is used)
+        path: String,
+        /// Literal text matched against each line
+        query: String,
+        /// Match case exactly
+        case_sensitive: bool,
+        /// Maximum number of matching lines
+        limit: u32,
+    },
     /// Search files inside a registered workspace by relative path.
     WorkspaceFsSearch {
         /// Workspace directory to search (its access root is used)
@@ -367,7 +388,8 @@ impl NodeRpcRequest {
             | Self::DeleteSession { .. }
             | Self::WorkspaceGitCommit { .. }
             | Self::WorkspaceGitPull { .. }
-            | Self::WorkspaceGitPush { .. } => Duration::from_secs(120),
+            | Self::WorkspaceGitPush { .. }
+            | Self::WorkspaceFsGrep { .. } => Duration::from_secs(120),
             Self::ManageAgent { .. } => Duration::from_secs(600),
             // A pairing test performs a WebSocket handshake with the hub.
             Self::TestPairing { .. } => Duration::from_secs(15),
@@ -409,6 +431,16 @@ pub enum NodeRpcResponse {
     WorkspaceFile {
         /// File content
         file: WorkspaceFileView,
+    },
+    /// Workspace file written (`WorkspaceFsWrite`).
+    WorkspaceFileWritten {
+        /// Write result
+        file: WorkspaceFsWriteResponse,
+    },
+    /// Workspace text search (`WorkspaceFsGrep`).
+    WorkspaceFsGrep {
+        /// Search result
+        response: WorkspaceFsGrepResponse,
     },
     /// Workspace Git status (`WorkspaceGitStatus`).
     WorkspaceGitStatus {

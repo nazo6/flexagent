@@ -3233,6 +3233,44 @@ export type WorkspaceFsEntry = {
 	modified_at: number | null,
 };
 
+/**  One matching line found by the workspace text search. */
+export type WorkspaceFsGrepMatch = {
+	/**  Absolute path (openable in the Files panel) */
+	path: string,
+	/**  Path relative to the workspace root (`/` separated) */
+	relative_path: string,
+	/**  1-based line number */
+	line_number: number,
+	/**  Matching line (trailing newline removed, long lines capped) */
+	line: string,
+};
+
+/**  Query of `GET /api/v1/nodes/:id/workspace/fs/grep`. */
+export type WorkspaceFsGrepQuery = {
+	/**  Workspace directory to search (its access root is used) */
+	path: string,
+	/**  Literal text matched against each line */
+	q: string,
+	/**  Match case exactly (default: case-insensitive) */
+	case_sensitive: boolean | null,
+	/**  Maximum number of matching lines (the node clamps it) */
+	limit: number | null,
+};
+
+/**  `GET /api/v1/nodes/:id/workspace/fs/grep` response. */
+export type WorkspaceFsGrepResponse = {
+	/**  Access root of the workspace (the Git toplevel when inside a repository) */
+	root_path: string,
+	/**  Query that produced the matches */
+	query: string,
+	/**  Matching lines in file order */
+	matches: WorkspaceFsGrepMatch[],
+	/**  Whether the result stopped at the match or file-scan limit */
+	truncated: boolean,
+	/**  Number of files inspected */
+	files_scanned: number,
+};
+
 /**  `GET /api/v1/nodes/:id/workspace/fs/list` response. */
 export type WorkspaceFsListResponse = {
 	/**  Access root of the workspace (the Git toplevel when the workspace is in a repository) */
@@ -3284,6 +3322,28 @@ export type WorkspaceFsSearchResponse = {
 	matches: WorkspaceFsMatch[],
 	/**  Whether the result was capped at the limit */
 	truncated: boolean,
+};
+
+/**  Request of `POST /api/v1/nodes/:id/workspace/fs/write`. */
+export type WorkspaceFsWriteRequest = {
+	/**  Absolute file path inside a registered workspace */
+	path: string,
+	/**  New UTF-8 file content */
+	text: string,
+	/**  SHA-256 hex digest the client read, or `None` to create a new file */
+	expected_content_hash: string | null,
+};
+
+/**  `POST /api/v1/nodes/:id/workspace/fs/write` response. */
+export type WorkspaceFsWriteResponse = {
+	/**  Absolute file path */
+	path: string,
+	/**  Written size in bytes */
+	size: number,
+	/**  Last modification time after the write (Unix epoch ms) */
+	modified_at: number | null,
+	/**  SHA-256 hex digest of the written bytes */
+	content_hash: string,
 };
 
 /**  Request body of `POST /api/v1/nodes/:id/workspace/git/commit`. */

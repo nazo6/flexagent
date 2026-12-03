@@ -12,11 +12,15 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use fxg_protocol::client_api::{
     WorkspaceEntryKind, WorkspaceFileContent, WorkspaceFileView, WorkspaceFsEntry,
-    WorkspaceFsListResponse, WorkspaceFsMatch, WorkspaceFsSearchResponse,
-    WorkspaceGitCommitResponse, WorkspaceGitEntry, WorkspaceGitFileStatus,
-    WorkspaceGitStatusResponse, WorkspaceGitSyncResponse,
+    WorkspaceFsGrepMatch, WorkspaceFsGrepResponse, WorkspaceFsListResponse, WorkspaceFsMatch,
+    WorkspaceFsSearchResponse, WorkspaceFsWriteResponse, WorkspaceGitCommitResponse,
+    WorkspaceGitEntry, WorkspaceGitFileStatus, WorkspaceGitStatusResponse,
+    WorkspaceGitSyncResponse,
 };
 use fxg_protocol::common::{DiffScope, WorkspaceDiffResponse};
+use grep_regex::RegexMatcherBuilder;
+use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
+use ignore::WalkBuilder;
 use sha2::{Digest, Sha256};
 
 use crate::daemon::DaemonState;
@@ -25,6 +29,14 @@ use crate::git;
 
 /// Maximum text file size returned to the UI (2 MiB).
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// Maximum text size accepted by the file write endpoint (2 MiB).
+const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum matching lines returned by the workspace text search.
+const MAX_GREP_MATCHES: u32 = 200;
+/// Maximum files inspected by one workspace text search.
+const MAX_GREP_FILES: u32 = 20_000;
+/// Maximum bytes of one matching line kept in a text search response.
+const MAX_GREP_LINE_BYTES: usize = 400;
 /// Maximum entries in one directory listing.
 const MAX_DIR_ENTRIES: usize = 2000;
 /// Maximum changed files in one Git status response.
@@ -328,6 +340,233 @@ pub async fn read_workspace_file(
     })
 }
 
+/// `POST /api/v1/nodes/:id/workspace/fs/write`
+///
+/// Saves a UTF-8 file with an optimistic lock. `expected_content_hash` is the
+/// digest from the last read; `None` creates a new file and fails when the path
+/// already exists. The file is replaced atomically (temp file + rename) and a
+/// symbolic link is never written through.
+pub async fn write_workspace_file(
+    state: &DaemonState,
+    requested: &str,
+    text: &str,
+    expected_content_hash: Option<&str>,
+) -> Result<WorkspaceFsWriteResponse, NodeError> {
+    let target = resolve_writable(state, requested).await?;
+    if text.len() > MAX_WRITE_BYTES {
+        return Err(NodeError::InvalidState(format!(
+            "the file is too large to save (max {MAX_WRITE_BYTES} bytes)"
+        )));
+    }
+    if text.contains('\0') {
+        return Err(NodeError::InvalidState(
+            "the file content contains a NUL byte".to_owned(),
+        ));
+    }
+
+    let existing = match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => Some(metadata),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(NodeError::io(&target, err)),
+    };
+    let permissions = match &existing {
+        Some(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(NodeError::Forbidden(
+                    "refusing to write through a symbolic link".to_owned(),
+                ));
+            }
+            if !metadata.is_file() {
+                return Err(NodeError::InvalidState(format!(
+                    "not a file: {}",
+                    target.display()
+                )));
+            }
+            Some(metadata.permissions())
+        }
+        None => None,
+    };
+
+    match expected_content_hash {
+        Some(expected) => {
+            if existing.is_none() {
+                return Err(NodeError::FileConflict {
+                    path: target,
+                    reason: "the file was removed after it was read".to_owned(),
+                });
+            }
+            let bytes = tokio::fs::read(&target)
+                .await
+                .map_err(|err| NodeError::io(&target, err))?;
+            let current = sha256_hex(&bytes);
+            if current != expected {
+                return Err(NodeError::FileConflict {
+                    path: target,
+                    reason: "the file changed on disk after it was read".to_owned(),
+                });
+            }
+        }
+        None => {
+            if existing.is_some() {
+                return Err(NodeError::FileConflict {
+                    path: target,
+                    reason: "the file already exists".to_owned(),
+                });
+            }
+        }
+    }
+
+    write_atomically(&target, text.as_bytes(), permissions)?;
+    let metadata = std::fs::metadata(&target).map_err(|err| NodeError::io(&target, err))?;
+    Ok(WorkspaceFsWriteResponse {
+        path: target.to_string_lossy().into_owned(),
+        size: metadata.len(),
+        modified_at: metadata_modified_ms(&metadata),
+        content_hash: sha256_hex(text.as_bytes()),
+    })
+}
+
+/// `GET /api/v1/nodes/:id/workspace/fs/grep`
+///
+/// Literal, line-oriented search over the workspace's source files. The walk
+/// follows the repository's ignore rules, skips large and binary files, and
+/// stops at the match or file-scan limit.
+pub async fn grep_workspace(
+    state: &DaemonState,
+    requested: &str,
+    query: &str,
+    case_sensitive: bool,
+    limit: u32,
+) -> Result<WorkspaceFsGrepResponse, NodeError> {
+    let resolved = resolve_existing(state, requested).await?;
+    let metadata =
+        std::fs::metadata(&resolved.path).map_err(|err| NodeError::io(&resolved.path, err))?;
+    if !metadata.is_dir() {
+        return Err(NodeError::InvalidState(format!(
+            "not a directory: {}",
+            resolved.path.display()
+        )));
+    }
+
+    let limit = usize::try_from(limit.clamp(1, MAX_GREP_MATCHES)).unwrap_or(50);
+    let root = resolved.root;
+    let mut response = WorkspaceFsGrepResponse {
+        root_path: root.to_string_lossy().into_owned(),
+        query: query.to_owned(),
+        matches: Vec::new(),
+        truncated: false,
+        files_scanned: 0,
+    };
+    if query.is_empty() {
+        return Ok(response);
+    }
+
+    let matcher = RegexMatcherBuilder::new()
+        .fixed_strings(true)
+        .case_insensitive(!case_sensitive)
+        .build(query)
+        .map_err(|err| NodeError::InvalidState(format!("invalid search text: {err}")))?;
+    let mut searcher = SearcherBuilder::new()
+        .line_number(true)
+        .binary_detection(BinaryDetection::quit(b'\0'))
+        .build();
+    let walk = WalkBuilder::new(&resolved.path)
+        .max_filesize(Some(MAX_FILE_BYTES))
+        .build();
+
+    for entry in walk {
+        let entry = match entry {
+            Ok(entry) => entry,
+            // Ignore rules can report unreadable entries; they carry no matches.
+            Err(_) => continue,
+        };
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        if response.files_scanned >= MAX_GREP_FILES {
+            response.truncated = true;
+            break;
+        }
+        response.files_scanned += 1;
+
+        let path = entry.path();
+        let Ok(relative) = path.strip_prefix(&root) else {
+            continue;
+        };
+        let relative_path = relative
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !is_safe_relative(&relative_path) {
+            continue;
+        }
+
+        let mut sink = GrepSink {
+            absolute_path: path.to_string_lossy().into_owned(),
+            relative_path,
+            matches: &mut response.matches,
+            limit,
+            truncated: false,
+        };
+        // An I/O failure on one file must not abort the whole search.
+        if searcher.search_path(&matcher, path, &mut sink).is_err() {
+            continue;
+        }
+        if sink.truncated {
+            response.truncated = true;
+            break;
+        }
+    }
+
+    Ok(response)
+}
+
+struct GrepSink<'a> {
+    absolute_path: String,
+    relative_path: String,
+    matches: &'a mut Vec<WorkspaceFsGrepMatch>,
+    limit: usize,
+    truncated: bool,
+}
+
+impl Sink for GrepSink<'_> {
+    type Error = std::io::Error;
+
+    fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
+        let line_number = u32::try_from(mat.line_number().unwrap_or(0)).unwrap_or(u32::MAX);
+        self.matches.push(WorkspaceFsGrepMatch {
+            path: self.absolute_path.clone(),
+            relative_path: self.relative_path.clone(),
+            line_number,
+            line: cap_line(mat.bytes()),
+        });
+        if self.matches.len() >= self.limit {
+            self.truncated = true;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+}
+
+/// Converts a matched line to text, dropping the terminator and capping length
+/// on a character boundary.
+fn cap_line(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim_end_matches(['\n', '\r']);
+    if text.len() <= MAX_GREP_LINE_BYTES {
+        return text.to_owned();
+    }
+    let mut end = MAX_GREP_LINE_BYTES;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
 /// `GET /api/v1/nodes/:id/workspace/git/status`
 pub async fn workspace_git_status(
     state: &DaemonState,
@@ -612,6 +851,97 @@ async fn resolve_existing(
         root,
         path: canonical,
     })
+}
+
+/// Resolves a file path that may not exist yet for a write.
+///
+/// The parent directory must exist and canonicalize inside a registered
+/// workspace; the final component is appended afterwards so a new file can be
+/// created without following a symlink at the target path.
+async fn resolve_writable(state: &DaemonState, requested: &str) -> Result<PathBuf, NodeError> {
+    let requested = PathBuf::from(requested);
+    if !requested.is_absolute() {
+        return Err(NodeError::InvalidState(
+            "the file path must be absolute".to_owned(),
+        ));
+    }
+    let parent = requested.parent().ok_or_else(|| {
+        NodeError::InvalidState(format!("path has no parent: {}", requested.display()))
+    })?;
+    let name = requested.file_name().ok_or_else(|| {
+        NodeError::InvalidState(format!("path has no file name: {}", requested.display()))
+    })?;
+    if name.to_string_lossy().eq_ignore_ascii_case(".git") {
+        return Err(NodeError::Forbidden(
+            "the .git directory is not accessible".to_owned(),
+        ));
+    }
+
+    let canonical_parent = dunce::canonicalize(parent).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            NodeError::NotFound(parent.display().to_string())
+        } else {
+            NodeError::io(parent, err)
+        }
+    })?;
+    let metadata = std::fs::metadata(&canonical_parent)
+        .map_err(|err| NodeError::io(&canonical_parent, err))?;
+    if !metadata.is_dir() {
+        return Err(NodeError::InvalidState(format!(
+            "not a directory: {}",
+            canonical_parent.display()
+        )));
+    }
+    reject_git_components(&canonical_parent)?;
+
+    let root = access_root(state, &canonical_parent).await?;
+    if !canonical_parent.starts_with(&root) {
+        return Err(NodeError::Forbidden(
+            "path is outside the workspace".to_owned(),
+        ));
+    }
+    Ok(canonical_parent.join(name))
+}
+
+/// Writes `bytes` next to `path` and renames it over the target so readers
+/// never observe a partially written file.
+fn write_atomically(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> Result<(), NodeError> {
+    let dir = path.parent().ok_or_else(|| {
+        NodeError::InvalidState(format!("path has no parent: {}", path.display()))
+    })?;
+    let name = path.file_name().ok_or_else(|| {
+        NodeError::InvalidState(format!("path has no file name: {}", path.display()))
+    })?;
+    let tmp = dir.join(format!(
+        ".{}.fxg-{:016x}.tmp",
+        name.to_string_lossy(),
+        rand::random::<u64>()
+    ));
+
+    let result = (|| -> std::io::Result<()> {
+        use std::io::Write as _;
+
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if let Some(permissions) = permissions {
+            std::fs::set_permissions(&tmp, permissions)?;
+        }
+        std::fs::rename(&tmp, path)
+    })();
+    if let Err(err) = result {
+        fxg_protocol::discard_with!(
+            std::fs::remove_file(&tmp),
+            "remove a temporary workspace file"
+        );
+        return Err(NodeError::io(path, err));
+    }
+    Ok(())
 }
 
 /// Resolves a path that may not exist on disk (deleted files in a diff).
@@ -1117,6 +1447,41 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         let files = walk_workspace_files(dir.path()).expect("walk");
 
         assert_eq!(files, vec!["src/lib.rs".to_owned()]);
+    }
+
+    #[test]
+    fn grep_line_cap_keeps_character_boundaries_and_drops_terminators() {
+        assert_eq!(cap_line(b"short\r\n"), "short");
+
+        let ascii = format!("{}\n", "a".repeat(MAX_GREP_LINE_BYTES + 10));
+        let capped = cap_line(ascii.as_bytes());
+        assert!(capped.ends_with('…'));
+        assert_eq!(capped.len(), MAX_GREP_LINE_BYTES + '…'.len_utf8());
+
+        // Multi-byte text must not be split in the middle of a character.
+        let unicode = "あ".repeat(MAX_GREP_LINE_BYTES);
+        let capped = cap_line(unicode.as_bytes());
+        assert!(capped.ends_with('…'));
+        assert!(capped.len() <= MAX_GREP_LINE_BYTES + '…'.len_utf8());
+    }
+
+    #[test]
+    fn atomic_write_replaces_the_file_without_leaving_temporaries() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("src.rs");
+        fs::write(&path, b"old\n").expect("seed");
+
+        write_atomically(&path, b"new\n", None).expect("write");
+
+        assert_eq!(fs::read_to_string(&path).expect("read"), "new\n");
+        let mut leftovers = 0;
+        for entry in fs::read_dir(dir.path()).expect("list") {
+            let entry = entry.expect("directory entry");
+            if entry.file_name().to_string_lossy().contains(".fxg-") {
+                leftovers += 1;
+            }
+        }
+        assert_eq!(leftovers, 0);
     }
 
     #[tokio::test]

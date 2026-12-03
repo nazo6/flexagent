@@ -83,8 +83,11 @@ import type {
   WorktreeInfo,
   WorktreesResponse,
   WorkspaceFileView,
+  WorkspaceFsGrepResponse,
   WorkspaceFsListResponse,
   WorkspaceFsSearchResponse,
+  WorkspaceFsWriteRequest,
+  WorkspaceFsWriteResponse,
   WorkspaceGitCommitResponse,
   WorkspaceGitStatusResponse,
   WorkspaceGitSyncResponse,
@@ -387,6 +390,39 @@ export class ApiClient {
       "GET",
       `/api/v1/nodes/${encodeURIComponent(nodeId)}/workspace/fs/search`,
       { query: { path, q: query, limit } },
+    );
+  }
+
+  /** `POST /api/v1/nodes/:id/workspace/fs/write` (optimistic, atomic save). */
+  workspaceFsWrite(
+    nodeId: string,
+    body: WorkspaceFsWriteRequest,
+  ): Promise<WorkspaceFsWriteResponse> {
+    return this.#request<WorkspaceFsWriteResponse>(
+      "POST",
+      `/api/v1/nodes/${encodeURIComponent(nodeId)}/workspace/fs/write`,
+      { body },
+    );
+  }
+
+  /** `GET /api/v1/nodes/:id/workspace/fs/grep` (literal text search). */
+  workspaceFsGrep(
+    nodeId: string,
+    path: string,
+    query: string,
+    options: { caseSensitive?: boolean; limit?: number } = {},
+  ): Promise<WorkspaceFsGrepResponse> {
+    return this.#request<WorkspaceFsGrepResponse>(
+      "GET",
+      `/api/v1/nodes/${encodeURIComponent(nodeId)}/workspace/fs/grep`,
+      {
+        query: {
+          path,
+          q: query,
+          case_sensitive: options.caseSensitive,
+          limit: options.limit,
+        },
+      },
     );
   }
 

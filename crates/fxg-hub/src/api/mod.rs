@@ -361,6 +361,14 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
             get(handlers::workspace::workspace_fs_file),
         )
         .route(
+            "/api/v1/nodes/{node_id}/workspace/fs/write",
+            post(handlers::workspace::workspace_fs_write),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/workspace/fs/grep",
+            get(handlers::workspace::workspace_fs_grep),
+        )
+        .route(
             "/api/v1/nodes/{node_id}/workspace/fs/search",
             get(handlers::workspace::workspace_fs_search),
         )

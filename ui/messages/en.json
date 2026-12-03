@@ -688,6 +688,7 @@
   "settings_audit_action_workspace_git_commit": "Git commit",
   "settings_audit_action_workspace_git_pull": "Git pull",
   "settings_audit_action_workspace_git_push": "Git push",
+  "settings_audit_action_workspace_file_write": "File save",
   "settings_audit_action_worktree_manage": "Worktree operation",
   "settings_audit_details": "Details",
   "settings_audit_empty": "No audit log entries yet.",

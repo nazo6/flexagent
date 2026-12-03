@@ -273,6 +273,8 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 | `GET /api/v1/nodes/:node_id/workspace/fs/list`                     | 登録済み workspace 内のディレクトリ一覧。                                                                             |
 | `GET /api/v1/nodes/:node_id/workspace/fs/file`                     | workspace 内のファイル内容（テキスト / 画像 / バイナリ / 大きすぎる）。                                               |
 | `GET /api/v1/nodes/:node_id/workspace/fs/search`                   | workspace 内のファイル名クイックオープン（相対パスの部分一致、`q` / `limit`）。                                       |
+| `POST /api/v1/nodes/:node_id/workspace/fs/write`                   | workspace 内のテキスト保存。`expected_content_hash` による楽観ロック、原子的置換。                                    |
+| `GET /api/v1/nodes/:node_id/workspace/fs/grep`                     | workspace のテキスト検索（リテラル、`q` / `case_sensitive` / `limit`）。ignore 規則に従い上限で打ち切る。             |
 | `GET /api/v1/nodes/:node_id/workspace/git/status`                  | workspace の `git status`（branch / ahead / behind / 変更一覧）。                                                     |
 | `GET /api/v1/nodes/:node_id/workspace/git/diff`                    | workspace または 1 ファイルの diff（scope / base / file）。                                                           |
 | `POST /api/v1/nodes/:node_id/workspace/git/commit`                 | worktree の全変更を stage して 1 コミット作成。                                                                       |
@@ -295,6 +297,11 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 解決した access root（Git の worktree toplevel、非 Git ならそのディレクトリ）の
 配下だけを許可し、`.git` とシンボリックリンク経由の脱出を拒否します。
 読み取りは UTF-8 / 2 MiB までで、バイナリと超過は正常系の列挙として返します。
+保存は同じ 2 MiB までの UTF-8 テキストに限り、`expected_content_hash` が
+最後に読んだ内容と一致するときだけ受理します（新規作成は `null`、既存パスなら
+競合）。書き込みは同一ディレクトリの一時ファイル + rename で原子的に置換し、
+シンボリックリンクのターゲットへは書き込みません。テキスト検索はリテラル一致で、
+リポジトリの ignore 規則に従いつつ 200 行 / 20,000 ファイルで打ち切ります。
 ハブの認証トークンは全ノードの workspace を読み書きできるため、ハブは
 信頼できるネットワーク（LAN / Tailscale 等）に置いてください。
 

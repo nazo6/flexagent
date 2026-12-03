@@ -1560,6 +1560,76 @@ pub struct WorkspaceFileView {
     pub content: WorkspaceFileContent,
 }
 
+/// Request of `POST /api/v1/nodes/:id/workspace/fs/write`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct WorkspaceFsWriteRequest {
+    /// Absolute file path inside a registered workspace
+    pub path: String,
+    /// New UTF-8 file content
+    pub text: String,
+    /// SHA-256 hex digest the client read, or `None` to create a new file
+    pub expected_content_hash: Option<String>,
+}
+
+/// `POST /api/v1/nodes/:id/workspace/fs/write` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct WorkspaceFsWriteResponse {
+    /// Absolute file path
+    pub path: String,
+    /// Written size in bytes
+    pub size: u64,
+    /// Last modification time after the write (Unix epoch ms)
+    pub modified_at: Option<i64>,
+    /// SHA-256 hex digest of the written bytes
+    pub content_hash: String,
+}
+
+/// Query of `GET /api/v1/nodes/:id/workspace/fs/grep`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct WorkspaceFsGrepQuery {
+    /// Workspace directory to search (its access root is used)
+    pub path: String,
+    /// Literal text matched against each line
+    pub q: String,
+    /// Match case exactly (default: case-insensitive)
+    pub case_sensitive: Option<bool>,
+    /// Maximum number of matching lines (the node clamps it)
+    pub limit: Option<u32>,
+}
+
+/// One matching line found by the workspace text search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct WorkspaceFsGrepMatch {
+    /// Absolute path (openable in the Files panel)
+    pub path: String,
+    /// Path relative to the workspace root (`/` separated)
+    pub relative_path: String,
+    /// 1-based line number
+    pub line_number: u32,
+    /// Matching line (trailing newline removed, long lines capped)
+    pub line: String,
+}
+
+/// `GET /api/v1/nodes/:id/workspace/fs/grep` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct WorkspaceFsGrepResponse {
+    /// Access root of the workspace (the Git toplevel when inside a repository)
+    pub root_path: String,
+    /// Query that produced the matches
+    pub query: String,
+    /// Matching lines in file order
+    pub matches: Vec<WorkspaceFsGrepMatch>,
+    /// Whether the result stopped at the match or file-scan limit
+    pub truncated: bool,
+    /// Number of files inspected
+    pub files_scanned: u32,
+}
+
 /// Status of a changed file in a workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
