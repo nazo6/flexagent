@@ -44,6 +44,8 @@
     turnsOpen: boolean;
     onToggleTurns: () => void;
     onDeleted: () => void;
+    /** Whether this header is inside the session dock shell. */
+    showDock?: boolean;
     /**
      * The chat transcript asked the compact action row to step out of the way.
      * Bindable so the row can bring itself back before its restore timer fires.
@@ -67,6 +69,7 @@
     turnsOpen,
     onToggleTurns,
     onDeleted,
+    showDock = true,
     actionsCollapsed = $bindable(false),
   }: Props = $props();
 
@@ -135,7 +138,7 @@
     <!-- On desktop the sidebar footer owns the badge; when the sidebar is
          collapsed this header is the only remaining place for it. -->
     <ProblemBadge class={layoutState.sidebarCollapsed ? "size-7 px-0" : "size-7 px-0 lg:hidden"} />
-    {#if session}
+    {#if session && showDock}
       <div
         class="border-border flex items-center rounded-md border p-0.5 lg:hidden"
         role="group"
@@ -162,7 +165,7 @@
       </div>
     {/if}
 
-    {#if layoutState.rightRailCollapsed}
+    {#if showDock && layoutState.rightRailCollapsed}
       <button
         type="button"
         class="hover:bg-accent text-muted-foreground hover:text-foreground hidden size-7 items-center justify-center rounded-md border lg:flex"
