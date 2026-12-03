@@ -33,7 +33,7 @@ export function createLeaf(
   activeKey: string | null = null,
 ): PaneLeaf {
   const unique = dedupeTabs(tabs);
-  const normalized = unique.length === 0 ? [welcomeTab()] : withoutWelcome(unique);
+  const normalized = unique.length === 0 ? [welcomeTab()] : withoutWelcome(singlePreview(unique));
   const active =
     activeKey !== null && normalized.some((tab) => tab.key === activeKey)
       ? activeKey
@@ -60,6 +60,15 @@ function withoutWelcome(tabs: WorkbenchTab[]): WorkbenchTab[] {
   return tabs.length > 1 ? tabs.filter((tab) => !isWelcome(tab)) : tabs;
 }
 
+/** A pane owns at most one preview tab; older previews become pinned. */
+function singlePreview(tabs: WorkbenchTab[]): WorkbenchTab[] {
+  const lastPreview = tabs.findLastIndex((tab) => isPreviewable(tab) && tab.preview);
+  if (lastPreview === -1) return tabs;
+  return tabs.map((tab, index) =>
+    isPreviewable(tab) && tab.preview && index !== lastPreview ? { ...tab, preview: false } : tab,
+  );
+}
+
 /** Normalizes a persisted or edited leaf in place-free form. */
 export function normalizeLeaf(leaf: PaneLeaf): PaneLeaf {
   return createLeaf(leaf.id, leaf.tabs, leaf.activeKey);
@@ -81,6 +90,19 @@ export function findTab(node: PaneNode, key: string): { leaf: PaneLeaf; tab: Wor
 export function collectLeaves(node: PaneNode): PaneLeaf[] {
   if (node.type === "leaf") return [node];
   return [...collectLeaves(node.first), ...collectLeaves(node.second)];
+}
+
+/** All tabs in tree order, skipping the empty-state tab. */
+export function collectTabs(node: PaneNode): WorkbenchTab[] {
+  return collectLeaves(node).flatMap((leaf) => leaf.tabs.filter((tab) => !isWelcome(tab)));
+}
+
+/** First chat tab in tree order, used as the mobile main surface. */
+export function firstChatTab(node: PaneNode): WorkbenchTab | null {
+  for (const tab of collectTabs(node)) {
+    if (tab.kind === "chat") return tab;
+  }
+  return null;
 }
 
 export function firstLeaf(node: PaneNode): PaneLeaf {
@@ -140,6 +162,20 @@ function mergeTab(current: WorkbenchTab, next: WorkbenchTab): WorkbenchTab {
     return { ...current, preview: current.preview && next.preview };
   }
   return current;
+}
+
+/** Replaces one tab's metadata without changing its pane or position. */
+export function updateTab(
+  root: PaneNode,
+  key: string,
+  change: (tab: WorkbenchTab) => WorkbenchTab,
+): PaneNode {
+  const found = findTab(root, key);
+  if (found === null) return root;
+  return mapLeaf(root, found.leaf.id, (leaf) => ({
+    ...leaf,
+    tabs: leaf.tabs.map((tab) => (tab.key === key ? change(tab) : tab)),
+  }));
 }
 
 /** Focuses an existing tab wherever it lives in the tree. */
@@ -295,6 +331,110 @@ function replaceLeafWithSplit(node: PaneNode, paneId: string, split: PaneSplit):
     first: replaceLeafWithSplit(node.first, paneId, split),
     second: replaceLeafWithSplit(node.second, paneId, split),
   };
+}
+
+/**
+ * Removes a tab for a move without leaving a `welcome` placeholder behind.
+ *
+ * Returns `root: null` when the source pane was the only leaf and became empty;
+ * the caller decides whether the tab lands in a new split or nowhere.
+ */
+function detachTab(
+  root: PaneNode,
+  paneId: string,
+  key: string,
+): { root: PaneNode | null; tab: WorkbenchTab | null } {
+  const leaf = findLeaf(root, paneId);
+  if (leaf === null) return { root, tab: null };
+  const index = leaf.tabs.findIndex((tab) => tab.key === key);
+  if (index === -1) return { root, tab: null };
+  const tab = leaf.tabs[index] ?? null;
+  const tabs = leaf.tabs.filter((candidate) => candidate.key !== key);
+  const next = mapLeaf(root, paneId, () =>
+    tabs.length === 0
+      ? { ...leaf, tabs: [], activeKey: null }
+      : normalizeLeaf({
+          ...leaf,
+          tabs,
+          activeKey:
+            leaf.activeKey === key
+              ? (tabs[Math.min(index, tabs.length - 1)]?.key ?? null)
+              : leaf.activeKey,
+        }),
+  );
+  return { root: pruneEmpty(next), tab };
+}
+
+/**
+ * Moves a tab and splits the target pane on one of its edges.
+ *
+ * `placement` decides whether the moved tab becomes the first (left/top) or the
+ * second (right/bottom) child of the new split. Dropping a pane's last tab onto
+ * its own edge keeps both halves alive.
+ */
+export function splitTabToEdge(
+  root: PaneNode,
+  targetPaneId: string,
+  direction: PaneSplit["direction"],
+  newPaneId: string,
+  key: string,
+  placement: "before" | "after",
+): { root: PaneNode; activePaneId: string } {
+  const found = findTab(root, key);
+  if (found === null) return { root, activePaneId: targetPaneId };
+  const detached = detachTab(root, found.leaf.id, key);
+  const tab = detached.tab;
+  if (tab === null) return { root, activePaneId: targetPaneId };
+
+  // The target can disappear when it was the source pane's last tab.
+  const base = detached.root ?? welcomeLeaf(targetPaneId);
+  const target = findLeaf(base, targetPaneId) ?? firstLeaf(base);
+  const moved = createLeaf(newPaneId, [tab], tab.key);
+  const split: PaneSplit = {
+    type: "split",
+    id: `split-${newPaneId}`,
+    direction,
+    ratio: DEFAULT_RATIO,
+    first: placement === "before" ? moved : target,
+    second: placement === "before" ? target : moved,
+  };
+  return {
+    root: replaceLeafWithSplit(base, target.id, split),
+    activePaneId: newPaneId,
+  };
+}
+
+/**
+ * Joins a leaf pane into its sibling and collapses the split.
+ *
+ * Tabs move to the first leaf of the sibling subtree so nothing is lost. Only a
+ * leaf that is a direct child of a split is joined; deeper panes are closed by
+ * closing their tabs or by splitting again.
+ */
+export function joinLeaf(root: PaneNode, paneId: string): PaneNode | null {
+  if (root.type === "leaf") return null;
+
+  if (root.first.type === "leaf" && root.first.id === paneId) {
+    return mergeLeafIntoSibling(root.first, root.second);
+  }
+  if (root.second.type === "leaf" && root.second.id === paneId) {
+    return mergeLeafIntoSibling(root.second, root.first);
+  }
+
+  const first = joinLeaf(root.first, paneId);
+  if (first !== null) return { ...root, first };
+  const second = joinLeaf(root.second, paneId);
+  if (second !== null) return { ...root, second };
+  return null;
+}
+
+function mergeLeafIntoSibling(source: PaneLeaf, sibling: PaneNode): PaneNode {
+  const tabs = source.tabs.filter((tab) => !isWelcome(tab));
+  if (tabs.length === 0) return sibling;
+  const target = firstLeaf(sibling);
+  let next = sibling;
+  for (const tab of tabs) next = addTab(next, target.id, tab);
+  return next;
 }
 
 export function clampRatio(ratio: number): number {

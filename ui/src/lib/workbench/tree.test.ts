@@ -9,6 +9,9 @@ import {
   moveTab,
   removeTab,
   splitLeaf,
+  splitTabToEdge,
+  joinLeaf,
+  updateTab,
 } from "./tree.ts";
 import {
   chatTabKey,
@@ -150,6 +153,72 @@ describe("workbench tree", () => {
     if (root.type !== "leaf") throw new Error("expected leaf");
     expect(root.tabs).toHaveLength(1);
     expect(findTab(root, chatTabKey("s1"))?.tab.kind).toBe("chat");
+  });
+
+  it("moves a tab from another pane into a new split", () => {
+    let root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    root = addTab(root, "pane-1", file("/repo/a.ts"));
+    const split = splitLeaf(root, "pane-1", "horizontal", "pane-2", fileTabKey("/repo/a.ts"));
+    const result = splitTabToEdge(
+      split.root,
+      "pane-2",
+      "vertical",
+      "pane-3",
+      fileTabKey("/repo/a.ts"),
+      "before",
+    );
+    const leaves = collectLeaves(result.root);
+    expect(leaves).toHaveLength(2);
+    expect(result.activePaneId).toBe("pane-3");
+    const paneOne = leaves.find((leaf) => leaf.id === "pane-1");
+    expect(paneOne?.tabs[0]?.key).toBe(chatTabKey("s1"));
+    const paneThree = leaves.find((leaf) => leaf.id === "pane-3");
+    expect(paneThree?.tabs[0]?.key).toBe(fileTabKey("/repo/a.ts"));
+  });
+
+  it("splits a last tab onto its own edge without losing either half", () => {
+    const root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    const result = splitTabToEdge(
+      root,
+      "pane-1",
+      "horizontal",
+      "pane-2",
+      chatTabKey("s1"),
+      "after",
+    );
+    const leaves = collectLeaves(result.root);
+    expect(leaves.map((leaf) => leaf.id).toSorted()).toEqual(["pane-1", "pane-2"]);
+    expect(leaves.reduce((count, leaf) => count + leaf.tabs.length, 0)).toBe(2);
+    expect(result.activePaneId).toBe("pane-2");
+  });
+
+  it("joins a pane into its sibling without dropping tabs", () => {
+    let root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    root = addTab(root, "pane-1", file("/repo/a.ts"));
+    const split = splitLeaf(root, "pane-1", "horizontal", "pane-2", fileTabKey("/repo/a.ts"));
+    const joined = joinLeaf(split.root, "pane-2");
+    if (joined === null) throw new Error("expected joined root");
+    const leaves = collectLeaves(joined);
+    expect(leaves).toHaveLength(1);
+    expect(leaves[0]?.tabs.map((tab) => tab.key).toSorted()).toEqual(
+      [chatTabKey("s1"), fileTabKey("/repo/a.ts")].toSorted(),
+    );
+  });
+
+  it("updates a tab in place", () => {
+    const root = addTab(createLeaf("pane-1"), "pane-1", file("/repo/a.ts"));
+    const next = updateTab(root, fileTabKey("/repo/a.ts"), (tab) =>
+      tab.kind === "file" ? { ...tab, mode: "diff", preview: false } : tab,
+    );
+    const found = findTab(next, fileTabKey("/repo/a.ts"));
+    expect(found?.tab.kind === "file" && found.tab.mode).toBe("diff");
+  });
+
+  it("keeps at most one preview tab in a pane", () => {
+    const leaf = createLeaf("pane-1", [file("/repo/a.ts", true), file("/repo/b.ts", true)]);
+    const previews = leaf.tabs.filter((tab) => tab.kind === "file" && tab.preview);
+    expect(previews).toHaveLength(1);
+    expect(previews[0]?.key).toBe(fileTabKey("/repo/b.ts"));
   });
 
   it("clamps split ratios", () => {

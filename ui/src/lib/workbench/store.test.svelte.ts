@@ -203,7 +203,7 @@ describe("WorkbenchStore", () => {
     });
   });
 
-  it("prunes workspaces that no longer exist but keeps the current one", () => {
+  it("prunes one node's deleted workspaces and keeps the others", () => {
     const { store } = newStore();
     store.setContext(context("node-1", "/repo"));
     store.openChat("s1");
@@ -211,12 +211,134 @@ describe("WorkbenchStore", () => {
     store.openChat("s2");
     store.setContext(context("node-1", "/other"));
     store.openChat("s3");
+    store.setContext(context("node-2", "/untouched"));
+    store.openChat("s4");
 
-    store.pruneWorkspaces([workspaceWorkbenchKey("node-1", "/repo")]);
+    store.pruneNodeWorkspaces("node-1", ["/repo", "/other"]);
 
     expect(store.workspaces[workspaceWorkbenchKey("node-1", "/repo")]).toBeDefined();
     expect(store.workspaces[workspaceWorkbenchKey("node-1", "/gone")]).toBeUndefined();
     expect(store.workspaces[workspaceWorkbenchKey("node-1", "/other")]).toBeDefined();
+    expect(store.workspaces[workspaceWorkbenchKey("node-2", "/untouched")]).toBeDefined();
+  });
+
+  it("opens terminal tabs with stable ordinals", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    const first = store.openNewTerminal();
+    expect(first).toBe("terminal-1");
+    expect(store.activeTab?.kind).toBe("terminal");
+    const active = store.activePane;
+    if (active === null || first === null) throw new Error("missing terminal tab");
+
+    store.closeTab(active.id, terminalTabKey(first));
+    expect(store.activeTab?.kind).toBe("welcome");
+    expect(store.openNewTerminal()).toBe("terminal-2");
+  });
+
+  it("switches a file tab between view and diff and pins previews", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openFile("/repo/a.txt");
+    expect(store.activeTab?.kind).toBe("file");
+    if (store.activeTab?.kind !== "file") return;
+    expect(store.activeTab.preview).toBe(true);
+
+    store.setFileMode("/repo/a.txt", "diff");
+    store.pinTab(fileTabKey("/repo/a.txt"));
+    const tab = store.activeTab;
+    expect(tab?.kind).toBe("file");
+    if (tab?.kind !== "file") return;
+    expect(tab.mode).toBe("diff");
+    expect(tab.preview).toBe(false);
+  });
+
+  it("keeps session diff tabs separate per session", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openDiff("session", { sessionId: "s1", preview: false });
+    store.openDiff("session", { sessionId: "s2", preview: false });
+    const root = store.root;
+    if (root === null || root.type !== "leaf") throw new Error("expected one pane");
+    const diffs = root.tabs.filter((tab) => tab.kind === "diff");
+    expect(diffs).toHaveLength(2);
+    expect(diffs.map((tab) => (tab.kind === "diff" ? tab.sessionId : null))).toEqual(["s1", "s2"]);
+  });
+
+  it("applies a preset without dropping tabs", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openChat("s1");
+    store.openFile("/repo/a.ts");
+    store.openNewTerminal();
+    const before = collectLeaves(store.root ?? { type: "leaf", id: "", tabs: [], activeKey: null })
+      .flatMap((leaf) => leaf.tabs.map((tab) => tab.key))
+      .toSorted();
+
+    store.applyPreset("develop");
+    expect(store.preset).toBe("develop");
+    expect(store.maximizedPaneId).toBeNull();
+    const root = store.root;
+    if (root === null) throw new Error("missing root");
+    expect(collectLeaves(root)).toHaveLength(3);
+    expect(
+      collectLeaves(root)
+        .flatMap((leaf) => leaf.tabs.map((tab) => tab.key))
+        .filter((key) => key !== "welcome")
+        .toSorted(),
+    ).toEqual(before);
+  });
+
+  it("persists maximize, preset and sidebar panel choices", () => {
+    const { store, storage } = newStore();
+    store.setContext(context());
+    store.openChat("s1");
+    const pane = store.activePane;
+    if (pane === null) throw new Error("missing pane");
+    store.toggleMaximize(pane.id);
+    store.applyPreset("review");
+    const reviewPane = store.activePane;
+    if (reviewPane === null) throw new Error("missing review pane");
+    store.toggleMaximize(reviewPane.id);
+    store.setSidebarPanel("changes");
+
+    expect(store.maximizedPaneId).toBe(reviewPane.id);
+    expect(store.sidebarPanel).toBe("changes");
+
+    const restored = new WorkbenchStore(storage);
+    restored.setContext(context());
+    expect(restored.maximizedPaneId).toBe(reviewPane.id);
+    expect(restored.sidebarPanel).toBe("changes");
+    expect(restored.preset).toBe("review");
+  });
+
+  it("drops a tab onto an edge and prunes the empty source", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openChat("s1");
+    store.openFile("/repo/a.ts");
+    const firstPane = store.activePane;
+    if (firstPane === null) throw new Error("missing pane");
+    const split = store.splitPane("horizontal", fileTabKey("/repo/a.ts"));
+    expect(split).not.toBeNull();
+
+    store.splitPaneWithTab(split, "vertical", fileTabKey("/repo/a.ts"), "before");
+    const root = store.root;
+    if (root === null) throw new Error("missing root");
+    expect(collectLeaves(root)).toHaveLength(2);
+    expect(store.activeTab?.kind).toBe("file");
+  });
+
+  it("clears maximize when a manual split changes the tree", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openChat("s1");
+    const pane = store.activePane;
+    if (pane === null) throw new Error("missing pane");
+    store.toggleMaximize(pane.id);
+    expect(store.maximizedPaneId).toBe(pane.id);
+    store.splitPane("horizontal");
+    expect(store.maximizedPaneId).toBeNull();
   });
 
   it("caps the number of stored workspaces", () => {

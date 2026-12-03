@@ -8,21 +8,31 @@
  */
 
 import {
+  activeLeaf,
   addTab,
   clampRatio,
+  collectLeaves,
+  collectTabs,
   createLeaf,
   findLeaf,
   findTab,
+  firstChatTab,
   firstLeaf,
-  activeLeaf,
+  focusTab as focusTabInTree,
+  joinLeaf,
   moveTab as moveTabInTree,
   removeTab,
   splitLeaf,
+  splitTabToEdge,
+  updateTab,
 } from "./tree.ts";
+import { applyPreset as arrangePreset } from "./presets.ts";
 import {
   chatTabKey,
   diffTabKey,
   fileTabKey,
+  isWorkbenchPreset,
+  isWorkbenchSidebarPanelId,
   terminalTabKey,
   workspaceWorkbenchKey,
   type DiffTabScope,
@@ -33,6 +43,8 @@ import {
   type PaneSplit,
   type WorkspaceWorkbench,
   type WorkbenchContext,
+  type WorkbenchPreset,
+  type WorkbenchSidebarPanelId,
   type WorkbenchTab,
 } from "./types.ts";
 
@@ -58,12 +70,15 @@ export interface OpenFileOptions extends OpenTabOptions {
 export interface OpenDiffOptions extends OpenTabOptions {
   path?: string | null;
   preview?: boolean;
+  /** Chat that supplies the "session" scope. */
+  sessionId?: string | null;
 }
 
 const STORAGE_KEY = "fxg:workbench";
 const STORAGE_VERSION = 1;
 /** Keep the most recently used workspaces; each one carries a whole tree. */
 const MAX_WORKSPACES = 20;
+const MAX_TERMINALS = 8;
 const DEFAULT_PANE_ID = "pane-1";
 
 interface PersistedChatTab {
@@ -81,6 +96,7 @@ interface PersistedFileTab {
 interface PersistedDiffTab {
   kind: "diff";
   scope: DiffTabScope;
+  sessionId: string | null;
   path: string | null;
   preview: boolean;
 }
@@ -118,6 +134,10 @@ type PersistedNode = PersistedLeaf | PersistedSplit;
 interface PersistedWorkbench {
   root: PersistedNode;
   activePaneId: string;
+  maximizedPaneId: string | null;
+  sidebarPanel: WorkbenchSidebarPanelId;
+  terminalSeq: number;
+  preset: WorkbenchPreset | null;
   updatedAt: number;
 }
 
@@ -171,10 +191,15 @@ function restoreTab(value: unknown): WorkbenchTab | null {
           ? value.scope
           : "session";
       const path = typeof value.path === "string" && value.path.length > 0 ? value.path : null;
+      const sessionId =
+        scope === "session" && typeof value.sessionId === "string" && value.sessionId.length > 0
+          ? value.sessionId
+          : null;
       return {
         kind: "diff",
-        key: diffTabKey(scope, path),
+        key: diffTabKey(scope, path, sessionId),
         scope,
+        sessionId,
         path,
         preview: value.preview === true,
       };
@@ -240,14 +265,39 @@ function restoreWorkspace(value: unknown): WorkspaceWorkbench | null {
     typeof value.activePaneId === "string" && findLeaf(root, value.activePaneId) !== null
       ? value.activePaneId
       : firstLeaf(root).id;
+  const maximizedPaneId =
+    typeof value.maximizedPaneId === "string" && findLeaf(root, value.maximizedPaneId) !== null
+      ? value.maximizedPaneId
+      : null;
   return {
     root,
     activePaneId,
+    maximizedPaneId,
+    sidebarPanel: isWorkbenchSidebarPanelId(value.sidebarPanel) ? value.sidebarPanel : "workspaces",
+    terminalSeq: Math.max(positiveInteger(value.terminalSeq, 1), maxTerminalSeq(root) + 1),
+    preset: isWorkbenchPreset(value.preset) ? value.preset : null,
     updatedAt:
       typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt)
         ? value.updatedAt
         : Date.now(),
   };
+}
+
+/** Highest terminal ordinal present in a restored tree. */
+function maxTerminalSeq(node: PaneNode): number {
+  let max = 0;
+  const visit = (current: PaneNode): void => {
+    if (current.type === "split") {
+      visit(current.first);
+      visit(current.second);
+      return;
+    }
+    for (const tab of current.tabs) {
+      if (tab.kind === "terminal") max = Math.max(max, tab.seq);
+    }
+  };
+  visit(node);
+  return max;
 }
 
 function persistTab(tab: WorkbenchTab): PersistedTab {
@@ -264,7 +314,13 @@ function persistTab(tab: WorkbenchTab): PersistedTab {
         preview: tab.preview,
       };
     case "diff":
-      return { kind: "diff", scope: tab.scope, path: tab.path, preview: tab.preview };
+      return {
+        kind: "diff",
+        scope: tab.scope,
+        sessionId: tab.sessionId,
+        path: tab.path,
+        preview: tab.preview,
+      };
     case "terminal":
       return { kind: "terminal", terminalId: tab.terminalId, seq: tab.seq };
     case "welcome":
@@ -323,6 +379,10 @@ function serialize(workspaces: Record<string, WorkspaceWorkbench>): string {
         {
           root: persistNode(workspace.root),
           activePaneId: workspace.activePaneId,
+          maximizedPaneId: workspace.maximizedPaneId,
+          sidebarPanel: workspace.sidebarPanel,
+          terminalSeq: workspace.terminalSeq,
+          preset: workspace.preset,
           updatedAt: workspace.updatedAt,
         } satisfies PersistedWorkbench,
       ]),
@@ -403,6 +463,32 @@ export class WorkbenchStore {
     return pane.tabs.find((tab) => tab.key === pane.activeKey) ?? null;
   }
 
+  /** Chat driving workspace-scoped tools such as session changes. */
+  get chatSessionId(): string | null {
+    const root = this.root;
+    if (root === null) return null;
+    const active = this.activeTab;
+    if (active?.kind === "chat") return active.sessionId;
+    // A file or terminal is focused: prefer a chat in the same pane, then the
+    // first chat anywhere in the workspace.
+    const paneChat = this.activePane?.tabs.find((tab) => tab.kind === "chat");
+    if (paneChat?.kind === "chat") return paneChat.sessionId;
+    const first = firstChatTab(root);
+    return first?.kind === "chat" ? first.sessionId : null;
+  }
+
+  get maximizedPaneId(): string | null {
+    return this.workspace?.maximizedPaneId ?? null;
+  }
+
+  get sidebarPanel(): WorkbenchSidebarPanelId {
+    return this.workspace?.sidebarPanel ?? "workspaces";
+  }
+
+  get preset(): WorkbenchPreset | null {
+    return this.workspace?.preset ?? null;
+  }
+
   /** Points the workbench at a workspace. Only a workspace change swaps state. */
   setContext(context: WorkbenchContext | null): void {
     this.context = context;
@@ -420,6 +506,10 @@ export class WorkbenchStore {
           [key]: {
             root: createLeaf(DEFAULT_PANE_ID),
             activePaneId: DEFAULT_PANE_ID,
+            maximizedPaneId: null,
+            sidebarPanel: "workspaces",
+            terminalSeq: 1,
+            preset: "agent",
             updatedAt: Date.now(),
           },
         },
@@ -450,11 +540,13 @@ export class WorkbenchStore {
 
   openDiff(scope: DiffTabScope, options: OpenDiffOptions = {}): void {
     const path = options.path ?? null;
+    const sessionId = scope === "session" ? (options.sessionId ?? this.chatSessionId) : null;
     this.openTab(
       {
         kind: "diff",
-        key: diffTabKey(scope, path),
+        key: diffTabKey(scope, path, sessionId),
         scope,
+        sessionId,
         path,
         preview: options.preview ?? true,
       },
@@ -479,7 +571,74 @@ export class WorkbenchStore {
     if (workspace === null) return;
     const root = removeTab(workspace.root, paneId, key);
     const activePaneId = findLeaf(root, workspace.activePaneId)?.id ?? firstLeaf(root).id;
-    this.update((current) => ({ ...current, root, activePaneId }));
+    const maximizedPaneId =
+      workspace.maximizedPaneId !== null && findLeaf(root, workspace.maximizedPaneId) !== null
+        ? workspace.maximizedPaneId
+        : null;
+    const collapsed = collectLeaves(root).length !== collectLeaves(workspace.root).length;
+    this.update((current) => ({
+      ...current,
+      root,
+      activePaneId,
+      maximizedPaneId,
+      preset: collapsed ? null : current.preset,
+    }));
+  }
+
+  /** Updates one file tab's mode (view / diff) and focuses it. */
+  setFileMode(path: string, mode: FileMode): void {
+    const workspace = this.workspace;
+    if (workspace === null) return;
+    const key = fileTabKey(path);
+    const found = findTab(workspace.root, key);
+    if (found === null) return;
+    const root = updateTab(workspace.root, key, (tab) =>
+      tab.kind === "file" ? { ...tab, mode } : tab,
+    );
+    this.update((current) => ({ ...current, root, activePaneId: found.leaf.id }));
+  }
+
+  /** Promotes a preview tab so later preview opens keep it. */
+  pinTab(key: string): void {
+    const workspace = this.workspace;
+    if (workspace === null) return;
+    const root = updateTab(workspace.root, key, (tab) =>
+      tab.kind === "file" || tab.kind === "diff" ? { ...tab, preview: false } : tab,
+    );
+    if (root === workspace.root) return;
+    this.update((current) => ({ ...current, root }));
+  }
+
+  setSidebarPanel(panel: WorkbenchSidebarPanelId): void {
+    const workspace = this.workspace;
+    if (workspace === null || workspace.sidebarPanel === panel) return;
+    this.update((current) => ({ ...current, sidebarPanel: panel }));
+  }
+
+  /** Arranges the open tabs into a built-in perspective. */
+  applyPreset(preset: WorkbenchPreset): void {
+    const workspace = this.workspace;
+    if (workspace === null) return;
+    const result = arrangePreset(workspace.root, preset);
+    this.update((current) => ({
+      ...current,
+      root: result.root,
+      activePaneId: result.activePaneId,
+      maximizedPaneId: null,
+      preset,
+    }));
+  }
+
+  /** Maximizes one pane, or restores the split tree when it is already maximized. */
+  toggleMaximize(paneId: string): void {
+    const workspace = this.workspace;
+    if (workspace === null || findLeaf(workspace.root, paneId) === null) return;
+    const maximizedPaneId = workspace.maximizedPaneId === paneId ? null : paneId;
+    this.update((current) => ({
+      ...current,
+      maximizedPaneId,
+      activePaneId: maximizedPaneId ?? current.activePaneId,
+    }));
   }
 
   activateTab(paneId: string, key: string): void {
@@ -502,26 +661,112 @@ export class WorkbenchStore {
     this.update((current) => ({ ...current, activePaneId: paneId }));
   }
 
-  moveTab(fromPaneId: string, key: string, toPaneId: string, index: number | null = null): void {
+  /** Focuses an existing tab anywhere in the tree. */
+  focusTab(key: string): boolean {
     const workspace = this.workspace;
-    if (workspace === null) return;
-    const root = moveTabInTree(workspace.root, fromPaneId, key, toPaneId, index);
-    const activePaneId = findLeaf(root, toPaneId)?.id ?? firstLeaf(root).id;
-    this.update((current) => ({ ...current, root, activePaneId }));
-  }
-
-  splitPane(direction: PaneSplit["direction"], key: string | null = null): string | null {
-    const workspace = this.workspace;
-    if (workspace === null) return null;
-    const newPaneId = nextPaneId(workspace.root);
-    const result = splitLeaf(workspace.root, workspace.activePaneId, direction, newPaneId, key);
-    if (result.root === workspace.root) return null;
+    if (workspace === null) return false;
+    const result = focusTabInTree(workspace.root, key);
+    if (result === null) return false;
     this.update((current) => ({
       ...current,
       root: result.root,
       activePaneId: result.activePaneId,
     }));
+    return true;
+  }
+
+  moveTab(fromPaneId: string, key: string, toPaneId: string, index: number | null = null): void {
+    const workspace = this.workspace;
+    if (workspace === null) return;
+    const root = moveTabInTree(workspace.root, fromPaneId, key, toPaneId, index);
+    const activePaneId = findLeaf(root, toPaneId)?.id ?? firstLeaf(root).id;
+    this.update((current) => ({
+      ...current,
+      root,
+      activePaneId,
+      preset: fromPaneId === toPaneId ? current.preset : null,
+    }));
+  }
+
+  splitPane(direction: PaneSplit["direction"], key: string | null = null): string | null {
+    return this.splitPaneWithTab(this.activePane?.id ?? null, direction, key, "after");
+  }
+
+  /**
+   * Splits a pane and optionally moves a tab from anywhere in the workbench
+   * into the new half. With no tab, the new pane starts on its welcome view.
+   */
+  splitPaneWithTab(
+    paneId: string | null,
+    direction: PaneSplit["direction"],
+    key: string | null,
+    placement: "before" | "after" = "after",
+  ): string | null {
+    const workspace = this.workspace;
+    if (workspace === null) return null;
+    const targetPaneId = paneId ?? workspace.activePaneId;
+    if (findLeaf(workspace.root, targetPaneId) === null) return null;
+    const newPaneId = nextPaneId(workspace.root);
+    const result =
+      key === null
+        ? splitLeaf(workspace.root, targetPaneId, direction, newPaneId)
+        : splitTabToEdge(workspace.root, targetPaneId, direction, newPaneId, key, placement);
+    if (result.root === workspace.root) return null;
+    this.update((current) => ({
+      ...current,
+      root: result.root,
+      activePaneId: result.activePaneId,
+      maximizedPaneId: null,
+      preset: null,
+    }));
     return result.activePaneId;
+  }
+
+  /** Moves a pane's tabs into its sibling and removes the split. */
+  joinPane(paneId?: string): void {
+    const workspace = this.workspace;
+    if (workspace === null) return;
+    const root = joinLeaf(workspace.root, paneId ?? workspace.activePaneId);
+    if (root === null) return;
+    const activePaneId = findLeaf(root, workspace.activePaneId)?.id ?? firstLeaf(root).id;
+    this.update((current) => ({
+      ...current,
+      root,
+      activePaneId,
+      maximizedPaneId: null,
+      preset: null,
+    }));
+  }
+
+  /** Opens a new workspace terminal tab and focuses it. */
+  openNewTerminal(paneId?: string): string | null {
+    const workspace = this.workspace;
+    if (workspace === null) return null;
+    if (
+      collectTabs(workspace.root).filter((tab) => tab.kind === "terminal").length >= MAX_TERMINALS
+    ) {
+      return null;
+    }
+    const seq = workspace.terminalSeq;
+    const id = `terminal-${seq}`;
+    const target =
+      findLeaf(workspace.root, paneId ?? "") ??
+      findLeaf(workspace.root, workspace.activePaneId) ??
+      firstLeaf(workspace.root);
+    const tab: WorkbenchTab = {
+      kind: "terminal",
+      key: terminalTabKey(id),
+      terminalId: id,
+      seq,
+    };
+    const root = addTab(workspace.root, target.id, tab);
+    this.update((current) => ({
+      ...current,
+      root,
+      activePaneId: target.id,
+      terminalSeq: seq + 1,
+    }));
+    return id;
   }
 
   setSplitRatio(splitId: string, ratio: number): void {
@@ -533,19 +778,21 @@ export class WorkbenchStore {
   }
 
   /**
-   * Drops layouts for workspaces that no longer exist.
-   *
-   * Call only with a complete workspace list (project bindings loaded for an
-   * online node). The current workspace is kept so a transient load does not
-   * drop the layout the reader is using.
+   * Prunes layouts for one node only, after its bindings are fully loaded.
+   * Other nodes (possibly offline) keep their layouts untouched.
    */
-  pruneWorkspaces(knownKeys: Iterable<string>): void {
-    const known = new Set(knownKeys);
-    if (this.currentKey !== null) known.add(this.currentKey);
+  pruneNodeWorkspaces(nodeId: string, knownLocalPaths: Iterable<string>): void {
+    const known = new Set(
+      [...knownLocalPaths].map((localPath) => workspaceWorkbenchKey(nodeId, localPath)),
+    );
+    if (this.currentKey !== null && this.currentKey.startsWith(`${nodeId}\u0000`)) {
+      known.add(this.currentKey);
+    }
+    const prefix = `${nodeId}\u0000`;
     const next: Record<string, WorkspaceWorkbench> = {};
     let changed = false;
     for (const [key, workspace] of Object.entries(this.workspaces)) {
-      if (known.has(key)) {
+      if (!key.startsWith(prefix) || known.has(key)) {
         next[key] = workspace;
       } else {
         changed = true;
@@ -563,7 +810,13 @@ export class WorkbenchStore {
     const existing = findTab(workspace.root, tab.key);
     if (existing !== null) {
       const root = addTab(workspace.root, existing.leaf.id, tab);
-      this.update((current) => ({ ...current, root, activePaneId: existing.leaf.id }));
+      this.update((current) => ({
+        ...current,
+        root,
+        activePaneId: existing.leaf.id,
+        maximizedPaneId:
+          current.maximizedPaneId === existing.leaf.id ? current.maximizedPaneId : null,
+      }));
       return;
     }
 
@@ -572,7 +825,12 @@ export class WorkbenchStore {
       findLeaf(workspace.root, workspace.activePaneId) ??
       firstLeaf(workspace.root);
     const root = addTab(workspace.root, target.id, tab);
-    this.update((current) => ({ ...current, root, activePaneId: target.id }));
+    this.update((current) => ({
+      ...current,
+      root,
+      activePaneId: target.id,
+      maximizedPaneId: current.maximizedPaneId === target.id ? current.maximizedPaneId : null,
+    }));
   }
 
   private update(change: (workspace: WorkspaceWorkbench) => WorkspaceWorkbench): void {

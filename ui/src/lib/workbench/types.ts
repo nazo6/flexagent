@@ -40,6 +40,8 @@ export interface DiffTab {
   kind: "diff";
   key: string;
   scope: DiffTabScope;
+  /** Chat that supplies the session scope, or `null` for workspace scopes. */
+  sessionId: string | null;
   /** File inside the diff, or `null` for the whole workspace. */
   path: string | null;
   preview: boolean;
@@ -63,6 +65,22 @@ export interface WelcomeTab {
 export type WorkbenchTab = ChatTab | FileTab | DiffTab | TerminalTab | WelcomeTab;
 
 export type WorkbenchTabKind = WorkbenchTab["kind"];
+
+/** Built-in perspective; user-defined presets are a later phase. */
+export type WorkbenchPreset = "agent" | "review" | "develop" | "terminal";
+
+/** Left sidebar panel selected in a workspace. */
+export type WorkbenchSidebarPanelId = "workspaces" | "files" | "changes" | "code-search";
+
+export function isWorkbenchPreset(value: unknown): value is WorkbenchPreset {
+  return value === "agent" || value === "review" || value === "develop" || value === "terminal";
+}
+
+export function isWorkbenchSidebarPanelId(value: unknown): value is WorkbenchSidebarPanelId {
+  return (
+    value === "workspaces" || value === "files" || value === "changes" || value === "code-search"
+  );
+}
 
 /** A leaf pane with its tab strip. */
 export interface PaneLeaf {
@@ -88,6 +106,14 @@ export type PaneNode = PaneLeaf | PaneSplit;
 export interface WorkspaceWorkbench {
   root: PaneNode;
   activePaneId: string;
+  /** A pane that temporarily fills the workbench, or `null` for the full tree. */
+  maximizedPaneId: string | null;
+  /** Selected left sidebar panel. */
+  sidebarPanel: WorkbenchSidebarPanelId;
+  /** Next terminal ordinal, kept stable when a tab closes. */
+  terminalSeq: number;
+  /** Last applied perspective, or `null` after manual restructuring. */
+  preset: WorkbenchPreset | null;
   updatedAt: number;
 }
 
@@ -110,8 +136,14 @@ export function fileTabKey(path: string): string {
   return `file:${path}`;
 }
 
-export function diffTabKey(scope: DiffTabScope, path: string | null): string {
-  return `diff:${scope}:${path ?? ""}`;
+export function diffTabKey(
+  scope: DiffTabScope,
+  path: string | null,
+  sessionId: string | null = null,
+): string {
+  return scope === "session"
+    ? `diff:session:${sessionId ?? ""}:${path ?? ""}`
+    : `diff:${scope}:${path ?? ""}`;
 }
 
 export function terminalTabKey(terminalId: string): string {
