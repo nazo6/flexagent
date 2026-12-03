@@ -20,9 +20,10 @@
 
   interface Props {
     workspace: WorkspaceViewData;
+    onOpenPalette?: () => void;
   }
 
-  let { workspace }: Props = $props();
+  let { workspace, onOpenPalette }: Props = $props();
 
   const root = $derived(workbench.root);
   const activeTab = $derived(workbench.activeTab);
@@ -156,6 +157,7 @@
         onPreset={(preset) => workbench.applyPreset(preset)}
         onNewTerminal={() => workbench.openNewTerminal()}
         onNewSession={workspace.onNewSession}
+        {onOpenPalette}
       />
     </div>
   {/if}

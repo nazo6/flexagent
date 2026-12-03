@@ -3,6 +3,8 @@
   import GitStatusBadge from "#lib/components/dock/GitStatusBadge.svelte";
   import DiffViewer from "#lib/components/diff/DiffViewer.svelte";
   import MarkdownText from "#lib/components/MarkdownText.svelte";
+  import MonacoEditor from "./MonacoEditor.svelte";
+  import { ApiError } from "#lib/api/errors.ts";
   import { errorMessage } from "#lib/api/error-messages.ts";
   import { dirname } from "#lib/dock/paths.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
@@ -16,11 +18,16 @@
   import { cn } from "#lib/utils.ts";
   import type { FileMode, FileTab, WorkbenchContext } from "#lib/workbench/types.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
+  import { trackUnsaved } from "#lib/workbench/unsaved.ts";
   import EyeIcon from "@lucide/svelte/icons/eye";
   import FileCodeIcon from "@lucide/svelte/icons/file-code";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
   import PinIcon from "@lucide/svelte/icons/pin";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import SaveIcon from "@lucide/svelte/icons/save";
+  import Undo2Icon from "@lucide/svelte/icons/undo-2";
+  import XIcon from "@lucide/svelte/icons/x";
 
   interface Props {
     ctx: WorkbenchContext;
@@ -63,6 +70,22 @@
   let diffGeneration = 0;
   let statusGeneration = 0;
 
+  /** Editing state. `baseline` mirrors the bytes last read from the node. */
+  let editing = $state(false);
+  let draft = $state("");
+  let baselineText = $state("");
+  let baselineHash = $state<string | null>(null);
+  let saving = $state(false);
+  let saveError = $state<string | null>(null);
+  let conflict = $state(false);
+  /** Bumped when the buffer must be replaced (discard / reload). */
+  let resetVersion = $state(0);
+
+  const isText = $derived(view?.content.kind === "text");
+  const dirty = $derived(isText && draft !== baselineText);
+
+  let editorRef = $state<MonacoEditor | null>(null);
+
   const selectedDiff = $derived(diff?.files.at(0) ?? null);
 
   $effect(() => {
@@ -78,6 +101,38 @@
     } else {
       void loadDiff(currentPath, currentScope);
     }
+  });
+
+  $effect(() => {
+    const key = tab.key;
+    trackUnsaved(key, () => dirty);
+    return () => trackUnsaved(key, null);
+  });
+
+  // A jump to another line (chat link / code search) leaves the editor when
+  // there is nothing to lose; a dirty draft keeps the user in place.
+  let lastJump: string | null = null;
+  $effect(() => {
+    const jump = `${tab.path}\u0000${tab.line ?? ""}`;
+    if (lastJump === null) {
+      lastJump = jump;
+      return;
+    }
+    if (jump === lastJump) return;
+    lastJump = jump;
+    if (editing && !dirty) editing = false;
+  });
+
+  // A reload or tab close is destructive while a buffer is dirty; let the
+  // browser ask before it leaves the page.
+  $effect(() => {
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
   });
 
   async function loadFileStatus(filePath: string): Promise<void> {
@@ -98,13 +153,23 @@
     try {
       const result = await sync.connection.client.workspaceFsFile(ctx.nodeId, filePath);
       if (token !== viewGeneration) return;
-      view = result;
+      applyView(result);
     } catch (cause) {
       if (token !== viewGeneration) return;
       view = null;
       viewError = errorMessage(cause);
     } finally {
       if (token === viewGeneration) viewLoading = false;
+    }
+  }
+
+  function applyView(result: WorkspaceFileView): void {
+    view = result;
+    if (result.content.kind === "text") {
+      baselineText = result.content.text;
+      baselineHash = result.content.content_hash;
+      draft = result.content.text;
+      resetVersion += 1;
     }
   }
 
@@ -136,7 +201,130 @@
   }
 
   function setMode(next: FileMode): void {
+    if (next === mode) return;
+    if (dirty && !window.confirm(m.dock_file_unsaved_close())) return;
+    editing = false;
+    saveError = null;
+    conflict = false;
     workbench.setFileMode(tab.path, next);
+  }
+
+  function startEditing(): void {
+    if (!isText) return;
+    draft = baselineText;
+    saveError = null;
+    conflict = false;
+    editing = true;
+    void Promise.resolve().then(() => editorRef?.focus());
+  }
+
+  function stopEditing(): void {
+    if (dirty && !window.confirm(m.dock_file_unsaved_close())) return;
+    draft = baselineText;
+    resetVersion += 1;
+    editing = false;
+    saveError = null;
+    conflict = false;
+  }
+
+  function discardChanges(): void {
+    if (!dirty) return;
+    if (!window.confirm(m.dock_file_unsaved_close())) return;
+    draft = baselineText;
+    resetVersion += 1;
+    saveError = null;
+    conflict = false;
+  }
+
+  async function save(): Promise<void> {
+    if (!isText || baselineHash === null || saving || !dirty) return;
+    saving = true;
+    saveError = null;
+    try {
+      const result = await sync.connection.client.workspaceFsWrite(ctx.nodeId, {
+        path,
+        text: draft,
+        expected_content_hash: baselineHash,
+      });
+      baselineHash = result.content_hash;
+      baselineText = draft;
+      conflict = false;
+      const current = view;
+      if (current !== null && current.content.kind === "text") {
+        view = {
+          ...current,
+          size: result.size,
+          modified_at: result.modified_at,
+          content: { ...current.content, text: draft, content_hash: result.content_hash },
+        };
+      }
+      workbench.notifyFileChanged();
+      void loadFileStatus(path);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "REVISION_MISMATCH") {
+        conflict = true;
+      } else {
+        saveError = errorMessage(cause);
+      }
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function reloadFromDisk(): Promise<void> {
+    saving = true;
+    saveError = null;
+    try {
+      const result = await sync.connection.client.workspaceFsFile(ctx.nodeId, path);
+      applyView(result);
+      conflict = false;
+      void loadFileStatus(path);
+    } catch (cause) {
+      saveError = errorMessage(cause);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function overwrite(): Promise<void> {
+    saving = true;
+    saveError = null;
+    try {
+      const latest = await sync.connection.client.workspaceFsFile(ctx.nodeId, path);
+      if (latest.content.kind !== "text") {
+        saveError = m.dock_file_binary();
+        return;
+      }
+      // Adopt the on-disk revision as the baseline, then write the draft.
+      baselineHash = latest.content.content_hash;
+      const result = await sync.connection.client.workspaceFsWrite(ctx.nodeId, {
+        path,
+        text: draft,
+        expected_content_hash: baselineHash,
+      });
+      baselineHash = result.content_hash;
+      baselineText = draft;
+      conflict = false;
+      const current = view;
+      if (current !== null && current.content.kind === "text") {
+        view = {
+          ...current,
+          size: result.size,
+          modified_at: result.modified_at,
+          content: { ...current.content, text: draft, content_hash: result.content_hash },
+        };
+      }
+      workbench.notifyFileChanged();
+      void loadFileStatus(path);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "REVISION_MISMATCH") {
+        conflict = true;
+      } else {
+        saveError = errorMessage(cause);
+      }
+    } finally {
+      saving = false;
+    }
   }
 </script>
 
@@ -163,7 +351,7 @@
     <span class="text-muted-foreground shrink-0 text-[10px] font-medium tracking-wide uppercase">
       {scope === "branch_base" ? m.dock_changes_scope_branch() : m.dock_changes_scope_worktree()}
     </span>
-  {:else if isMarkdown}
+  {:else if isMarkdown && !editing}
     <button
       type="button"
       class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
@@ -179,17 +367,74 @@
     </button>
   {/if}
 
-  <button
-    type="button"
-    class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
-    title={m.dock_files_refresh()}
-    aria-label={m.dock_files_refresh()}
-    onclick={refresh}
-  >
-    <RefreshCwIcon class="size-3.5" />
-  </button>
+  {#if mode === "view" && isText}
+    {#if editing}
+      <button
+        type="button"
+        class={cn(
+          "flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors",
+          dirty
+            ? "bg-signal-soft text-signal hover:bg-signal-soft/80"
+            : "text-muted-foreground opacity-60",
+        )}
+        title={saving ? m.dock_file_saving() : m.dock_file_save()}
+        aria-label={m.dock_file_save()}
+        disabled={!dirty || saving || conflict}
+        onclick={() => void save()}
+      >
+        {#if saving}
+          <LoaderCircleIcon class="size-3.5 animate-spin" />
+        {:else}
+          <SaveIcon class="size-3.5" />
+        {/if}
+        {m.dock_file_save()}
+      </button>
+      <button
+        type="button"
+        class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50"
+        title={m.dock_file_discard()}
+        aria-label={m.dock_file_discard()}
+        disabled={!dirty || saving}
+        onclick={discardChanges}
+      >
+        <Undo2Icon class="size-3.5" />
+      </button>
+      <button
+        type="button"
+        class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
+        title={m.dock_file_view()}
+        aria-label={m.dock_file_view()}
+        onclick={stopEditing}
+      >
+        <XIcon class="size-3.5" />
+      </button>
+    {:else}
+      <button
+        type="button"
+        class="text-muted-foreground hover:bg-accent hover:text-foreground flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
+        title={m.dock_file_edit()}
+        aria-label={m.dock_file_edit()}
+        onclick={startEditing}
+      >
+        <PencilIcon class="size-3.5" />
+        {m.dock_file_edit()}
+      </button>
+    {/if}
+  {/if}
 
-  {#if tab.preview}
+  {#if !editing}
+    <button
+      type="button"
+      class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
+      title={m.dock_files_refresh()}
+      aria-label={m.dock_files_refresh()}
+      onclick={refresh}
+    >
+      <RefreshCwIcon class="size-3.5" />
+    </button>
+  {/if}
+
+  {#if tab.preview && !editing}
     <button
       type="button"
       class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
@@ -199,6 +444,15 @@
     >
       <PinIcon class="size-3.5" />
     </button>
+  {/if}
+
+  {#if dirty}
+    <span
+      class="bg-signal size-1.5 shrink-0 rounded-full"
+      title={m.dock_file_dirty()}
+      aria-label={m.dock_file_dirty()}
+      role="status"
+    ></span>
   {/if}
 
   <span
@@ -214,7 +468,46 @@
   </span>
 </div>
 
-{#if mode === "view"}
+{#if editing}
+  {#if conflict}
+    <div
+      class="border-warning/40 bg-warning/10 flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5 text-[11px]"
+      role="alert"
+    >
+      <span class="min-w-0 flex-1">{m.dock_file_conflict()}</span>
+      <button
+        type="button"
+        class="hover:bg-accent rounded-sm border px-2 py-0.5 font-medium"
+        disabled={saving}
+        onclick={() => void reloadFromDisk()}
+      >
+        {m.dock_file_conflict_reload()}
+      </button>
+      <button
+        type="button"
+        class="hover:bg-accent rounded-sm border px-2 py-0.5 font-medium"
+        disabled={saving}
+        onclick={() => void overwrite()}
+      >
+        {m.dock_file_conflict_overwrite()}
+      </button>
+    </div>
+  {:else if saveError !== null}
+    <p class="text-destructive shrink-0 border-b px-2 py-1 text-[11px]" role="alert">
+      {m.dock_file_save_failed({ message: saveError })}
+    </p>
+  {/if}
+  <div class="min-h-0 flex-1 overflow-hidden">
+    <MonacoEditor
+      bind:this={editorRef}
+      {path}
+      text={baselineText}
+      {resetVersion}
+      onchange={(text) => (draft = text)}
+      onsave={() => void save()}
+    />
+  </div>
+{:else if mode === "view"}
   {#if viewLoading}
     <div class="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-[12px]">
       <LoaderCircleIcon class="size-3.5 animate-spin" />

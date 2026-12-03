@@ -5,6 +5,8 @@
   import { cn } from "#lib/utils.ts";
   import { collectLeaves } from "#lib/workbench/tree.ts";
   import { killTerminal, terminalHookKey } from "#lib/workbench/terminal-hooks.ts";
+  import { hasUnsaved } from "#lib/workbench/unsaved.ts";
+  import { m } from "#lib/paraglide/messages.js";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { PaneLeaf, WorkbenchTab } from "#lib/workbench/types.ts";
 
@@ -41,6 +43,7 @@
 
   function closeTab(key: string): void {
     const tab = leaf.tabs.find((candidate) => candidate.key === key);
+    if (hasUnsaved(key) && !window.confirm(m.dock_file_unsaved_close())) return;
     if (tab?.kind === "terminal") {
       killTerminal(terminalHookKey(workspace.nodeId, workspace.localPath, tab.terminalId));
     }

@@ -6,6 +6,7 @@
   import { layoutState } from "#lib/stores/layout.svelte.ts";
   import { cn } from "#lib/utils.ts";
   import { PRESET_ORDER } from "#lib/workbench/presets.ts";
+  import { presetLabel } from "#lib/workbench/labels.ts";
   import type { NodeSummary } from "#lib/generated/bindings.ts";
   import type { WorkbenchPreset } from "#lib/workbench/types.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
@@ -13,6 +14,7 @@
   import MenuIcon from "@lucide/svelte/icons/menu";
   import PanelLeftOpenIcon from "@lucide/svelte/icons/panel-left-open";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import SearchIcon from "@lucide/svelte/icons/search";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
 
   interface Props {
@@ -24,6 +26,7 @@
     onPreset: (preset: WorkbenchPreset) => void;
     onNewTerminal: () => void;
     onNewSession: () => void;
+    onOpenPalette?: () => void;
   }
 
   let {
@@ -35,20 +38,8 @@
     onPreset,
     onNewTerminal,
     onNewSession,
+    onOpenPalette,
   }: Props = $props();
-
-  function presetLabel(candidate: WorkbenchPreset): string {
-    switch (candidate) {
-      case "agent":
-        return m.workbench_preset_agent();
-      case "review":
-        return m.workbench_preset_review();
-      case "develop":
-        return m.workbench_preset_develop();
-      case "terminal":
-        return m.workbench_preset_terminal();
-    }
-  }
 </script>
 
 <header
@@ -116,6 +107,18 @@
   </div>
 
   <NodeStatusBadge {node} showLabel={false} showNodeName class="hidden shrink-0 lg:flex" />
+
+  {#if onOpenPalette}
+    <button
+      type="button"
+      class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
+      onclick={onOpenPalette}
+      title={m.workbench_command_palette()}
+      aria-label={m.workbench_command_palette()}
+    >
+      <SearchIcon class="size-4" />
+    </button>
+  {/if}
 
   <button
     type="button"

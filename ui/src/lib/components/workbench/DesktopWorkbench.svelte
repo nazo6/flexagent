@@ -7,9 +7,10 @@
 
   interface Props {
     workspace: WorkspaceViewData;
+    onOpenPalette?: () => void;
   }
 
-  let { workspace }: Props = $props();
+  let { workspace, onOpenPalette }: Props = $props();
 
   const root = $derived(workbench.root);
   const activePaneId = $derived(workbench.activePane?.id ?? "");
@@ -30,6 +31,7 @@
     onPreset={(preset) => workbench.applyPreset(preset)}
     onNewTerminal={() => workbench.openNewTerminal()}
     onNewSession={workspace.onNewSession}
+    {onOpenPalette}
   />
 
   <div class="relative flex min-h-0 flex-1 overflow-hidden">

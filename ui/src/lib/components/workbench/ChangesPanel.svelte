@@ -153,7 +153,9 @@
 
   $effect(() => {
     const token = refreshToken;
+    const changed = workbench.fileChangeVersion;
     void token;
+    void changed;
     if (ctx !== null) void loadStatus();
   });
 

@@ -437,6 +437,8 @@ export class WorkbenchStore {
   context = $state<WorkbenchContext | null>(null);
   /** Increments whenever a tab is opened or re-focused (mobile sheet hint). */
   tabOpenVersion = $state(0);
+  /** Increments after a workspace file is saved (Changes panel refresh hint). */
+  fileChangeVersion = $state(0);
 
   private storage: WorkbenchStorage | null;
 
@@ -588,6 +590,11 @@ export class WorkbenchStore {
   }
 
   /** Updates one file tab's mode (view / diff) and focuses it. */
+  /** Marks a workspace file as changed so the Changes panel reloads. */
+  notifyFileChanged(): void {
+    this.fileChangeVersion += 1;
+  }
+
   setFileMode(path: string, mode: FileMode): void {
     const workspace = this.workspace;
     if (workspace === null) return;

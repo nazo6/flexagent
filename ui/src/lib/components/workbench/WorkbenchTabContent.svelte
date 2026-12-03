@@ -43,7 +43,9 @@
     compact
   />
 {:else if tab.kind === "file"}
-  <FileView {ctx} {tab} />
+  {#key tab.key}
+    <FileView {ctx} {tab} />
+  {/key}
 {:else if tab.kind === "diff"}
   <DiffView {ctx} {tab} />
 {:else if tab.kind === "terminal"}
