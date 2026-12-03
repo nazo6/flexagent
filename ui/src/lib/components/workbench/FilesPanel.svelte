@@ -165,6 +165,16 @@
     if (ctx !== null) void reload();
   });
 
+  // A saved file changes its Git badge; refresh the status without collapsing
+  // the tree the user has expanded.
+  let lastFileChange = 0;
+  $effect(() => {
+    const version = workbench.fileChangeVersion;
+    if (version === lastFileChange) return;
+    lastFileChange = version;
+    if (ctx !== null) void loadStatus(generation);
+  });
+
   function visibleEntries(entries: WorkspaceFsEntry[]): WorkspaceFsEntry[] {
     return entries.filter((entry) => {
       if (!showHidden && entry.is_hidden) return false;
