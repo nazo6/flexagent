@@ -15,7 +15,7 @@
   import { resolveFileHref } from "#lib/dock/file-links.ts";
   import { enhanceCodeBlocks } from "#lib/highlight.ts";
   import { renderMarkdown } from "#lib/markdown.ts";
-  import { dock } from "#lib/stores/dock.svelte.ts";
+  import { workbench } from "#lib/workbench/store.svelte.ts";
 
   /** Minimum spacing between markdown re-renders while the text is streaming. */
   const STREAM_RENDER_INTERVAL_MS = 80;
@@ -33,7 +33,7 @@
     fileBaseDir?: string | null;
   } = $props();
 
-  const workspaceRoot = $derived(dock.context?.localPath ?? null);
+  const workspaceRoot = $derived(workbench.context?.localPath ?? null);
   const fileBaseDir = $derived(baseDirProp ?? workspaceRoot);
   const fileLinksEnabled = $derived(workspaceRoot !== null);
 
@@ -94,7 +94,7 @@
     return () => clearTimeout(highlightTimer);
   });
 
-  /** Opens a link to a workspace file in the Files dock instead of a new tab. */
+  /** Opens a link to a workspace file in the workbench instead of a new tab. */
   function openFileLink(event: MouseEvent): void {
     if (!fileLinksEnabled || fileBaseDir === null || workspaceRoot === null) return;
     // Delegated `auxclick` also covers right-click; only middle-click opens.
@@ -108,7 +108,7 @@
     const resolved = resolveFileHref(href, fileBaseDir, workspaceRoot);
     if (resolved === null) return;
     event.preventDefault();
-    dock.openFile(resolved.path, { line: resolved.line });
+    workbench.openFile(resolved.path, { line: resolved.line });
   }
 
   /** Event delegation survives the DOM rebuilds caused by `{@html}`. */

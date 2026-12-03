@@ -1,23 +1,16 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import ChatPane from "#lib/components/chat/ChatPane.svelte";
-  import DockSplitPane from "#lib/components/dock/DockSplitPane.svelte";
-  import DockSheet from "#lib/components/dock/DockSheet.svelte";
-  import DockRail from "#lib/components/dock/DockRail.svelte";
+  import WorkspaceWorkbench from "#lib/components/workbench/WorkspaceWorkbench.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
-  import type { DockLauncherId } from "#lib/dock/registry.ts";
-  import { dock } from "#lib/stores/dock.svelte.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { buildTimelineItems } from "#lib/sync/reducer.ts";
-  import { layoutState } from "#lib/stores/layout.svelte.ts";
-  import { uiTraits } from "#lib/ui-traits.svelte.ts";
-  import { registerOverlay } from "#lib/overlays.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
 
   const sessionId = $derived(page.params.id ?? "");
   /**
-   * Session aggregate for the header.
+   * Session aggregate for the workspace.
    *
    * Deep links can point at a session outside the loaded sidebar pages (the
    * list is paginated), so fall back to `GET /api/v1/sessions/:id`.
@@ -27,7 +20,7 @@
     sync.sessions.find((entry) => entry.session_id === sessionId) ??
       (fallbackSession?.id === sessionId ? fallbackSession.session : null),
   );
-  const sessionNode = $derived(
+  const node = $derived(
     session ? (sync.nodes.find((n) => n.node_id === session.node_id) ?? null) : null,
   );
   const projectName = $derived(
@@ -35,66 +28,38 @@
       ? (sync.projects.find((project) => project.project_id === session.project_id)?.name ?? null)
       : null,
   );
-  /** Current session as dock context; the workspace key is derived from node + path. */
-  const dockContext = $derived(
-    session === null
-      ? null
-      : { sessionId: session.session_id, nodeId: session.node_id, localPath: session.local_path },
-  );
-  const isDockOpen = $derived(dock.isOpen && dockContext !== null);
-  /** Compact layouts show the dock as a full-screen layer; wide ones split the pane. */
-  const dockAsOverlay = $derived(isDockOpen && uiTraits.overlayPanels);
-  /** Highlight the active launcher only while the dock is visible. */
-  const visibleLauncher = $derived(dock.isOpen ? dock.activeTool : null);
-
-  const timeline = $derived(sync.timelineFor(sessionId));
-  const items = $derived(
-    buildTimelineItems({
-      sessionId,
-      events: timeline.events,
-      messageDeltas: timeline.messageDeltas,
-      thoughtDeltas: timeline.thoughtDeltas,
-      subagentByMessage: timeline.subagentByMessage,
-      subagentByThought: timeline.subagentByThought,
-      toolProgress: timeline.toolProgress,
-      terminalDeltas: timeline.terminalDeltas,
-      thoughtTimes: timeline.thoughtTimes,
-      streamKeys: timeline.streamKeys,
-      pendingPrompts: sync.pendingPrompts,
-    }),
-  );
-
-  /** Guards workbench writes while the session projection updates in place. */
-  let workbenchContextKey: string | null = null;
-
-  // The workspace owns the dock state; the session only supplies tool context.
-  // Switching sessions inside one workspace must not reset the active tool or
-  // open file previews.
-  $effect(() => {
-    dock.setContext(dockContext);
+  const workspaceSessions = $derived.by(() => {
+    if (session === null) return [];
+    const rows = sync.sessions.filter(
+      (entry) => entry.node_id === session.node_id && entry.local_path === session.local_path,
+    );
+    if (!rows.some((entry) => entry.session_id === session.session_id)) {
+      rows.push(session);
+    }
+    return rows.toSorted((a, b) => b.updated_at - a.updated_at);
   });
 
-  // Keep the workbench layout pointed at this session's workspace and make its
-  // chat tab the active one while the session page is the chat shell.
+  const newSessionHref = $derived.by(() => {
+    if (session === null) return "/";
+    const params = new URLSearchParams();
+    params.set("project", session.project_id);
+    params.set("node", session.node_id);
+    params.set("path", session.local_path);
+    if (session.agent_id) params.set("agent", session.agent_id);
+    return `/?${params.toString()}`;
+  });
+
+  // Keep the workbench pointed at this session's workspace and focus its chat
+  // tab. The session route stays the deep-link entry point for notifications,
+  // search hits, and fork links.
   $effect(() => {
     const current = session;
-    const nextKey =
-      current === null
-        ? null
-        : `${current.node_id}\u0000${current.local_path}\u0000${current.session_id}`;
-    if (nextKey === workbenchContextKey) return;
-    workbenchContextKey = nextKey;
-    workbench.setContext(
-      current === null ? null : { nodeId: current.node_id, localPath: current.local_path },
-    );
-    if (current !== null) workbench.openChat(current.session_id);
-  });
-
-  // Mobile layers close on the system back gesture instead of leaving the
-  // session. The desktop dock is a split pane, so it is not in this stack.
-  $effect(() => {
-    if (!dockAsOverlay) return;
-    return registerOverlay("session-dock", () => dock.collapse());
+    if (current === null) {
+      workbench.setContext(null);
+      return;
+    }
+    workbench.setContext({ nodeId: current.node_id, localPath: current.local_path });
+    workbench.openChat(current.session_id);
   });
 
   // Deep links may point at a session outside the loaded sidebar pages.
@@ -110,16 +75,23 @@
         if (!cancelled) fallbackSession = { id, session: detail.session };
       })
       .catch(() => {
-        /* Keep the "not found" state of the header. */
+        /* The page keeps its loading state. */
       });
     return () => {
       cancelled = true;
     };
   });
 
-  /** Mobile header: open the tool, or close the dock when it is already active. */
-  function handleToggleTool(tool: DockLauncherId): void {
-    dock.toggleTool(tool);
+  function openSession(nextId: string): void {
+    if (nextId === sessionId) {
+      workbench.openChat(nextId);
+      return;
+    }
+    void goto(`/sessions/${nextId}`);
+  }
+
+  function newSession(): void {
+    void goto(newSessionHref);
   }
 </script>
 
@@ -127,45 +99,21 @@
   <title>{session?.title ?? m.session_title_fallback()} - FlexAgent</title>
 </svelte:head>
 
-<div class="flex h-full w-full flex-col overflow-hidden bg-background">
-  <div class="relative flex flex-1 overflow-hidden">
-    <!-- Chat column. In the compact shell the dock is an overlay, so the chat
-         stays rendered (and dimmed) behind it; `inert` keeps it out of the tab
-         order. -->
-    <div class="flex h-full min-w-0 flex-1 flex-col overflow-hidden" inert={dockAsOverlay}>
-      <ChatPane
-        {sessionId}
-        {session}
-        node={sessionNode}
-        {projectName}
-        {timeline}
-        {items}
-        activeTool={visibleLauncher}
-        onToggleTool={handleToggleTool}
-      />
-    </div>
-
-    <!-- Wide workspace dock -->
-    {#if isDockOpen && dockContext !== null && !uiTraits.overlayPanels}
-      {@const ctx = dockContext}
-      <DockSplitPane {ctx} {items} onclose={() => dock.collapse()} />
-    {/if}
-
-    <!-- Wide tool rail -->
-    {#if !uiTraits.overlayPanels && !layoutState.rightRailCollapsed && session !== null}
-      <div class="flex h-full">
-        <DockRail
-          active={visibleLauncher}
-          onselect={(id) => dock.toggleTool(id)}
-          oncollapse={() => layoutState.setRightRailCollapsed(true)}
-        />
-      </div>
-    {/if}
-
-    <!-- Compact dock overlay -->
-    {#if isDockOpen && dockContext !== null && uiTraits.overlayPanels}
-      {@const ctx = dockContext}
-      <DockSheet {ctx} {items} onclose={() => dock.collapse()} />
-    {/if}
+{#if session === null}
+  <div class="text-muted-foreground flex h-full items-center justify-center gap-2 p-6 text-[13px]">
+    <LoaderCircleIcon class="size-4 animate-spin" />
+    {m.session_title_fallback()}
   </div>
-</div>
+{:else}
+  <WorkspaceWorkbench
+    {projectName}
+    projectId={session.project_id}
+    nodeId={session.node_id}
+    localPath={session.local_path}
+    branch={session.git_branch}
+    {node}
+    sessions={workspaceSessions}
+    onNewSession={newSession}
+    onOpenSession={openSession}
+  />
+{/if}

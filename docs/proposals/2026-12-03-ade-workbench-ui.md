@@ -1,7 +1,7 @@
 # 2026-12-03 ADE ワークベンチ UI 設計提案（Workspace 中心・柔軟ペイン構成）
 
 - **日付**: 2026-12-03
-- **ステータス**: `Draft`（2026-12-03 に実装前の決定事項を反映）
+- **ステータス**: `Implemented`（Phase 1 完了 / Phase 2・3 は未着手）
 - **対象パッケージ**: `ui`, `fxg-protocol`, `fxg-node`, `fxg-hub`
 - **対象スクリプト / 設定**: `mise run check` / `mise run fmt` / `mise run types` / `pnpm --dir ui test`
 - **関連ドキュメント**:

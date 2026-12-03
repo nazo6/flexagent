@@ -9,6 +9,7 @@
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
   import { uiTraits } from "#lib/ui-traits.svelte.ts";
+  import { workbench } from "#lib/workbench/store.svelte.ts";
 
   let { children }: { children: Snippet } = $props();
 
@@ -32,6 +33,12 @@
     ).length,
   );
   const drawerOpen = $derived(uiTraits.overlayNav && layoutState.mobileDrawerOpen);
+
+  // Leaving a workspace-bearing route drops the workbench context so file
+  // links on other screens do not target a hidden workbench.
+  $effect(() => {
+    if (!isSelfChromeRoute) workbench.setContext(null);
+  });
 
   // The drawer is only meaningful in the overlay shell. Drop the flag when the
   // window grows so shrinking back does not reopen a stale drawer.

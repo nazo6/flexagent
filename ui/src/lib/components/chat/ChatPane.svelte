@@ -49,6 +49,10 @@
     showDock?: boolean;
     /** The workbench bar owns the collapsed-sidebar button when it is visible. */
     showSidebarToggle?: boolean;
+    /** Only the focused pane's chat claims delivery priority. */
+    active?: boolean;
+    /** Denser header inside a split pane. */
+    compact?: boolean;
     activeTool?: DockLauncherId | null;
     onToggleTool?: (id: DockLauncherId) => void;
   }
@@ -62,6 +66,8 @@
     items,
     showDock = true,
     showSidebarToggle = true,
+    active = true,
+    compact = false,
     activeTool = null,
     onToggleTool = () => {},
   }: Props = $props();
@@ -175,7 +181,6 @@
   $effect(() => {
     const id = sessionId;
     if (!id) return;
-    sync.setActiveSession(id);
     if (loadedFor !== id) {
       loadedFor = id;
       selectedSubagentId = null;
@@ -187,7 +192,18 @@
         /* Ignore: the WS replay will make it visible once it arrives. */
       });
     }
-    return () => sync.setActiveSession(null);
+  });
+
+  // Several chats can stay mounted in a split workbench; only the focused pane
+  // asks the sync store to prioritize this session.
+  $effect(() => {
+    if (!active || !sessionId) return;
+    const id = sessionId;
+    sync.setActiveSession(id);
+    return () => {
+      // A focus change can mount the next pane before this cleanup runs.
+      if (sync.activeSessionId === id) sync.setActiveSession(null);
+    };
   });
 
   // Follow the tail while the reader is there. Coalesced into one scroll per
@@ -558,6 +574,7 @@
     onDeleted={() => void goto("/")}
     {showDock}
     {showSidebarToggle}
+    {compact}
     bind:actionsCollapsed={headerCollapsed}
   />
 

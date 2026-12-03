@@ -24,7 +24,6 @@
   import MoreHorizontalIcon from "@lucide/svelte/icons/more-horizontal";
   import ListIcon from "@lucide/svelte/icons/list";
   import PanelLeftOpenIcon from "@lucide/svelte/icons/panel-left-open";
-  import PanelRightOpenIcon from "@lucide/svelte/icons/panel-right-open";
 
   interface Props {
     session: SessionSummary | null;
@@ -48,6 +47,8 @@
     showDock?: boolean;
     /** Hide the desktop sidebar reopen button when the workbench bar owns it. */
     showSidebarToggle?: boolean;
+    /** Denser header for a chat tab inside a split pane. */
+    compact?: boolean;
     /**
      * The chat transcript asked the compact action row to step out of the way.
      * Bindable so the row can bring itself back before its restore timer fires.
@@ -73,6 +74,7 @@
     onDeleted,
     showDock = true,
     showSidebarToggle = true,
+    compact = false,
     actionsCollapsed = $bindable(false),
   }: Props = $props();
 
@@ -168,18 +170,6 @@
       </div>
     {/if}
 
-    {#if showDock && layoutState.rightRailCollapsed}
-      <button
-        type="button"
-        class="hover:bg-accent text-muted-foreground hover:text-foreground hidden size-7 items-center justify-center rounded-md border lg:flex"
-        onclick={() => layoutState.setRightRailCollapsed(false)}
-        title={m.session_tools_show()}
-        aria-label={m.session_tools_show()}
-      >
-        <PanelRightOpenIcon class="size-4" />
-      </button>
-    {/if}
-
     {#if session}
       <SessionActionsMenu
         {session}
@@ -199,13 +189,16 @@
 
 <header
   class={cn(
-    "wco-titlebar bg-card/85 border-border relative z-20 shrink-0 border-b backdrop-blur",
+    "bg-card/85 border-border relative z-20 shrink-0 border-b backdrop-blur",
+    !compact && "wco-titlebar",
     !actionsHidden && "max-md:border-transparent",
   )}
 >
   <!-- In an installed desktop PWA this row also serves as the window title bar
        (Window Controls Overlay); see the `.wco-*` rules in app.css. -->
-  <div class="wco-titlebar-row flex h-12 items-center gap-2 px-3 lg:px-4">
+  <div
+    class={cn("wco-titlebar-row flex items-center gap-2 px-3 lg:px-4", compact ? "h-10" : "h-12")}
+  >
     <!-- Mobile: open the session drawer -->
     <button
       type="button"
@@ -270,7 +263,7 @@
     {/if}
 
     <div class="hidden min-w-0 items-center gap-2 md:flex">
-      {#if uiTraits.roomyHeader && session}
+      {#if uiTraits.roomyHeader && session && !compact}
         <AgentUsage
           nodeId={session.node_id}
           agentId={session.agent_id}
@@ -291,7 +284,10 @@
        showing it again does not resize the conversation. -->
   <div
     id="session-compact-actions"
-    class="absolute inset-x-0 top-12 z-20 h-8 overflow-hidden md:hidden"
+    class={cn(
+      "absolute inset-x-0 z-20 h-8 overflow-hidden md:hidden",
+      compact ? "top-10" : "top-12",
+    )}
     inert={actionsHidden}
     aria-hidden={actionsHidden}
   >
@@ -302,7 +298,7 @@
       )}
     >
       <div class="flex min-w-0 flex-1 items-center gap-1">
-        {#if !uiTraits.roomyHeader && session}
+        {#if !uiTraits.roomyHeader && session && !compact}
           <AgentUsage
             nodeId={session.node_id}
             agentId={session.agent_id}

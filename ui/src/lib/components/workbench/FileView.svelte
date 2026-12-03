@@ -5,13 +5,6 @@
   import MarkdownText from "#lib/components/MarkdownText.svelte";
   import { errorMessage } from "#lib/api/error-messages.ts";
   import { dirname } from "#lib/dock/paths.ts";
-  import type {
-    DockContext,
-    DockDiffScope,
-    DockFileMode,
-    DockFileTab,
-  } from "#lib/stores/dock.svelte.ts";
-  import { dock } from "#lib/stores/dock.svelte.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import type {
     WorkspaceDiffResponse,
@@ -21,7 +14,8 @@
   import { formatBytes } from "#lib/format.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { cn } from "#lib/utils.ts";
-  import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+  import type { FileMode, FileTab, WorkbenchContext } from "#lib/workbench/types.ts";
+  import { workbench } from "#lib/workbench/store.svelte.ts";
   import EyeIcon from "@lucide/svelte/icons/eye";
   import FileCodeIcon from "@lucide/svelte/icons/file-code";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -29,17 +23,15 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
 
   interface Props {
-    ctx: DockContext;
-    tab: DockFileTab;
-    /** Single-pane mode: show the tree again. Omit to hide the back button. */
-    onback?: () => void;
+    ctx: WorkbenchContext;
+    tab: FileTab;
   }
 
-  let { ctx, tab, onback }: Props = $props();
+  let { ctx, tab }: Props = $props();
 
   const path = $derived(tab.path);
-  const mode = $derived<DockFileMode>(tab.mode);
-  const scope = $derived<DockDiffScope>(tab.scope);
+  const mode = $derived<FileMode>(tab.mode);
+  const scope = $derived(tab.scope);
   const isMarkdown = $derived(/\.(md|markdown|mdx)$/i.test(path));
 
   /**
@@ -116,7 +108,10 @@
     }
   }
 
-  async function loadDiff(filePath: string, diffScope: DockDiffScope): Promise<void> {
+  async function loadDiff(
+    filePath: string,
+    diffScope: "uncommitted" | "branch_base",
+  ): Promise<void> {
     const token = ++diffGeneration;
     diffLoading = true;
     diffError = null;
@@ -139,21 +134,13 @@
   function refresh(): void {
     refreshToken += 1;
   }
+
+  function setMode(next: FileMode): void {
+    workbench.setFileMode(tab.path, next);
+  }
 </script>
 
-<div class="border-border flex h-9 shrink-0 items-center gap-1 border-b px-1.5">
-  {#if onback !== undefined}
-    <button
-      type="button"
-      class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
-      title={m.dock_files_title()}
-      aria-label={m.dock_files_title()}
-      onclick={() => onback?.()}
-    >
-      <ChevronLeftIcon class="size-4" />
-    </button>
-  {/if}
-
+<div class="border-border bg-card/30 flex h-9 shrink-0 items-center gap-1 border-b px-1.5">
   <div class="bg-muted flex items-center rounded-md p-0.5">
     {#each ["view", "diff"] as candidate (candidate)}
       <button
@@ -165,7 +152,7 @@
             : "text-muted-foreground hover:text-foreground",
         )}
         aria-pressed={mode === candidate}
-        onclick={() => dock.setFileMode(tab.path, candidate as DockFileMode)}
+        onclick={() => setMode(candidate as FileMode)}
       >
         {candidate === "view" ? m.dock_file_view() : m.dock_file_diff()}
       </button>
@@ -208,13 +195,19 @@
       class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
       title={m.dock_file_pin_tab()}
       aria-label={m.dock_file_pin_tab()}
-      onclick={() => dock.pinFile(tab.path)}
+      onclick={() => workbench.pinTab(tab.key)}
     >
       <PinIcon class="size-3.5" />
     </button>
   {/if}
 
-  <span class="ml-auto flex shrink-0 items-center">
+  <span
+    class="text-muted-foreground ml-auto min-w-0 truncate pl-2 font-mono text-[11px]"
+    title={path}
+  >
+    {path}
+  </span>
+  <span class="flex shrink-0 items-center">
     {#if fileStatus !== null}
       <GitStatusBadge status={fileStatus} />
     {/if}

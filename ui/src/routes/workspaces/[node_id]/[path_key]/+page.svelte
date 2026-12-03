@@ -4,11 +4,9 @@
   import WorkspaceWorkbench from "#lib/components/workbench/WorkspaceWorkbench.svelte";
   import { Button } from "#lib/components/ui/button/index.ts";
   import { m } from "#lib/paraglide/messages.js";
-  import { buildTimelineItems } from "#lib/sync/reducer.ts";
   import { connection, sync } from "#lib/stores/app.svelte.ts";
   import { decodeWorkspacePath } from "#lib/workbench/route.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
-  import type { SessionSummary } from "#lib/generated/bindings.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
 
@@ -74,70 +72,37 @@
     localPath !== null && ready && !loading && binding === null && workspaceSessions.length === 0,
   );
 
+  // Deleted worktrees lose their saved layout only after the node is online and
+  // its complete binding list is loaded. Sessions keep their path alive.
+  let prunedForNode: string | null = null;
+  $effect(() => {
+    if (prunedForNode === nodeId || !ready || node === null || !node.is_online) return;
+    if (sync.projects.length === 0) return;
+    prunedForNode = nodeId;
+    const paths = new Set<string>();
+    for (const project of sync.projects) {
+      for (const candidate of project.bindings) {
+        if (candidate.node_id === nodeId) paths.add(candidate.local_path);
+      }
+    }
+    for (const session of sync.sessions) {
+      if (session.node_id === nodeId) paths.add(session.local_path);
+    }
+    workbench.pruneNodeWorkspaces(nodeId, paths);
+  });
+
   $effect(() => {
     if (localPath === null || nodeId === "") {
       workbench.setContext(null);
       return;
     }
     // Do not create a persisted layout for a path that is not a workspace.
-    if (binding === null && workspaceSessions.length === 0) return;
+    if (binding === null && workspaceSessions.length === 0) {
+      if (notFound) workbench.setContext(null);
+      return;
+    }
     workbench.setContext({ nodeId, localPath });
   });
-
-  const pane = $derived(workbench.activePane);
-  const activeTab = $derived(workbench.activeTab);
-  const chatSessionId = $derived(activeTab?.kind === "chat" ? activeTab.sessionId : null);
-
-  /** A chat tab can outlive the loaded session page; fetch its aggregate once. */
-  let fallbackChat = $state<{ id: string; session: SessionSummary } | null>(null);
-  const chatSession = $derived(
-    chatSessionId === null
-      ? null
-      : (sync.sessions.find((session) => session.session_id === chatSessionId) ??
-          (fallbackChat?.id === chatSessionId ? fallbackChat.session : null)),
-  );
-  $effect(() => {
-    const id = chatSessionId;
-    if (id === null) return;
-    if (sync.sessions.some((session) => session.session_id === id)) return;
-    if (fallbackChat?.id === id) return;
-    let cancelled = false;
-    void sync.connection.client
-      .sessionDetail(id)
-      .then((detail) => {
-        if (!cancelled) fallbackChat = { id, session: detail.session };
-      })
-      .catch(() => {
-        /* The chat pane shows the not-found state. */
-      });
-    return () => {
-      cancelled = true;
-    };
-  });
-
-  const chatTimeline = $derived(chatSessionId === null ? null : sync.timelineFor(chatSessionId));
-  const chatItems = $derived.by(() => {
-    const timeline = chatTimeline;
-    if (timeline === null || chatSessionId === null) return [];
-    return buildTimelineItems({
-      sessionId: chatSessionId,
-      events: timeline.events,
-      messageDeltas: timeline.messageDeltas,
-      thoughtDeltas: timeline.thoughtDeltas,
-      subagentByMessage: timeline.subagentByMessage,
-      subagentByThought: timeline.subagentByThought,
-      toolProgress: timeline.toolProgress,
-      terminalDeltas: timeline.terminalDeltas,
-      thoughtTimes: timeline.thoughtTimes,
-      streamKeys: timeline.streamKeys,
-      pendingPrompts: sync.pendingPrompts,
-    });
-  });
-  const chatNode = $derived(
-    chatSession === null
-      ? node
-      : (sync.nodes.find((candidate) => candidate.node_id === chatSession.node_id) ?? null),
-  );
 
   const newSessionHref = $derived.by(() => {
     const params = new URLSearchParams();
@@ -153,16 +118,6 @@
 
   function newSession(): void {
     void goto(newSessionHref);
-  }
-
-  function activateTab(key: string): void {
-    const current = pane;
-    if (current !== null) workbench.activateTab(current.id, key);
-  }
-
-  function closeTab(key: string): void {
-    const current = pane;
-    if (current !== null) workbench.closeTab(current.id, key);
   }
 </script>
 
@@ -201,16 +156,7 @@
     {branch}
     {node}
     sessions={workspaceSessions}
-    {pane}
-    {activeTab}
-    {chatSessionId}
-    {chatSession}
-    {chatNode}
-    {chatTimeline}
-    {chatItems}
     onNewSession={newSession}
     onOpenSession={openSession}
-    onActivateTab={activateTab}
-    onCloseTab={closeTab}
   />
 {/if}
