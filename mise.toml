@@ -7,7 +7,7 @@ pnpm = "12.8.1"
 # sqlx-cli only needs sqlite + rustls for `.sqlx` generation.
 "cargo:sqlx-cli" = { version = "0.9.0", default-features = "false", features = "sqlite,rustls" }
 # Process orchestrator and hot restart for `mise run dev`.
-process-compose = "1.124.0"
+mprocs = "0.10.3"
 watchexec = "2.8.0"
 tombi = "1.5.8"
 
@@ -26,7 +26,7 @@ fxg-dev = "mise run -q dev:cli --"
 [tasks.dev]
 description = "Start the isolated dev backend (hub + node via fxg up) and Vite UI dev server"
 env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_NODE_LISTEN_ADDR = "127.0.0.1:7861", FXG_HUB_LISTEN_ADDR = "127.0.0.1:8081", FXG_DEV_PROXY = "http://127.0.0.1:8081" }
-run = "process-compose --no-server -f process-compose.yaml"
+run = "dekit mprocs"
 
 [tasks."dev:cli"]
 description = "Run the debug `fxg` against the isolated dev home (e.g. `fxg-dev doctor`)"

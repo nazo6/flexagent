@@ -6,20 +6,20 @@
 
 ## 1. ツールチェインと `mise` タスク
 
-ツールバージョンは [`mise.toml`](../mise.toml) で固定しています（`rust`, `node`, `pnpm`, `sqlx-cli`, `process-compose`, `watchexec`, `tombi`）。
+ツールバージョンは [`mise.toml`](../mise.toml) で固定しています（`rust`, `node`, `pnpm`, `sqlx-cli`, `mprocs`, `watchexec`, `tombi`）。
 
-| タスク                         | 用途                                                                                                                                                              |
-| :----------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mise run dev`                 | `process-compose` で隔離された dev バックエンド (`fxg up`: hub `:8081` + node `:7861`、Rust 変更で自動リビルド) と Vite dev server (`:5173` → `:8081`) を並列起動 |
-| `mise run dev:cli` (`fxg-dev`) | デバッグバイナリを隔離された dev home に対して実行（例: `fxg-dev doctor`、§5.3）                                                                                  |
-| `mise run fmt` / `fmt:check`   | Rust (`rustfmt`), TOML (`tombi`), Markdown/JSON/YAML/TS/Svelte (`oxfmt`) の一括整形・検査                                                                         |
-| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` の型安全・エラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                                  |
-| `mise run check:ui`            | UI の `ESLint`, `svelte-check`, `Vitest`, 本番ビルドを一括実行                                                                                                    |
-| `mise run check`               | コミット前の全検証（`fmt:check` + `check:rust` + `check:ui`）                                                                                                     |
-| `mise run types`               | `fxg-protocol` から `specta` で `ui/src/lib/generated/bindings.ts` を再生成                                                                                       |
-| `mise run sqlx:prepare`        | `crates/fxg-db/migrations/` を適用し `.sqlx` オフラインキャッシュを更新                                                                                           |
-| `mise run build`               | UI と `fxg` リリースバイナリをビルド                                                                                                                              |
-| `mise run install:prod`        | UI をビルドしてリリースバイナリを `cargo install --locked`（運用用、§5.6）                                                                                        |
+| タスク                         | 用途                                                                                                                                                           |
+| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mise run dev`                 | `dekit mprocs` で隔離された dev バックエンド (`fxg up`: hub `:8081` + node `:7861`、Rust 変更で自動リビルド) と Vite dev server (`:5173` → `:8081`) を並列起動 |
+| `mise run dev:cli` (`fxg-dev`) | デバッグバイナリを隔離された dev home に対して実行（例: `fxg-dev doctor`、§5.3）                                                                               |
+| `mise run fmt` / `fmt:check`   | Rust (`rustfmt`), TOML (`tombi`), Markdown/JSON/YAML/TS/Svelte (`oxfmt`) の一括整形・検査                                                                      |
+| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` の型安全・エラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                               |
+| `mise run check:ui`            | UI の `ESLint`, `svelte-check`, `Vitest`, 本番ビルドを一括実行                                                                                                 |
+| `mise run check`               | コミット前の全検証（`fmt:check` + `check:rust` + `check:ui`）                                                                                                  |
+| `mise run types`               | `fxg-protocol` から `specta` で `ui/src/lib/generated/bindings.ts` を再生成                                                                                    |
+| `mise run sqlx:prepare`        | `crates/fxg-db/migrations/` を適用し `.sqlx` オフラインキャッシュを更新                                                                                        |
+| `mise run build`               | UI と `fxg` リリースバイナリをビルド                                                                                                                           |
+| `mise run install:prod`        | UI をビルドしてリリースバイナリを `cargo install --locked`（運用用、§5.6）                                                                                     |
 
 デバッグビルドは `Cargo.toml` の `[profile.dev]` でワークスペースの line tables だけを残し、
 依存クレートの debuginfo を落としています（`fxg` は約 200 MB。以前は依存の DWARF で 577 MB
@@ -88,15 +88,15 @@ fxg を日常使いのノード／ハブとして動かしながら、同じマ�
 
 ### 5.2 レイアウト
 
-| 項目         | 運用 (prod)                               | 開発 (dev)                                                    |
-| :----------- | :---------------------------------------- | :------------------------------------------------------------ |
-| 起動         | `fxg service install`（リリースバイナリ） | `mise run dev`（`process-compose` で `fxg up` + Vite を起動） |
-| データ根     | OS 標準ディレクトリ                       | `$FXG_HOME` = `~/.local/share/flexagent-dev`                  |
-| node 待受    | `127.0.0.1:7860`                          | `127.0.0.1:7861`                                              |
-| hub 待受     | `0.0.0.0:8080`                            | `127.0.0.1:8081`                                              |
-| ブラウザ     | `http://127.0.0.1:8080`                   | `http://localhost:5173`（Vite → `8081`）                      |
-| ハブ接続     | 本番ハブ                                  | dev ハブのみ（本番ハブに pair しない）                        |
-| サービス登録 | する                                      | しない                                                        |
+| 項目         | 運用 (prod)                               | 開発 (dev)                                                 |
+| :----------- | :---------------------------------------- | :--------------------------------------------------------- |
+| 起動         | `fxg service install`（リリースバイナリ） | `mise run dev`（`dekit mprocs` で `fxg up` + Vite を起動） |
+| データ根     | OS 標準ディレクトリ                       | `$FXG_HOME` = `~/.local/share/flexagent-dev`               |
+| node 待受    | `127.0.0.1:7860`                          | `127.0.0.1:7861`                                           |
+| hub 待受     | `0.0.0.0:8080`                            | `127.0.0.1:8081`                                           |
+| ブラウザ     | `http://127.0.0.1:8080`                   | `http://localhost:5173`（Vite → `8081`）                   |
+| ハブ接続     | 本番ハブ                                  | dev ハブのみ（本番ハブに pair しない）                     |
+| サービス登録 | する                                      | しない                                                     |
 
 開発環境と運用環境はホスト名（`localhost` と `127.0.0.1`）が違うため、
 Cookie (`fxg_session_hub`)・`localStorage`・PWA の Service Worker は
@@ -110,7 +110,7 @@ Cookie (`fxg_session_hub`)・`localStorage`・PWA の Service Worker は
 (`7860` / `8080`) に繋がります（`FXG_HOME` が設定された開発環境からは OS サービスへ委譲しません）。
 
 ```sh
-mise run dev          # process-compose で dev hub (8081) + dev node (7861) + Vite (5173)
+mise run dev          # dekit mprocs で dev hub (8081) + dev node (7861) + Vite (5173)
 fxg-dev doctor        # dev home のパスと状態を確認
 fxg-dev hub status    # dev ハブの状態を確認
 fxg-dev node status   # dev ノードの状態を確認
