@@ -214,7 +214,13 @@ impl NodeClient {
             return Ok(());
         }
         let status = response.status();
-        let body = response.text().await.unwrap_or_default();
+        let body = match response.text().await {
+            Ok(body) => body,
+            Err(err) => {
+                tracing::debug!("failed to read the error response body: {err}");
+                String::new()
+            }
+        };
         bail!("HTTP {status}: {}", body.trim());
     }
 
