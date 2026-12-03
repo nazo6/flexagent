@@ -2,7 +2,6 @@
   import AgentManager from "#lib/components/settings/AgentManager.svelte";
   import AgentRuntimeSettings from "#lib/components/settings/AgentRuntimeSettings.svelte";
   import AuditLog from "#lib/components/settings/AuditLog.svelte";
-  import ClientTokenCard from "#lib/components/settings/ClientTokenCard.svelte";
   import PairingPanel from "#lib/components/settings/PairingPanel.svelte";
   import ProcessSettingsPanel from "#lib/components/settings/ProcessSettingsPanel.svelte";
   import SettingsCatalog from "#lib/components/settings/SettingsCatalog.svelte";
@@ -10,12 +9,10 @@
   import { Card } from "#lib/components/ui/card/index.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { isNodeTabAvailable, nodeSettingsPath } from "#lib/settings-routes.ts";
-  import { sync } from "#lib/stores/app.svelte.ts";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
 
-  const isHub = $derived(sync.connection.role === "hub");
   const tabAvailable = $derived(isNodeTabAvailable(data.tab));
 </script>
 
@@ -32,9 +29,6 @@
   </Card>
 {:else if data.tab === "general"}
   <SettingsCatalog section="machine" nodeId={data.nodeId} />
-  {#if !isHub}
-    <ClientTokenCard />
-  {/if}
 {:else if data.tab === "process"}
   <ProcessSettingsPanel nodeId={data.nodeId} />
 {:else if data.tab === "pairing"}

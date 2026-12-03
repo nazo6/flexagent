@@ -23,7 +23,6 @@ import type {
   IssueNodeTokenRequest,
   IssueNodeTokenResponse,
   KillSwitchResponse,
-  MetaResponse,
   NodeSettingsSnapshot,
   NodeSummary,
   NodeTokenSummary,
@@ -181,17 +180,12 @@ export class ApiClient {
   // Auth / system
   // ------------------------------------------------------------------
 
-  /** `GET /api/v1/meta` (no auth required; used to detect the connection type). */
-  meta(): Promise<MetaResponse> {
-    return this.#request("GET", "/api/v1/meta");
-  }
-
   /** `GET /api/v1/system/info` */
   systemInfo(): Promise<SystemInfoResponse> {
     return this.#request("GET", "/api/v1/system/info");
   }
 
-  /** `POST /api/v1/auth/login` (issues the role-scoped session Cookie on success). */
+  /** `POST /api/v1/auth/login` (issues the session Cookie on success). */
   async authLogin(token: string): Promise<void> {
     const previous = this.#token;
     this.#token = token;
@@ -205,7 +199,7 @@ export class ApiClient {
     }
   }
 
-  /** `POST /api/v1/auth/logout` (invalidates the role-scoped session Cookie). */
+  /** `POST /api/v1/auth/logout` (invalidates the session Cookie). */
   authLogout(): Promise<void> {
     return this.#request("POST", "/api/v1/auth/logout", { body: {} });
   }
@@ -763,12 +757,6 @@ export class ApiClient {
   // ------------------------------------------------------------------
   // Agent management / access tokens (Phase D)
   // ------------------------------------------------------------------
-
-  /** `GET /api/v1/agents` (ACP Registry catalog + node install status). */
-  async agents(): Promise<AgentSummary[]> {
-    const response = await this.#request<AgentsResponse>("GET", "/api/v1/agents");
-    return response.agents;
-  }
 
   /** `POST /api/v1/nodes/:id/agents/refresh` (force-refresh the catalog) */
   refreshAgentsCatalog(nodeId: string): Promise<AgentOpResponse> {

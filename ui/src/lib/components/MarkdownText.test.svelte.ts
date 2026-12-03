@@ -4,7 +4,6 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import MarkdownText from "./MarkdownText.svelte";
 import { dock } from "#lib/stores/dock.svelte.ts";
-import { sync } from "#lib/stores/app.svelte.ts";
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -31,7 +30,6 @@ beforeEach(() => {
   dock.workspaces = {};
   dock.currentKey = null;
   dock.setContext({ sessionId: "s1", nodeId: "node-1", localPath: "/repo" });
-  sync.connection.role = "local_node";
 });
 
 afterEach(() => {
@@ -39,7 +37,6 @@ afterEach(() => {
   component = null;
   document.body.replaceChildren();
   dock.setContext(null);
-  sync.connection.role = null;
 });
 
 describe("MarkdownText file links", () => {
@@ -100,7 +97,6 @@ describe("MarkdownText file links", () => {
   });
 
   it("opens a relative link when the node is reached through the hub", () => {
-    sync.connection.role = "hub";
     const target = render("[main](src/main.ts)");
     const anchor = target.querySelector("a");
     if (anchor === null) throw new Error("missing anchor");

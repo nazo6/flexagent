@@ -12,8 +12,8 @@
   let token = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
-  /** Role-scoped cookie that stores the Web access token. */
-  const cookieName = $derived(connection.role === "hub" ? "fxg_session_hub" : "fxg_session_node");
+  /** Session cookie that stores the Web access token. */
+  const cookieName = "fxg_session_hub";
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();

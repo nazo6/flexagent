@@ -42,18 +42,15 @@
 
   let { children } = $props();
 
-  const isHub = $derived(sync.connection.role === "hub");
   const onlineNodes = $derived(sync.nodes.filter((node) => node.is_online));
-  const defaultNodeId = $derived(
-    resolveDefaultNodeId(isHub, sync.nodes, sync.connection.systemInfo?.node_id),
-  );
+  const defaultNodeId = $derived(resolveDefaultNodeId(sync.nodes));
 
   const activeScope = $derived.by<SettingsScope>(() => {
     const routeId = page.route.id ?? "";
     if (routeId.startsWith("/settings/hub")) return "hub";
     if (routeId.startsWith("/settings/nodes")) return "node";
     if (routeId.startsWith("/settings/browser")) return "browser";
-    return isHub ? "hub" : "node";
+    return "hub";
   });
 
   const routeNodeId = $derived(page.params.node_id ?? "");
@@ -90,24 +87,21 @@
       label: string;
       description: string;
       icon: typeof ServerIcon;
-      disabled: boolean;
       href: string;
     }[]
   >([
     {
       id: "hub",
       label: m.settings_scope_hub(),
-      description: isHub ? m.settings_scope_hub_desc() : m.settings_scope_hub_unavailable(),
+      description: m.settings_scope_hub_desc(),
       icon: ServerIcon,
-      disabled: !isHub,
       href: hubSettingsPath("general"),
     },
     {
       id: "node",
       label: m.settings_scope_node(),
-      description: isHub ? m.settings_scope_node_desc_hub() : m.settings_scope_node_desc(),
+      description: m.settings_scope_node_desc_hub(),
       icon: CpuIcon,
-      disabled: false,
       href: nodeSettingsPath("general", defaultNodeId),
     },
     {
@@ -115,7 +109,6 @@
       label: m.settings_scope_browser(),
       description: m.settings_scope_browser_desc(),
       icon: PaletteIcon,
-      disabled: false,
       href: browserSettingsPath("appearance"),
     },
   ]);
@@ -130,13 +123,8 @@
   const nodeStatus = $derived.by<NodeStatus>(() => {
     if (activeScope !== "node") return { kind: "ok" };
     if (routeNodeId === "") {
-      if (isHub && onlineNodes.length === 0) return { kind: "no_online_nodes" };
+      if (onlineNodes.length === 0) return { kind: "no_online_nodes" };
       return { kind: "index" };
-    }
-    if (!isHub) {
-      const ownId = sync.connection.systemInfo?.node_id ?? "";
-      if (routeNodeId === ownId) return { kind: "ok" };
-      return { kind: "not_found", nodeId: routeNodeId };
     }
     if (onlineNodes.length === 0) return { kind: "no_online_nodes" };
     if (onlineNodes.some((node) => node.node_id === routeNodeId)) return { kind: "ok" };
@@ -198,22 +186,18 @@
 
   /** Search query: while set, the scope/tabs are replaced by cross-tab search results. */
   let query = $state("");
-  const searchResults = $derived(searchSettings(query));
-  /** Search hits available for the current role (hub-only items are hidden on a node). */
-  const visibleSearchResults = $derived(
-    searchResults.filter((entry) => entry.scope !== "hub" || isHub),
-  );
+  const visibleSearchResults = $derived(searchSettings(query));
 
   function searchResultHref(entry: SettingsSearchEntry): string {
     const targetNode =
       activeScope === "node" && nodeStatus.kind === "ok" && routeNodeId !== ""
         ? routeNodeId
         : defaultNodeId;
-    return settingsPathForTarget(entry.scope, entry.tab, { isHub, nodeId: targetNode });
+    return settingsPathForTarget(entry.scope, entry.tab, { nodeId: targetNode });
   }
 
   function searchResultTarget(entry: SettingsSearchEntry): string {
-    const scope = SETTINGS_SCOPE_LABELS[resolveSettingsScope(entry.scope, isHub)];
+    const scope = SETTINGS_SCOPE_LABELS[resolveSettingsScope(entry.scope)];
     return `${scope} · ${SETTINGS_TAB_LABELS[entry.tab]}`;
   }
 
@@ -287,45 +271,28 @@
         {#each scopeOptions as option (option.id)}
           {@const ScopeIcon = option.icon}
           {@const isSelected = activeScope === option.id}
-          {#if option.disabled}
-            <button
-              type="button"
-              disabled
-              aria-current={isSelected ? "page" : undefined}
-              class="border-border flex cursor-not-allowed items-start gap-2 rounded-lg border px-3 py-2.5 text-left opacity-50"
-            >
-              <ScopeIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />
-              <span class="flex min-w-0 flex-col">
-                <span class="text-[13px] font-semibold">{option.label}</span>
-                <span class="text-muted-foreground text-[11px] leading-snug">
-                  {option.description}
-                </span>
+          <a
+            href={option.href}
+            aria-current={isSelected ? "page" : undefined}
+            class={cn(
+              "flex items-start gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors",
+              isSelected
+                ? "border-signal bg-signal-soft/60"
+                : "border-border hover:border-line-strong hover:bg-muted/50",
+            )}
+          >
+            <ScopeIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />
+            <span class="flex min-w-0 flex-col">
+              <span class="text-[13px] font-semibold">{option.label}</span>
+              <span class="text-muted-foreground text-[11px] leading-snug">
+                {option.description}
               </span>
-            </button>
-          {:else}
-            <a
-              href={option.href}
-              aria-current={isSelected ? "page" : undefined}
-              class={cn(
-                "flex items-start gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                isSelected
-                  ? "border-signal bg-signal-soft/60"
-                  : "border-border hover:border-line-strong hover:bg-muted/50",
-              )}
-            >
-              <ScopeIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />
-              <span class="flex min-w-0 flex-col">
-                <span class="text-[13px] font-semibold">{option.label}</span>
-                <span class="text-muted-foreground text-[11px] leading-snug">
-                  {option.description}
-                </span>
-              </span>
-            </a>
-          {/if}
+            </span>
+          </a>
         {/each}
       </div>
 
-      {#if activeScope === "node" && isHub && onlineNodes.length > 0}
+      {#if activeScope === "node" && onlineNodes.length > 0}
         <div
           class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2"
         >
@@ -356,30 +323,7 @@
         </div>
       {/if}
 
-      {#if activeScope === "hub" && !isHub}
-        <Card class="gap-3 p-5">
-          <div class="flex items-start gap-2">
-            <ServerIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />
-            <div class="flex flex-col gap-2">
-              <h2 class="font-medium">{m.settings_scope_hub()}</h2>
-              <p class="text-muted-foreground text-[13px]">
-                {m.settings_scope_hub_unavailable()}
-              </p>
-              {#if defaultNodeId !== null}
-                <div>
-                  <Button
-                    href={nodeSettingsPath("general", defaultNodeId)}
-                    variant="outline"
-                    size="sm"
-                  >
-                    {m.settings_open_node_settings()}
-                  </Button>
-                </div>
-              {/if}
-            </div>
-          </div>
-        </Card>
-      {:else if activeScope === "node" && nodeStatus.kind === "no_online_nodes"}
+      {#if activeScope === "node" && nodeStatus.kind === "no_online_nodes"}
         <Card class="gap-3 p-5">
           <div class="flex items-start gap-2">
             <CpuIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />

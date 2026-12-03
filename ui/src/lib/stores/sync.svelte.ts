@@ -12,7 +12,6 @@ import type {
   RespondElicitationResponse,
   RespondPermissionResponse,
   ResumeSessionResponse,
-  HubLinkStatus,
   ServerWsMessage,
   SessionOrganizationResponse,
   SessionRenameResponse,
@@ -236,12 +235,6 @@ export class SyncStore {
    * uses this to show `Reconnecting…` instead of a false `Disconnected` flash.
    */
   wsReconnecting = $state(false);
-  /** Node ⇔ hub link state (only when connected to a local node). */
-  hubLink = $state<HubLinkStatus | null>(null);
-  /** Number of unsynced Outbox events. */
-  unsyncedEventCount = $state(0);
-  /** Last sync time (epoch ms). */
-  lastSyncedAt = $state<number | null>(null);
   /** Currently open session (WS priority delivery hint). */
   activeSessionId = $state<string | null>(null);
   /** Prompts sent with no `CommandResult` yet (Pending Queue). */
@@ -1323,11 +1316,6 @@ export class SyncStore {
         break;
       case "command_result":
         this.#resolveCommand(message);
-        break;
-      case "system_status":
-        this.hubLink = message.hub_link;
-        this.unsyncedEventCount = message.unsynced_event_count;
-        this.lastSyncedAt = message.last_synced_at;
         break;
       case "error":
         if (message.error.code === "UNAUTHORIZED") {

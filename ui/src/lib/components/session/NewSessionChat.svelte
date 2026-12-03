@@ -314,12 +314,7 @@
   const agentsSettingsHref = $derived(
     nodeSettingsPath(
       "agents",
-      (!isProvisionerMode && nodeId !== "" ? nodeId : null) ??
-        resolveDefaultNodeId(
-          sync.connection.role === "hub",
-          nodes,
-          sync.connection.systemInfo?.node_id,
-        ),
+      (!isProvisionerMode && nodeId !== "" ? nodeId : null) ?? resolveDefaultNodeId(nodes),
     ),
   );
   const selectedProvisioner = $derived(

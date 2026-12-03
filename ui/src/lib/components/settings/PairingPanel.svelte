@@ -17,13 +17,10 @@
   import PlugZapIcon from "@lucide/svelte/icons/plug-zap";
   import UnplugIcon from "@lucide/svelte/icons/unplug";
 
-  /**
-   * Node to edit. The settings page passes the selected node when connected to
-   * the hub; defaults to the local node.
-   */
+  /** Node to edit. */
   let { nodeId = "" }: { nodeId?: string } = $props();
 
-  const targetNode = $derived(nodeId !== "" ? nodeId : (sync.connection.systemInfo?.node_id ?? ""));
+  const targetNode = $derived(nodeId);
 
   let snapshot = $state<NodeSettingsSnapshot | null>(null);
   let loading = $state(false);
@@ -36,7 +33,7 @@
   let tested = $state<HubLinkState | null>(null);
 
   const pairing = $derived(snapshot?.pairing ?? null);
-  const connection = $derived(sync.hubLink ?? pairing?.connection ?? null);
+  const connection = $derived(pairing?.connection ?? null);
   const linkState = $derived(connection?.state ?? "standalone");
   const switchesHub = $derived(
     hubUrl.trim() !== "" && pairing?.hub_url !== null && pairing?.hub_url !== hubUrl.trim(),

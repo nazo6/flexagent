@@ -20,8 +20,6 @@
 
   let { section, nodeId = "" }: { section: Section; nodeId?: string } = $props();
 
-  const isHub = $derived(sync.connection.role === "hub");
-
   let nodeSnapshot = $state<NodeSettingsSnapshot | null>(null);
   let hubSnapshot = $state<HubSettingsSnapshot | null>(null);
   let secrets = $state<SecretSummary[]>([]);
@@ -47,13 +45,13 @@
     value: "",
   });
 
-  const targetNode = $derived(isHub ? nodeId : (sync.connection.systemInfo?.node_id ?? ""));
-  const showSecrets = $derived(section === "machine" || (section === "hub" && isHub));
+  const targetNode = $derived(nodeId);
+  const showSecrets = $derived(section === "machine" || section === "hub");
 
   $effect(() => {
     // Track only the keys; `load` itself must not become an effect dependency
     // (otherwise setting `loading` would retrigger it).
-    const key = `${section}:${targetNode}:${sync.connection.role}`;
+    const key = `${section}:${targetNode}`;
     void key;
     untrack(() => void load());
   });
@@ -80,19 +78,17 @@
         syncNodeForm();
       }
       if (section === "bootstrap" || section === "machine" || section === "hub") {
-        if (isHub) {
-          const snapshot = await sync.connection.client.hubSettings();
-          if (targetNode !== node) return;
-          hubSnapshot = snapshot;
-          syncHubForm();
-        }
+        const snapshot = await sync.connection.client.hubSettings();
+        if (targetNode !== node) return;
+        hubSnapshot = snapshot;
+        syncHubForm();
       }
       if (section === "machine") {
         const response =
           node !== "" ? await sync.connection.client.nodeSecrets(node) : { secrets: [] };
         if (targetNode !== node) return;
         secrets = response.secrets;
-      } else if (section === "hub" && isHub) {
+      } else if (section === "hub") {
         const response = await sync.connection.client.hubSecrets();
         if (targetNode !== node) return;
         secrets = response.secrets;
@@ -176,11 +172,11 @@
         description: secretForm.description.trim() === "" ? null : secretForm.description.trim(),
         value: secretForm.value,
       };
-      if (!(section === "hub" && isHub) && targetNode === "") {
+      if (section !== "hub" && targetNode === "") {
         throw new Error(m.settings_node_not_loaded());
       }
       const response =
-        section === "hub" && isHub
+        section === "hub"
           ? await sync.connection.client.upsertHubSecret(key, request)
           : await sync.connection.client.upsertNodeSecret(targetNode, key, request);
       secrets = response.secrets;
@@ -198,11 +194,11 @@
     }
     if (!confirm(`Delete secret "${secret.id}"?`)) return;
     try {
-      if (!(section === "hub" && isHub) && targetNode === "") {
+      if (section !== "hub" && targetNode === "") {
         throw new Error(m.settings_node_not_loaded());
       }
       const response =
-        section === "hub" && isHub
+        section === "hub"
           ? await sync.connection.client.deleteHubSecret(secret.id)
           : await sync.connection.client.deleteNodeSecret(targetNode, secret.id);
       secrets = response.secrets;
@@ -231,7 +227,7 @@
   // otherwise the selected node's.
   const bootstrapRows = $derived<Row[]>(
     section === "bootstrap"
-      ? isHub && targetNode === ""
+      ? targetNode === ""
         ? hubSnapshot
           ? [
               {
@@ -294,11 +290,6 @@
                 source: nodeSnapshot.bootstrap.listen_addr.source,
               },
               {
-                label: "Allowed hosts",
-                value: nodeSnapshot.bootstrap.allowed_hosts.value.join(", ") || "-",
-                source: nodeSnapshot.bootstrap.allowed_hosts.source,
-              },
-              {
                 label: "Log level",
                 value: nodeSnapshot.bootstrap.log_level.value,
                 source: nodeSnapshot.bootstrap.log_level.source,
@@ -327,14 +318,14 @@
 
   /** Data directory shown by the bootstrap tab (hub or target node). */
   const dataDir = $derived(
-    isHub && targetNode === ""
+    targetNode === ""
       ? (hubSnapshot?.bootstrap.data_dir.value ?? "")
       : (nodeSnapshot?.bootstrap.data_dir.value ?? ""),
   );
 
   /** Files and directories in the role data directory, with what each one is for. */
   const dataFiles = $derived<{ name: string; use: string }[]>(
-    isHub && targetNode === ""
+    targetNode === ""
       ? [
           { name: "auth_token", use: "Hub-only Web access token for browsers and CLI" },
           { name: "hub.db", use: "Hub settings, project projection and audit log" },
@@ -342,10 +333,9 @@
           { name: "secrets/", use: "Write-only secret values (0600)" },
         ]
       : [
-          { name: "auth_token", use: "Node-only Web access token for browsers and CLI" },
+          { name: "auth_token", use: "Node control API Bearer token for local CLI" },
           { name: "node_token", use: "Node pairing token (set by fxg node pair)" },
           { name: "node.db", use: "Node settings, sessions and audit log" },
-          { name: "vapid.json", use: "Web Push VAPID keypair" },
           { name: "secrets/", use: "Write-only secret values (0600)" },
           { name: "worktrees/", use: "Git worktrees created by fxg" },
         ],
@@ -353,7 +343,7 @@
 </script>
 
 <div class="flex flex-col gap-3">
-  {#if isHub && section === "machine" && targetNode === ""}
+  {#if section === "machine" && targetNode === ""}
     <p class="text-muted-foreground text-[13px]">
       {m.common_no_node_online()}
     </p>
@@ -425,7 +415,7 @@
         <div class="flex items-center gap-2">
           <Button
             size="sm"
-            disabled={(isHub && targetNode === "") || loadedTarget !== targetNode}
+            disabled={targetNode === "" || loadedTarget !== targetNode}
             onclick={() => void saveNode()}
           >
             Save
@@ -439,35 +429,26 @@
       {/if}
     </Card>
   {:else if section === "hub"}
-    {#if !isHub}
-      <Card class="gap-2 p-4">
-        <h2 class="font-medium">Hub settings</h2>
-        <p class="text-muted-foreground text-[13px]">
-          Hub-owned settings live in <code>hub.db</code>. Connect to the hub to edit them.
-        </p>
-      </Card>
-    {:else}
-      <Card class="gap-3 p-4">
-        <h2 class="font-medium">Hub</h2>
-        <p class="text-muted-foreground text-[13px]">
-          Owned by <code>hub.db</code>: the Web Push contact claim.
-        </p>
-        <div class="grid gap-1.5">
-          <Label for="vapid-subject">VAPID subject</Label>
-          <Input
-            id="vapid-subject"
-            placeholder="mailto:admin@example.com"
-            bind:value={hubForm.vapid_subject}
-          />
-        </div>
-        <div class="flex items-center gap-2">
-          <Button size="sm" disabled={hubSnapshot === null} onclick={() => void saveHub()}>
-            Save
-          </Button>
-          <span class="text-muted-foreground text-[13px]">revision {hubForm.revision}</span>
-        </div>
-      </Card>
-    {/if}
+    <Card class="gap-3 p-4">
+      <h2 class="font-medium">Hub</h2>
+      <p class="text-muted-foreground text-[13px]">
+        Owned by <code>hub.db</code>: the Web Push contact claim.
+      </p>
+      <div class="grid gap-1.5">
+        <Label for="vapid-subject">VAPID subject</Label>
+        <Input
+          id="vapid-subject"
+          placeholder="mailto:admin@example.com"
+          bind:value={hubForm.vapid_subject}
+        />
+      </div>
+      <div class="flex items-center gap-2">
+        <Button size="sm" disabled={hubSnapshot === null} onclick={() => void saveHub()}>
+          Save
+        </Button>
+        <span class="text-muted-foreground text-[13px]">revision {hubForm.revision}</span>
+      </div>
+    </Card>
   {/if}
 
   {#if showSecrets}

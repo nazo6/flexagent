@@ -20,7 +20,7 @@
     ExternalSessionSummary,
   } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
-  import { connection, sync } from "#lib/stores/app.svelte.ts";
+  import { sync } from "#lib/stores/app.svelte.ts";
   import { randomUuid } from "#lib/uuid.ts";
   import { toast } from "svelte-sonner";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -62,9 +62,8 @@
   let loadGeneration = 0;
   let autoLoaded = false;
 
-  const isHub = $derived(connection.role === "hub");
   const onlineNodes = $derived(sync.nodes.filter((node) => node.is_online));
-  const targetNodeId = $derived(isHub ? selectedNodeId : (connection.systemInfo?.node_id ?? ""));
+  const targetNodeId = $derived(selectedNodeId);
   const targetNodeOs = $derived(sync.nodes.find((node) => node.node_id === targetNodeId)?.os ?? "");
   const caseInsensitivePaths = $derived(targetNodeOs === "windows");
 
@@ -210,14 +209,11 @@
   }
 
   function pickNode(): string {
-    if (!isHub) return "";
-    const current = connection.systemInfo?.node_id ?? "";
-    if (onlineNodes.some((node) => node.node_id === current)) return current;
     return onlineNodes[0]?.node_id ?? "";
   }
 
   async function load(force: boolean) {
-    if (isHub && selectedNodeId === "") {
+    if (selectedNodeId === "") {
       error = m.error_node_offline();
       return;
     }
@@ -226,7 +222,7 @@
     error = null;
     try {
       const next = await sync.connection.client.listExternalSessions({
-        nodeId: isHub ? selectedNodeId : undefined,
+        nodeId: selectedNodeId,
         force,
       });
       if (token !== loadGeneration) return;
@@ -245,13 +241,13 @@
     }
   }
 
-  // Load once the connection (and, on a hub, the node list) is available.
+  // Load once the node list is available.
   $effect(() => {
     if (autoLoaded) return;
     const node = pickNode();
-    if (isHub ? node === "" : connection.systemInfo === null) return;
+    if (node === "") return;
     autoLoaded = true;
-    selectedNodeId = isHub ? node : "";
+    selectedNodeId = node;
     void load(false);
   });
 
@@ -282,7 +278,7 @@
     try {
       const result = await sync.connection.client.importSession({
         command_id: randomUuid(),
-        node_id: isHub ? targetNodeId : null,
+        node_id: targetNodeId,
         agent_id: session.agent_id,
         agent_session_id: session.agent_session_id,
         cwd: session.cwd,
@@ -368,7 +364,7 @@
   </div>
 
   <div class="flex flex-wrap items-center gap-2">
-    {#if isHub && onlineNodes.length > 0}
+    {#if onlineNodes.length > 0}
       <label class="text-muted-foreground flex items-center gap-2 text-xs">
         <span>{m.external_sessions_node()}</span>
         <select
@@ -449,7 +445,7 @@
         {m.external_sessions_loading()}
       </div>
     {:else if response === null}
-      {#if isHub && onlineNodes.length === 0}
+      {#if onlineNodes.length === 0}
         <p class="text-muted-foreground py-12 text-center text-sm">{m.error_node_offline()}</p>
       {/if}
     {:else if sessions.length === 0}

@@ -9,7 +9,6 @@
   import ShieldIcon from "@lucide/svelte/icons/shield";
   import { toast } from "svelte-sonner";
 
-  const isHub = $derived(sync.connection.role === "hub");
   let rotateOpen = $state(false);
   let rotateBusy = $state(false);
 
@@ -40,7 +39,7 @@
       <h2 class="font-medium">{m.settings_client_token_title()}</h2>
       <p class="text-muted-foreground text-[13px]">
         {m.settings_client_token_description()}
-        <code>&lt;data&gt;/flexagent/{isHub ? "hub" : "node"}/auth_token</code>
+        <code>&lt;data&gt;/flexagent/hub/auth_token</code>
         {m.settings_client_token_description_ref()}
       </p>
       <div class="mt-1">

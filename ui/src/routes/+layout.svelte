@@ -4,7 +4,6 @@
   import "../app.css";
   import AppShell from "#lib/components/layout/AppShell.svelte";
   import BrandIcon from "#lib/components/BrandIcon.svelte";
-  import ConnectionMenu from "#lib/components/ConnectionMenu.svelte";
   import ProblemCenter from "#lib/components/ProblemCenter.svelte";
   import TokenDialog from "#lib/components/TokenDialog.svelte";
   import { Button } from "#lib/components/ui/button/index.ts";
@@ -80,8 +79,7 @@
    * of the fix itself stays in that screen (Phase 5 will add bespoke handlers).
    */
   function handleProblemAction(problem: AppProblem, action: RecoveryAction): void {
-    const isHub = connection.role === "hub";
-    const defaultNodeId = resolveDefaultNodeId(isHub, sync.nodes, connection.systemInfo?.node_id);
+    const defaultNodeId = resolveDefaultNodeId(sync.nodes);
     switch (action.kind) {
       case "retry":
         void sync.refreshAll();
@@ -106,7 +104,7 @@
         break;
       case "open_config":
       case "recreate_worktree":
-        void goto(settingsHomePath(isHub, defaultNodeId));
+        void goto(settingsHomePath());
         break;
     }
     problems.dismiss(problem.id);
@@ -159,7 +157,6 @@
         </p>
         <div class="flex items-center gap-2">
           <Button variant="outline" onclick={retry}>{m.common_retry()}</Button>
-          <ConnectionMenu />
         </div>
       </div>
     </div>
