@@ -1,14 +1,18 @@
 procs:
   backend:
-    cmd: [
-      "mise", "watch",
-      "-w", "crates",
-      "-w", "Cargo.toml",
-      "-w", "Cargo.lock",
-      "--stop-signal", "SIGINT",
-      "dev:cli",
-      "up"
-    ]
+    cmd:
+      - "mise"
+      - "watch"
+      - "-w"
+      - "crates"
+      - "-w"
+      - "Cargo.toml"
+      - "-w"
+      - "Cargo.lock"
+      - "--stop-signal"
+      - "SIGINT"
+      - "dev:cli"
+      - "up"
     stop: SIGINT
 
   ui:
