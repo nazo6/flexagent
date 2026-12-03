@@ -1,0 +1,161 @@
+import { describe, expect, it } from "vitest";
+import {
+  addTab,
+  clampRatio,
+  collectLeaves,
+  createLeaf,
+  findTab,
+  focusTab,
+  moveTab,
+  removeTab,
+  splitLeaf,
+} from "./tree.ts";
+import {
+  chatTabKey,
+  fileTabKey,
+  terminalTabKey,
+  type ChatTab,
+  type FileTab,
+  type TerminalTab,
+} from "./types.ts";
+
+function chat(sessionId: string): ChatTab {
+  return { kind: "chat", key: chatTabKey(sessionId), sessionId };
+}
+
+function file(path: string, preview = false): FileTab {
+  return {
+    kind: "file",
+    key: fileTabKey(path),
+    path,
+    mode: "view",
+    scope: "uncommitted",
+    line: null,
+    preview,
+  };
+}
+
+function terminal(id: string): TerminalTab {
+  return { kind: "terminal", key: terminalTabKey(id), terminalId: id, seq: 1 };
+}
+
+describe("workbench tree", () => {
+  it("starts an empty leaf with a welcome tab", () => {
+    const leaf = createLeaf("pane-1");
+    expect(leaf.tabs).toHaveLength(1);
+    expect(leaf.tabs[0]?.kind).toBe("welcome");
+    expect(leaf.activeKey).toBe("welcome");
+  });
+
+  it("adds tabs, removes the welcome tab and focuses the new tab", () => {
+    const leaf = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    expect(leaf.type).toBe("leaf");
+    if (leaf.type !== "leaf") return;
+    expect(leaf.tabs.map((tab) => tab.kind)).toEqual(["chat"]);
+    expect(leaf.activeKey).toBe(chatTabKey("s1"));
+  });
+
+  it("updates an existing tab instead of adding a duplicate", () => {
+    const root = addTab(addTab(createLeaf("pane-1"), "pane-1", file("/repo/a.ts")), "pane-1", {
+      ...file("/repo/a.ts", false),
+      mode: "diff",
+      line: 12,
+    });
+    if (root.type !== "leaf") throw new Error("expected leaf");
+    expect(root.tabs).toHaveLength(1);
+    expect(root.tabs[0]).toMatchObject({ mode: "diff", line: 12, preview: false });
+  });
+
+  it("replaces a preview tab in the same pane", () => {
+    const root = addTab(
+      addTab(createLeaf("pane-1"), "pane-1", file("/repo/a.ts", true)),
+      "pane-1",
+      file("/repo/b.ts", true),
+    );
+    if (root.type !== "leaf") throw new Error("expected leaf");
+    expect(root.tabs.map((tab) => tab.kind === "file" && tab.path)).toEqual(["/repo/b.ts"]);
+  });
+
+  it("keeps pinned tabs and replaces only the preview slot", () => {
+    const root = addTab(
+      addTab(
+        addTab(createLeaf("pane-1"), "pane-1", file("/repo/pinned.ts")),
+        "pane-1",
+        file("/repo/a.ts", true),
+      ),
+      "pane-1",
+      file("/repo/b.ts", true),
+    );
+    if (root.type !== "leaf") throw new Error("expected leaf");
+    expect(root.tabs.map((tab) => tab.kind === "file" && tab.path)).toEqual([
+      "/repo/pinned.ts",
+      "/repo/b.ts",
+    ]);
+  });
+
+  it("focuses an existing tab across panes", () => {
+    const root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    const split = splitLeaf(root, "pane-1", "horizontal", "pane-2").root;
+    const withFile = addTab(split, "pane-2", file("/repo/a.ts"));
+    const focused = focusTab(withFile, chatTabKey("s1"));
+    expect(focused?.activePaneId).toBe("pane-1");
+  });
+
+  it("collapses an empty pane into its sibling", () => {
+    const root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    const split = splitLeaf(root, "pane-1", "vertical", "pane-2").root;
+    const withFile = addTab(split, "pane-2", file("/repo/a.ts"));
+    const next = removeTab(withFile, "pane-2", fileTabKey("/repo/a.ts"));
+    expect(next.type).toBe("leaf");
+    if (next.type !== "leaf") return;
+    expect(next.id).toBe("pane-1");
+  });
+
+  it("moves a tab between panes and collapses the empty source", () => {
+    const root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    const split = splitLeaf(root, "pane-1", "horizontal", "pane-2").root;
+    const next = moveTab(split, "pane-1", chatTabKey("s1"), "pane-2");
+    const leaves = collectLeaves(next);
+    expect(leaves).toHaveLength(1);
+    expect(leaves[0]?.id).toBe("pane-2");
+    expect(leaves[0]?.tabs[0]?.kind).toBe("chat");
+  });
+
+  it("reorders a tab inside one pane", () => {
+    const root = addTab(
+      addTab(addTab(createLeaf("pane-1"), "pane-1", chat("s1")), "pane-1", terminal("t1")),
+      "pane-1",
+      file("/repo/a.ts"),
+    );
+    const next = moveTab(root, "pane-1", chatTabKey("s1"), "pane-1", 2);
+    if (next.type !== "leaf") throw new Error("expected leaf");
+    expect(next.tabs.map((tab) => tab.key)).toEqual([
+      terminalTabKey("t1"),
+      fileTabKey("/repo/a.ts"),
+      chatTabKey("s1"),
+    ]);
+  });
+
+  it("splits with a tab and leaves an empty source as welcome", () => {
+    const root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
+    const result = splitLeaf(root, "pane-1", "horizontal", "pane-2", chatTabKey("s1"));
+    const leaves = collectLeaves(result.root);
+    expect(leaves.find((leaf) => leaf.id === "pane-1")?.tabs[0]?.kind).toBe("welcome");
+    expect(leaves.find((leaf) => leaf.id === "pane-2")?.tabs[0]?.kind).toBe("chat");
+    expect(result.activePaneId).toBe("pane-2");
+  });
+
+  it("keeps only one tab per key", () => {
+    const root = addTab(addTab(createLeaf("pane-1"), "pane-1", chat("s1")), "pane-1", chat("s1"));
+    if (root.type !== "leaf") throw new Error("expected leaf");
+    expect(root.tabs).toHaveLength(1);
+    expect(findTab(root, chatTabKey("s1"))?.tab.kind).toBe("chat");
+  });
+
+  it("clamps split ratios", () => {
+    expect(clampRatio(0)).toBe(5);
+    expect(clampRatio(100)).toBe(95);
+    expect(clampRatio(Number.NaN)).toBe(50);
+    expect(clampRatio(42)).toBe(42);
+  });
+});
