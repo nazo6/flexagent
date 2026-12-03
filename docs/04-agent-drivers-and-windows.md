@@ -156,7 +156,7 @@ Tier 3 (`impl AgentDriver`) を持ち、`opencode` は Tier 3
    - レジストリは **実行時カタログには含めない**。Web UI の
      「Import from registry」で custom 定義を生成するためのテンプレートとして
      だけ使う。
-   - `GET /api/v1/agents` は `agents`（builtin + custom）と `registry`
+   - `GET /api/v1/nodes/:node_id/agents` は `agents`（builtin + custom）と `registry`
      （import 候補）を返す。レジストリの取得に失敗、または5秒でタイムアウト
      しても `agents` は返す。
 2. **起動解決の優先順位 (ローカル優先)**:

@@ -42,7 +42,8 @@
     `agent_settings` / `custom_agents` / `project_path_links` は `node.db`、
     `hub_settings` / `provisioners` は `hub.db`)。ノード ⇔ ハブ間で設定を
     同期・マージしない。
-  - `node.toml` / `hub.toml` は待受アドレス・許可リスト・ログ・セキュリティ境界のみを扱う。
+  - `node.toml` / `hub.toml` は待受アドレス・ログ・セキュリティ境界（ハブの
+    `allowed_hosts` / `allowed_origins` 等）のみを扱う。
   - 設定・データ・実行時状態・ログ・キャッシュは OS 標準ルート
     (`dirs`) 配下に置き、`node` / `hub` のロール別に分ける
     (詳細は [`docs/05-cli-and-config.md`](docs/05-cli-and-config.md) §2.1)。
@@ -57,8 +58,8 @@
   - ハブの全 HTTP/WS エンドポイントでトークン認証 (`Bearer` または
     `HttpOnly; SameSite=Strict` Cookie)、`Host` ヘッダ検証 (DNS
     Rebinding対策)、WS `Origin` ヘッダ検証 (CSWSH対策) を強制する。
-    例外は `GET /api/v1/meta` / `GET /healthz` / `GET /readyz` のみ。
-  - ノードの制御 API は loopback バインド + `Host` 検証 + `Bearer` 認証
+    例外は `GET /healthz` / `GET /readyz` のみ。
+  - ノードの制御 API は loopback バインド + loopback `Host` 検証 + `Bearer` 認証
     (`Origin` と Cookie は不要)。認証免除は `GET /healthz` / `GET /readyz` のみ。
 
 ## 2. ワークスペース・技術スタック
@@ -68,15 +69,16 @@
     `ui/src/lib/generated/bindings.ts` へTS型を自動生成)
   - `fxg-db`: SQLite (`sqlx`, WAL, FTS5 `tokenize='trigram'`) による `hub.db`
     / `node.db` 管理
-  - `fxg-pty`: ConPTY / Unix PTY (`portable-pty`)、Windows Job Object 管理
+  - `fxg-pty`: ConPTY / Unix PTY (`portable-pty`)、Windows Job Object 管理、PTY 中継チャネル型
+  - `fxg-runtime`: ハブ / ノード / CLI 共通ランタイム基盤 (listen addr 解決・Host/Origin 検証・認証トークン・診断カウンタ・ログ解決・shutdown)
   - `fxg-agent`: `AgentDriver` トレイト、`AcpDriver`（`agent-client-protocol`）、
     `OpenCodeNativeDriver` (Tier 3, OpenCode v2 HTTP/SSE)、`AgentCatalog` /
     `AgentExtension`（`acp::extensions`）、ACP Registry（custom 定義の import
     用）、ローカル PATH 実行
-  - `fxg-node`: ノード (ループバック HTTP/WS、Outbox 同期、Git
+  - `fxg-node`: ノード (ループバック HTTP 制御 API、Outbox 同期、Git
     Worktree 管理、ACP ネイティブ Fork/Resume)
-  - `fxg-hub`: ハブ (Axum、Node Hub、VAPID Web Push、Stdio
-    Provisioner、監査ログ)
+  - `fxg-hub`: ハブ (Axum Client REST/WS/PTY WS・静的UI配信・Node Hub・VAPID Web Push・Stdio
+    Provisioner・監査ログ)
   - `fxg-cli`: `fxg` バイナリエントリポイント (セッション開始時に Web UI
     をブラウザで自動オープン)
 - **Frontend (`ui/`)**:

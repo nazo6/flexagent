@@ -227,11 +227,10 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 ノードは loopback の制御 API だけを待ち受けます（[§4](#4-cli--node-制御-api)）。
 
 - `Authorization: Bearer <auth_token>` または
-  `Cookie: fxg_session_<role>=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`。
-  Cookie 名はロール別 (`fxg_session_node` / `fxg_session_hub`) で、サーバー側に
-  セッションの有効期限はない（トークンを再生成するまで有効）。ブラウザ側の
+  `Cookie: fxg_session_hub=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`。
+  サーバー側にセッションの有効期限はなく、トークンを再生成するまで有効。ブラウザ側の
   セッション Cookie ではなく `Max-Age` 付きで永続化する。
-- 認証不要: `GET /api/v1/meta`、`GET /healthz`、`GET /readyz`。
+- 認証不要: `GET /healthz`、`GET /readyz`。
 - `Host` ヘッダ検証（DNS Rebinding 対策）と、WebSocket の `Origin` 検証
   （CSWSH 対策）。
 - 監査ログは、セッション起動、承認 / 質問の解決、kill switch、ノード停止、
@@ -242,21 +241,20 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 ### 3.1 REST API
 
 以下はリソースごとの概要です。パス・リクエスト / レスポンス型の正は
-`crates/fxg-api/src/` と `crates/fxg-protocol/src/client_api.rs` です。
+`crates/fxg-hub/src/api/` と `crates/fxg-protocol/src/client_api.rs` です。
 
 #### システム / 認証
 
-| Method / Path                        | 内容                                                                                                                                                                         |
-| :----------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/meta`                   | 認証不要。`role`（現在は常に `hub`）を返す。                                                                                                                                 |
-| `GET /api/v1/system/info`            | `role` / `version` / `vapid_public_key` / `node_id` / `unsynced_event_count`（ハブでは `null`） / `hub_link`（ハブでは `null`） / `last_synced_at` / `latest_event_cursor`。 |
-| `GET /healthz` / `GET /readyz`       | 認証不要の liveness / readiness。                                                                                                                                            |
-| `GET /api/v1/diagnostics`            | エージェント stderr、ログパス、コンポーネントヘルス、配信カウンタ。                                                                                                          |
-| `POST /api/v1/auth/login` / `logout` | トークン入力と Cookie 発行 / 失効。                                                                                                                                          |
-| `POST /api/v1/auth/rotate-token`     | クライアント認証トークンを再生成。                                                                                                                                           |
-| `GET/PATCH /api/v1/hub/settings`     | ハブ設定（VAPID subject）。                                                                                                                                                  |
-| `POST /api/v1/system/kill-switch`    | `{ reason }`。全ノードへ `KillAllSessions` を配信し、`{ notified_nodes }` を返す。                                                                                           |
-| `POST /api/v1/system/shutdown`       | ハブの graceful shutdown。ノードは制御 API の `POST /api/v1/control/shutdown` を使う。                                                                                       |
+| Method / Path                        | 内容                                                                                   |
+| :----------------------------------- | :------------------------------------------------------------------------------------- |
+| `GET /api/v1/system/info`            | `version` / `vapid_public_key` / `latest_event_cursor`。                               |
+| `GET /healthz` / `GET /readyz`       | 認証不要の liveness / readiness。                                                      |
+| `GET /api/v1/diagnostics`            | エージェント stderr、ログパス、コンポーネントヘルス、配信カウンタ。                    |
+| `POST /api/v1/auth/login` / `logout` | トークン入力と Cookie 発行 / 失効。                                                    |
+| `POST /api/v1/auth/rotate-token`     | クライアント認証トークンを再生成。                                                     |
+| `GET/PATCH /api/v1/hub/settings`     | ハブ設定（VAPID subject）。                                                            |
+| `POST /api/v1/system/kill-switch`    | `{ reason }`。全ノードへ `KillAllSessions` を配信し、`{ notified_nodes }` を返す。     |
+| `POST /api/v1/system/shutdown`       | ハブの graceful shutdown。ノードは制御 API の `POST /api/v1/control/shutdown` を使う。 |
 
 #### プロジェクト / Worktree / ノード
 
@@ -304,8 +302,7 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 
 | Method / Path                                                  | 内容                                               |
 | :------------------------------------------------------------- | :------------------------------------------------- |
-| `GET /api/v1/agents`                                           | ローカルノード専用。`{ agents, registry }`。       |
-| `GET /api/v1/nodes/:node_id/agents`                            | 指定ノードのカタログ。ハブではこちらを使う。       |
+| `GET /api/v1/nodes/:node_id/agents`                            | 指定ノードのカタログと Registry。                  |
 | `POST /api/v1/nodes/:node_id/agents/refresh`                   | Registry キャッシュを更新。                        |
 | `POST /api/v1/nodes/:node_id/agents/:agent_id/probe`           | 一時 ACP セッションで能力を取得。                  |
 | `GET /api/v1/nodes/:node_id/agents/:agent_id/auth-methods`     | エージェントが広告する認証方法を取得。             |
@@ -482,8 +479,8 @@ Push）は存在しません。クライアント面はハブのみです（設�
 | `DELETE /api/v1/control/pairing` | `?expected_revision=N`。outbox は保持したまま解除する。                         |
 | `POST /api/v1/control/shutdown`  | graceful shutdown（`fxg node stop`）。                                          |
 
-- 待受は loopback のみ。`Host` ヘッダを loopback と `[node] allowed_hosts` に
-  対して検証し、`Authorization: Bearer <node.auth_token>` を要求します。
+- 待受は loopback のみ。`Host` ヘッダを loopback に対して検証し、
+  `Authorization: Bearer <node.auth_token>` を要求します。
   Cookie と `Origin` 検証は不要（ブラウザは接続しない）。
 - 接続先: `<state>/node/node.addr`（既定 `127.0.0.1:7860`）。7860 が
   使用中で明示指定がない場合は ephemeral port にフォールバックし、実際の

@@ -519,8 +519,8 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
     `healthz` / `readyz` / `control/info` / `control/pairing` /
     `control/shutdown` の 5 ルートのみで、製品 API・Web UI・PTY WS は持ちません。
   - 製品面のリクエストはすべてハブが中継します。ノードへ直接ブラウザを
-    接続する経路はないため、`node.toml` に `allowed_origins` はありません
-    （`allowed_hosts` は制御 API の `Host` 検証に使います）。
+    接続する経路はないため、`node.toml` に `allowed_hosts` / `allowed_origins`
+    はありません。
 
 ### 7.2 ブラウザ固有の攻撃防止（Localhost保護）
 
@@ -531,14 +531,14 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
 1. **Host ヘッダ検証 (DNS Rebinding 対策)**:
    - リクエストの `Host` ヘッダを検査し、実際に bind したループバック
      アドレス（既定は `localhost:7860` / `127.0.0.1:7860`、フォールバック時は
-     動的ポート）、または明示的に設定された `allowed_hosts`
-     （ハブは `hub.toml`、ノードは `node.toml`）以外は `403 Forbidden`
-     で即座に拒否します。
+     動的ポート）、またはハブに明示設定された `allowed_hosts`（`hub.toml`）
+     以外は `403 Forbidden` で即座に拒否します。ノードの制御 API は
+     loopback のみを許可します。
 2. **Origin ヘッダ検証 (Cross-Site WebSocket Hijacking 対策)**:
-   - WebSocketハンドシェイク（`/api/v1/client/ws`, `/api/v1/pty/ws`）時に
+   - ハブの WebSocket ハンドシェイク（`/api/v1/client/ws`, `/api/v1/pty/ws`）時に
      `Origin` ヘッダを検証し、許可されていない外部ドメイン（例:
      `http://evil.com`）からの接続を拒否します。許可するのは同一オリジンと
-     `allowed_origins`（ハブは `hub.toml`、ノードは `node.toml`）だけです。
+     `allowed_origins`（`hub.toml`）だけです。
      `Origin` を持たない非ブラウザクライアントは許可します。
 
 ### 7.3 認証トークンモデルとCookie注入
@@ -552,20 +552,16 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
      `http://<hub のアドレス>/?token=<AUTH_TOKEN>` をブラウザで開きます。
      ノードの Web UI は存在しません。
    - Web UI は URL のトークンで `POST /api/v1/auth/login` を呼び、サーバーは
-     トークンを検証後、`Set-Cookie: fxg_session_<role>=<TOKEN>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`
-     を発行します。Cookie 名は `fxg_session_hub`（ロール別に分ける必要は
-     なくなったが、既存の Cookie を無効化しないため名前は維持する）。
+     トークンを検証後、`Set-Cookie: fxg_session_hub=<TOKEN>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<30日>`
+     を発行します。Cookie 名は `fxg_session_hub`（以前のロール別運用との後方互換のため名前を維持）。
      以降のリクエストはCookieまたは
      `Authorization: Bearer <AUTH_TOKEN>`
      ヘッダでのみ受け付け、未認証アクセスはローカルであっても `401 Unauthorized`
      で遮断します。
-   - 認証不要のエンドポイントは、ハブの `GET /api/v1/meta` と
-     `GET /healthz` / `GET /readyz` です (Host / Origin 検証は適用)。
-     ノードの制御 API は `GET /healthz` / `GET /readyz` のみ認証免除で、
-     それ以外は loopback + Bearer トークンを要求します。
-     Web UI は
-     接続先種別の判定を `GET /api/v1/meta` のみで行い（ホスト名等からの推測はしない）、
-     トークン入力ダイアログをハブ / ローカルノードで正しく表示します。
+   - 認証不要のエンドポイントはハブ・ノード共通で
+     `GET /healthz` / `GET /readyz` のみです (Host / Origin 検証は適用)。
+     ノードの制御 API は `GET /healthz` / `GET /readyz` 以外は
+     loopback + Bearer トークンを要求します。
 3. **Node ⇔ Hub 間のペアリング認証（ノード個別トークン）**:
    - 常駐ノードがハブのWebSocketへ接続する際、`Authorization: Bearer <NODE_TOKEN>`
      で認証します。

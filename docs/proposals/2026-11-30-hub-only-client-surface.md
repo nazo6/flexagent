@@ -2,9 +2,9 @@
 
 - **日付**: 2026-11-30
 - **状態**: Implemented（Phase 2〜5 完了。`PROTOCOL_VERSION` は 3）
-- **対象パッケージ**: `fxg-protocol`, `fxg-api`, `fxg-node`, `fxg-hub`, `fxg-cli`, `ui`
+- **対象パッケージ**: `fxg-protocol`, `fxg-runtime`, `fxg-pty`, `fxg-node`, `fxg-hub`, `fxg-cli`, `ui`（`fxg-api` は `fxg-hub` へ統合・削除）
 - **対象スクリプト / 設定**: `mise run types`, `mise run fmt`, `mise run lint:errors`,
-  `crates/fxg-node/src/daemon/{http,api,ops}.rs`,
+  `crates/fxg-node/src/daemon/control.rs`,
   `crates/fxg-cli/src/{client.rs,commands/}`, `docs/01`, `docs/02`, `docs/03`, `docs/04`, `docs/05`, `docs/07`
 
 ---
@@ -123,20 +123,22 @@ PTY すらハブがリレー済みである。つまりノードのクライア�
 
 そこで、**製品 API は全削除し、プロセス管理だけを残す**。
 
-| ルート                                               | 用途                                                 |
-| :--------------------------------------------------- | :--------------------------------------------------- |
-| `GET /healthz`                                       | 起動確認（認証免除）                                 |
-| `GET /readyz`                                        | 準備完了確認（認証免除）                             |
-| `GET /api/v1/system/info`                            | バージョン・ペアリング状態・未同期件数・最終同期時刻 |
-| `POST /api/v1/system/shutdown`                       | graceful stop（既存の `fxg_api::shutdown` を利用）   |
-| `PUT` / `DELETE /api/v1/nodes/{id}/settings/pairing` | ペアリングの設定・解除（即時反映）                   |
+| ルート                                   | 用途                                                 |
+| :--------------------------------------- | :--------------------------------------------------- |
+| `GET /healthz`                           | 起動確認（認証免除）                                 |
+| `GET /readyz`                            | 準備完了確認（認証免除）                             |
+| `GET /api/v1/control/info`               | バージョン・ペアリング状態・未同期件数・最終同期時刻 |
+| `GET/PUT/DELETE /api/v1/control/pairing` | ペアリングの参照・設定・解除（即時反映）             |
+| `POST /api/v1/control/shutdown`          | graceful stop（`fxg_runtime::shutdown` を利用）      |
 
 - 待受は loopback のみ。Bearer 認証（`<data>/node/auth_token`）と
-  `Host` 検証は維持する。`Origin` 検証と Cookie は不要になる。
-- 実装は現在の `client_router` を流用せず、**制御専用の小さなルータ**を
-  `fxg-node` 側に持つ（`fxg-api` の製品ハンドラ群への依存を切るため）。
+  loopback 限定の `Host` 検証のみを強制する。`Origin` 検証と Cookie は不要。
+- 実装は `fxg-api`（`ClientApiBackend`）自体を撤去してハブ側 (`fxg-hub/src/api/`)
+  へ統合し、ノード側には**制御専用の小さなルータ** (`daemon/control.rs`) を持つ。
+  共通の addr / auth / host / counters / logs / shutdown は `fxg-runtime`、
+  PTY 中継チャネル型は `fxg-pty::channel` に切り出す。
 - `node.addr` と `--listen` / `node.toml` の `listen_addr` はこの制御 API 用として残す。
-  `allowed_hosts` は残し、`allowed_origins` は削除する。
+  ノード側の `allowed_hosts` / `allowed_origins` はともに削除する。
 
 ---
 
@@ -157,12 +159,17 @@ PTY すらハブがリレー済みである。つまりノードのクライア�
 
 特に最後の行が効く。`daemon/mod.rs` の forwarder は
 「イベントバス → ローカル Client WS」と「Web Push 送出」を兼ねており、
-ローカル WS を消すと**ノードの `fxg-api` 依存が `addr` / `shutdown` ヘルパだけ**になる。
+ローカル WS と `fxg-api` 自体を整理すると、**ノードは `fxg-hub` / HTTP Client API
+に一切依存せず、`fxg-runtime`（addr / shutdown / counters / auth / host / logs）と
+`fxg-pty::channel` だけを使う**構成になる。
 
-削除に伴い、以下も不要になる。
+削除に伴い、以下も不要・撤去となる。
 
-- ノード側の `ConnectionRole` 分岐、`HubLinkStatus` の UI 表示、
-  「未同期バッジ」（スタンドアロン抑止のための分岐ごと消える）
+- `ConnectionRole`、`GET /api/v1/meta`、`GET /api/v1/agents`、
+  `SystemInfoResponse` のノード専用フィールド、`ServerWsMessage::SystemStatus`
+- `ClientApiBackend` トレイトおよび `crates/fxg-api/` クレート（`crates/fxg-hub/src/api/` へ直接統合）
+- UI 側の `local_node` 分岐、`ConnectionStore.targets`（接続先切替ダイアログ）、
+  「ハブ接続状態 / 未同期バッジ」、スタンドアロン抑止分岐
 - ノード側 `VAPID`（`<data>/node/vapid.json`）と `node_settings.vapid_subject`
 - `fxg node access-token`（CLI は `<data>/node/auth_token` を直接読めるため、
   トークンローテーションの口が不要になる）
@@ -244,18 +251,18 @@ Phase 1 の実装対象は DB・プロトコル・ハブ API・UI に絞られ�
 ノードの製品 API が残っている間に整理メタデータの実装を進めると、
 「ノードからも書けるのでは」という経路が再び生まれるため。
 
-### Phase 2: ノードの製品 API 削除
+### Phase 2: ノードの製品 API 削除とハブ一本化整理
 
-1. 制御 API ルータを実装（§4 の 5 ルート）
+1. 制御 API ルータを実装（§4 の 5 ルート: `/healthz`, `/readyz`, `/api/v1/control/{info,pairing,shutdown}`）
 2. `daemon/http.rs` / `daemon/api.rs` / `daemon/ops.rs` の製品面を削除
 3. `client_events` forwarder とノード側 Web Push 送出を削除
-4. `fxg-node` の `fxg-api` 依存を `addr` / `shutdown` に縮小
-5. `node.toml` の `allowed_origins` と `node_settings.vapid_subject` を削除
+4. `crates/fxg-api/` を `fxg-hub` へ統合し、`ClientApiBackend`・`ConnectionRole`・`GET /api/v1/meta`・`GET /api/v1/agents`・`ServerWsMessage::SystemStatus` を削除。共通ランタイム基盤を `fxg-runtime`、PTY 中継型を `fxg-pty::channel` へ分離
+5. `node.toml` の `allowed_hosts` / `allowed_origins` と `node_settings.vapid_subject` を削除
 
 ### Phase 3: 穴埋め（Phase 2 と同一リリース）
 
-1. エージェントログイン（device code / URL）の表示をハブのイベント中継に載せる
-2. `fxg node status` の情報源を制御 API の `system/info` に切り替える
+1. ~~エージェントログイン（device code / URL）の表示をハブのイベント中継に載せる~~（別対応へ切り出し・本ブランチ対象外。`terminal` 方式は `fxg agents login` を維持、`agent` 方式は既存 RPC 応答を利用）
+2. `fxg node status` の情報源を制御 API の `control/info` に切り替える
 3. `fxg hub start` がトークン付き URL を表示する（既存の `local_web_url` を流用）
 4. `fxg node pair` / `unpair` / `stop` を制御 API へ接続し直す
 

@@ -101,9 +101,8 @@ fxg を日常使いのノード／ハブとして動かしながら、同じマ�
 | サービス登録 | する                                           | しない                                       |
 
 開発環境と運用環境はホスト名（`localhost` と `127.0.0.1`）が違うため、
-Cookie (`fxg_session_<role>`)・`localStorage`・PWA の Service Worker は
-運用側と混ざりません。Cookie はポートを区別しない点に注意
-（同一ホストでは hub と node の Cookie 名がロール別に分かれている）。
+Cookie (`fxg_session_hub`)・`localStorage`・PWA の Service Worker は
+運用側と混ざりません。Cookie はポートを区別しない点に注意してください。
 
 ### 5.3 使い方
 
