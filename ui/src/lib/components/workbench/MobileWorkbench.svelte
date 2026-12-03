@@ -34,6 +34,8 @@
   let panelSheet = $state<WorkbenchSidebarPanelId | null>(null);
   let tabSheetKey = $state<string | null>(null);
   let dismissedKey = $state<string | null>(null);
+  let lastActiveTabKey: string | null = null;
+  let lastOpenVersion = 0;
 
   const sheetTab = $derived(
     tabSheetKey === null || root === null ? null : (findTab(root, tabSheetKey)?.tab ?? null),
@@ -51,6 +53,13 @@
   // a temporary full-screen sheet. The saved pane tree is untouched.
   $effect(() => {
     const tab = activeTab;
+    const version = workbench.tabOpenVersion;
+    const key = tab?.key ?? null;
+    // Only a new active tab (or an explicit open of the same resource) projects
+    // a sheet. Switching sheet panels must not bounce back to the tab.
+    if (key === lastActiveTabKey && version === lastOpenVersion) return;
+    lastActiveTabKey = key;
+    lastOpenVersion = version;
     if (tab === null || tab.kind === "chat") {
       if (tabSheetKey !== null) tabSheetKey = null;
       return;

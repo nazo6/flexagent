@@ -435,6 +435,8 @@ export class WorkbenchStore {
   workspaces = $state<Record<string, WorkspaceWorkbench>>({});
   currentKey = $state<string | null>(null);
   context = $state<WorkbenchContext | null>(null);
+  /** Increments whenever a tab is opened or re-focused (mobile sheet hint). */
+  tabOpenVersion = $state(0);
 
   private storage: WorkbenchStorage | null;
 
@@ -806,6 +808,7 @@ export class WorkbenchStore {
   private openTab(tab: WorkbenchTab, options: OpenTabOptions): void {
     const workspace = this.workspace;
     if (workspace === null) return;
+    this.tabOpenVersion += 1;
 
     const existing = findTab(workspace.root, tab.key);
     if (existing !== null) {
