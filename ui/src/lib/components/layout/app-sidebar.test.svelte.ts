@@ -245,6 +245,35 @@ describe("AppSidebar views", () => {
     }
   });
 
+  it("shows a zero-session worktree from bindings and opens its workspace", () => {
+    localStorage.clear();
+    localStorage.setItem(
+      "fxg:sidebar_view",
+      JSON.stringify({ mode: "worktree", nestForks: false }),
+    );
+    const worktreeProject = project("empty-wt", false);
+    worktreeProject.bindings = [
+      {
+        node_id: "node-1",
+        local_path: "/repo-wt-empty",
+        is_worktree: true,
+        path_exists: true,
+        git_branch: "feat/empty",
+        last_used_at: 0,
+      },
+    ];
+    const target = seed([worktreeProject], []);
+    const { component, text } = render(target);
+    try {
+      expect(text).toContain("feat/empty");
+      expect(text).toContain("Start a session");
+      const link = target.querySelector<HTMLAnchorElement>('a[href^="/workspaces/node-1/"]');
+      expect(link).not.toBeNull();
+    } finally {
+      unmount(component);
+    }
+  });
+
   it("indents a forked session under its parent when nesting is on", () => {
     localStorage.clear();
     localStorage.setItem("fxg:sidebar_view", JSON.stringify({ mode: "project", nestForks: true }));
