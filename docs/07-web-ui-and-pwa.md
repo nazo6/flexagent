@@ -55,32 +55,42 @@ PC ブラウザと PWA を単一 SPA で提供するため、レイアウトの�
 
 ### 3.1 URL ルーティング契約
 
-| パス                               | 用途                                                                                                                                                     |
-| :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                                | セッション作成ランチャー。起動パラメータを読んで `/projects` へ `replaceState` し、必要なら New session ダイアログを開く（単独画面は持たない）           |
-| `/projects`                        | 論理プロジェクト & 各ノードの Git Worktree 一覧・作成・削除                                                                                              |
-| `/external`                        | エージェント側の既存セッション一覧と取り込み                                                                                                             |
-| `/search`                          | FTS5 全文検索（3 文字以上または LIKE フォールバック、`?seq=` で該当イベントへ）                                                                          |
-| `/sessions/[id]`                   | 互換入口。対象 Workspace の `/workspaces/...?session=...` へ `replaceState` でリダイレクトする（通知・検索・Fork 元リンク用）                            |
-| `/workspaces/[node_id]/[path_key]` | 正規の Workspace ワークベンチ。`?session=` で対象 chat タブ、`?seq=` で該当イベントを開く（保存済みのペイン構成を復元。復元だけでは URL を書き換えない） |
-| `/settings/hub/[tab]`              | Hub スコープ設定（`general`, `process`, `tokens`, `provisioners`, `audit`）                                                                              |
-| `/settings/nodes/[node_id]/[tab]`  | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`）                                                                                  |
-| `/settings/browser/[tab]`          | Browser スコープ設定（`appearance`, `notifications`）                                                                                                    |
+| パス                                                      | 用途                                                                                                                                                     |
+| :-------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                                       | セッション作成ランチャー。起動パラメータを読んで `/projects` へ `replaceState` し、必要なら New session ダイアログを開く（単独画面は持たない）           |
+| `/projects`                                               | 論理プロジェクト & 各ノードの Git Worktree 一覧・作成・削除。各カードから Project Home へ                                                                |
+| `/projects/[project_key]`                                 | Project Home。マシン × Workstream のマトリクス、横断セッション、Needs attention                                                                          |
+| `/external`                                               | エージェント側の既存セッション一覧と取り込み                                                                                                             |
+| `/search`                                                 | FTS5 全文検索（3 文字以上または LIKE フォールバック、`?seq=` で該当イベントへ）                                                                          |
+| `/projects/[project_key]/workspaces/[node_id]/[path_key]` | 正規の Workspace ワークベンチ。`?session=` で対象 chat タブ、`?seq=` で該当イベントを開く（保存済みのペイン構成を復元。復元だけでは URL を書き換えない） |
+
+`project_key` と `path_key` は Base64url の 1 セグメント、`node_id` は `encodeURIComponent` で表現する。Project の同一性変更で URL の project セグメントが古くなった場合は、Workspace を `(node_id, local_path)` で解決し、現在の Project URL へ `replaceState` する。旧 `/sessions/[id]` と `/workspaces/...` は互換リダイレクトなしで撤去している。
+| `/settings/hub/[tab]` | Hub スコープ設定（`general`, `process`, `tokens`, `provisioners`, `audit`） |
+| `/settings/nodes/[node_id]/[tab]` | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`） |
+| `/settings/browser/[tab]` | Browser スコープ設定（`appearance`, `notifications`） |
 
 Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`, `/settings/nodes/[node_id]`, `/settings/browser`）のみデフォルト先へ `replace: true` で補完リダイレクトし、タブ・スコープ切替は通常のブラウザ履歴に積む。利用不可なスコープやオフラインノードは画面内に案内を表示する。
 
 ### 3.2 主要画面仕様
 
 1. **サイドバー（プロジェクト横断セッション一覧 & 注意喚起）**:
-   - ワークスペースを開いている間は、上部に現在の Project / Branch / Node を表示する **スイッチャー** を置き、他プロジェクトの running / 要対応件数バッジを併記する。クリックでプロジェクト一覧を開き、複数マシンや複数 Worktree を持つプロジェクトは必要に応じて展開して特定の `branch + node` 行を直接選べる。ローカル専用プロジェクトは `Local` バッジで区別し、Git remote 由来のプロジェクトだけをマシン横断でまとめる。
-   - スイッチャーの下に **Sessions / Files / Changes / Code Search** のパネル切替を置く。Sessions は **現在の論理プロジェクト配下のセッション（複数マシン・Worktree 横断）** を表示し（他マシン・複数パスに跨ぐ場合は行にノード名・ブランチ名を併記）、`Active` / `Archived` / `All`、Node / Agent / Status フィルタ、Fork 親子ネスト（既定 OFF、`localStorage["fxg:sidebar_nest_forks"]`）、プロジェクト単位の「Load older sessions」を持つ。旧 View の Project / Worktree / Time 切替とサーバー側の横断検索は持たない（横断検索は `/search`）。
-   - ワークスペースを開いていない画面（`/projects`, `/search`, `/settings` 等）では上部のスイッチャーを出さず、同じプロジェクト一覧（複数ワークスペース時は展開可能）を overview としてサイドバー本体に直接表示する。
+   - ワークスペースを開いている間は、上部に現在の Project / Branch / Node を表示する **スイッチャー** を置き、他プロジェクトの running / 要対応件数バッジを併記する。クリックでプロジェクト一覧を開く。Project 見出しは Project Home へ、展開した `branch + node` 行は Workspace へ遷移する。複数マシンや複数 Worktree を持つプロジェクトは必要に応じて展開できる。ローカル専用プロジェクトは `Local` バッジで区別し、Git remote 由来のプロジェクトだけをマシン横断でまとめる。
+   - スイッチャーの下に **Sessions / Files / Changes / Code Search** のパネル切替を置く。Sessions は **現在の論理プロジェクト配下のセッション（複数マシン・Worktree 横断）** を表示し（他マシン・複数パスに跨ぐ場合は行にノード名・ブランチ名を併記）、`Active` / `Archived` / `All`、Node / Agent / Status フィルタ、Fork 親子ネスト（既定 OFF、`localStorage["fxg:sidebar_nest_forks"]`）、プロジェクト単位の「Load older sessions」を持つ。ワークスペースを開いている間も、他プロジェクトはサイドバー下部の **Other projects** に running / 要対応バッジ付きで表示し、Project 見出しから Project Home へ移動できる。旧 View の Project / Worktree / Time 切替とサーバー側の横断検索は持たない（横断検索は `/search`）。
+   - ワークスペースを開いていない画面（`/projects`, `/projects/[project_key]`, `/search`, `/settings` 等）では上部のスイッチャーを出さず、同じプロジェクト一覧（複数ワークスペース時は展開可能）を overview としてサイドバー本体に直接表示する。Project Home では対象 Project を既定で展開する。
    - グローバル導線（Projects / External / Session search / Settings）はサイドバー下部の **More** メニューに集約する。Problems と接続先はその下に置く。
    - 承認 Inbox は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、Sessions パネルの Needs attention フィルタとプロジェクト行の集計で示す。`waiting_permission` / `waiting_input` はアーカイブ済みでも残し、`error` は端末ローカルの既読状態で「未確認」の間だけ対象とする（セッションを開くか Dismiss で解除）。`running` は signal 色で示し、`idle` と区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
    - 未読・既読は端末ローカル（`localStorage`）の状態で、ノード / ハブへは同期しない。ノードのオンライン状態は通常行では緑ドットを出さず、ノード停止・切断など利用できない場合のみ表示する。承認・質問への回答は該当セッションのチャット内インラインカードで行う。
    - セッション一覧は `GET /api/v1/sessions` のカーソルページングを使い、現在のプロジェクトの「Load older sessions」で古いページを追記する。現在のプロジェクト内の検索・Node / Agent / Status フィルタはローカル絞り込みで、グローバル横断検索は `/search` が担う。複数ワークスペースを持つプロジェクトの展開状態は端末ローカルの `localStorage` に保存する（検索中は全展開）。
    - デスクトップでサイドバーを閉じても、左端に全高のレールは残さない。ワークベンチでは最上段左端のタブバーの再表示ボタン（コンパクトなスイッチャー併設）、それ以外の画面ではメイン領域左上に重ねた再表示ボタン（未対応件数バッジ付き）が担い、同時に開閉ボタンが 2 つ表示されることはない。
-2. **セッション詳細（チャット & ワークスペース）**:
+2. **Project Home（`/projects/[project_key]`）**:
+   - Project の全 Workspace を 1 画面で俯瞰する。ヘッダーに Project 名・Git URL・参加ノード数・running / waiting / error・最終活動を出し、New session / Refresh / Manage project を置く。
+   - 本文は **Workstream（branch。不明時はフォルダ）× ノード** のマトリクス。セルは `(node_id, local_path)` の Workspace レプリカで、running / waiting / error / path missing / offline / 最終活動 / セッション数を表示する。セルをクリックすると Workspace を開き、最新セッションがあれば `?session=` を付ける。空セルからはそのノードの New session を開ける。
+   - マトリクスの下に全ノードの横断セッション（最近の更新順、node / branch バッジ付き、Load older sessions）と Needs attention（`waiting_permission` / `waiting_input` / `error`）を並べる。オフラインノードは `last_seen_at` 付きで残し、一時 VM はバッジで区別する。
+   - 同じ branch の複数ノードは 1 つの Workstream 行にまとめるが、セッション・状態・カウントはマージしない。branch 不明時は `(project_id, local_path)` を Workstream として扱う。
+   - モバイル（`< 64rem`）ではマトリクスを Workstream カード + ノード行に転置する。Project Home は閲覧とジャンプに徹し、ペイン分割やファイル編集は行わない。
+   - セッション ID だけを持つ通知・監査ログ・Fork 元リンクは、読み込み済みセッションまたは `GET /api/v1/sessions/:id` から Workspace URL を解決して遷移する。
+
+3. **セッション詳細（チャット & ワークスペース）**:
    - **ヘッダー**: 独立した上部のワークスペースバーは置かず、デスクトップでは最上段のタブバー（左端にサイドバー閉時の再表示・コンパクトスイッチャー、右端にプリセット・コマンドパレット・新規セッション）と左サイドバーのスイッチャー（パスコピー・ノード状態を含む）へ統合する。各 chat ペインはコンパクトなセッションヘッダー（タイトル・実行ステータス・コンテキストピル・利用上限・操作）で構成する。新規セッションは現在のワークスペースを初期値にしたダイアログで開き、`/` は起動パラメータ付きディープリンクの入口として `/projects` に置換する（単独の New session 画面は持たない）。モバイルではチャット表示中に独立した 2 段目のグローバルバーを作らず（チャット外では 1 行のコンパクトバー）、chat ヘッダーの文脈行へ畳む。chat ペインのヘッダーはタイトル、実行ステータス、コンテキストピル（実行ノード・ブランチ）、利用上限アイコンのみ常時表示し、詳細メタデータ（node 接続状態・作業ディレクトリ・agent・mode・権限ポリシー・使用量・ID・Fork 元）は「Session details」ポップオーバーに集約。利用上限は数値を常時出さず、ヘッダー（狭い split ペインではコンテキスト行）にエージェントアイコンだけを置く。アイコンは `AgentSummary.icon`（エージェントカタログ）から取得し、停止中でも消さない。usage が未取得のときはポップオーバーで再開を促す。source（例: `OpenCode Go` / `Antigravity`）・group・window はポップオーバーで示し、アイコンの title / aria-label に `OpenCode Go · 1m 15% left` のような要約を入れる。
    - **チャットタイムライン**:
      - `provisioning` 状態時は「Provisioner Log」カードに `stderr` をリアルタイム表示。
@@ -108,12 +118,12 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
      - **Changes パネル**: `Session`（セッション内の tool diff）/ `Worktree`（`git status`）/ `Branch`（base との累積 diff）の 3 スコープ。行をクリックすると単一ファイルの Diff モードで file タブを開く。複数ファイルをまとめて見る場合は専用の diff タブを開く。Session の編集差分はノードがオフラインでも閲覧できる。`Worktree` スコープでは変更一覧の下の入力欄から、worktree の全変更を `git add -A` で stage して 1 コミットを作成できる（メッセージ必須、部分 stage は対象外）。ヘッダーの Pull / Push から upstream と同期できる。Pull は fetch + `git merge --ff-only` のみで、merge commit の作成や conflict の解消は行わない。Push は force せず、upstream が未設定なら `origin` に初回 push して upstream を設定する。
      - **Terminal タブ**: workspace の統合 Web PTY（§4）。タブごとに独立したシェルを持ち、タブバーの `+` で追加、× / 中クリックで閉じる。同じペイン内の非アクティブのターミナルタブは `hidden` でマウントを維持し、PTY の attach を保つ。タブを閉じたときは `kill` を送る。
      - **モバイル投影**: `< 64rem` では保存済みの分割ツリーを変更せず、アクティブな chat を全画面表示する。Files / Changes / Code Search / Terminal と非チャットタブは全画面シートとして重ね、背景の chat は `inert` にする。シートを閉じてもタブは残し、デスクトップへ戻ると元の分割・タブ位置がそのまま復元される。
-3. **統一コンポーザー**:
+4. **統一コンポーザー**:
    - 新規セッション画面とセッション詳細画面で同一コンポーザーを使用。「文脈行（新規のみ）→ 入力 → セレクタ行（Agent / Mode / Model / その他）→ アクション行（添付 / 自動承認 / その他 / 中断 / 送信）」の順を固定し、未存在項目は非表示にするだけで位置を動かさない。添付チップの一覧と画像添付ボタンは `ComposerAttachments` / `ComposerAttachImageButton` を共有し、2 画面で同じ見た目・削除・再選択の挙動にする。
    - セッション詳細の入力欄は既定 2 行（内容に応じて自動伸長、上限あり）とし、会話タイムラインへ縦スペースを優先配分する。
    - 入力途中のプロンプトは複数の下書きとしてハブの `hub.db` に保存し、そのストアに接続する端末間で共有する。下書きは本文を初めて入力した時点で作成し、空のコンポーザーは保存しない。コンポーザーの Drafts メニューから切替・新規作成・リネーム・削除ができ、本文はデバウンス付きで自動保存する。保存中 / 未保存の状態を表示し、失敗時はその場で再試行できる。選択中の下書きは端末ローカルの `localStorage` に保持し、内容は同期しない。添付はメモリ内に保持し、v1 では内容を同期しない。送信に成功した下書きは破棄する（空の下書きは用意しない）。セッションなし下書きの一覧・切替もこのメニューで行い、専用の一覧画面は持たない。編集が競合した場合はサーバー側の内容を採用し、手元の本文は複製として残す。他端末の更新は Client WS の `DraftChanged` で反映し、編集中の端末は未保存の変更を優先する。
    - 送信時、ネイティブ復元対応エージェントであれば停止済みセッションでも自動再開（Auto Resume on Send）して送信する（非対応時はメニューの Resume から履歴 Replay）。
-4. **Problem center & 接続スイッチャー**:
+5. **Problem center & 接続スイッチャー**:
    - ブラウザで収集したエラー / 警告はサイドバー下部・モバイルヘッダーの件数バッジから開く **Problem center** シートに集約し、レイアウトを押し下げない。
    - 接続先バッジはハブへの接続状態を表示し、緊急停止（Kill Switch）は Hub 設定の Process タブに配置する。
 

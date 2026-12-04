@@ -13,6 +13,12 @@
   - [`docs/proposals/2026-11-14-workspace-dock.md`](./2026-11-14-workspace-dock.md)
   - [`docs/proposals/2026-11-14-terminal-workspace-scope.md`](./2026-11-14-terminal-workspace-scope.md)
 
+> **更新（2026-12-04）**: URL と一覧の主単位は
+> [Project をルートにした画面・URL 構成とマシン横断一覧](./2026-12-04-project-rooted-navigation.md)
+> で改訂した。Workspace 中心のワークベンチ構成は維持し、URL・サイドバー・Project Home の
+> ナビゲーションだけを Project ルートへ移す。本書の `/workspaces/...` / `/sessions/[id]` に
+> 関する記述は、その提案が優先する。
+
 ---
 
 ## 0. 結論（エグゼクティブサマリー）

@@ -1,7 +1,7 @@
 # Project をルートにした画面・URL 構成とマシン横断一覧（Project Home）
 
 - **日付**: 2026-12-04
-- **ステータス**: `Draft`
+- **ステータス**: `Partially Implemented`（Phase 1 完了 / Phase 2・3 未着手）
 - **対象パッケージ**: `ui`, `fxg-hub`, `fxg-protocol`, `fxg-db`（Phase 2 の集計クエリ）
 - **対象スクリプト / 設定**: `mise run fmt` / `mise run check` /
   `mise run types` / `mise run sqlx:prepare`
@@ -13,6 +13,11 @@
   - [`docs/proposals/2026-12-03-ade-workbench-ui.md`](./2026-12-03-ade-workbench-ui.md)
   - [`docs/proposals/2026-11-28-session-management-overhaul.md`](./2026-11-28-session-management-overhaul.md)
   - [`docs/proposals/2026-11-09-settings-consolidation-and-project-identity.md`](./2026-11-09-settings-consolidation-and-project-identity.md)
+
+> **実装状況（2026-12-04）**: Phase 1（Project ルートの URL 階層、Project Home の骨格、
+> project-first サイドバー、旧 `/workspaces` / `/sessions/[id]` の撤去）を実装済み。
+> Phase 2（ハブ集計 API と `ProjectSummary` の拡張）と Phase 3（Workstream の共有
+> グルーピングとレプリカ切替）は未着手。
 
 ---
 
@@ -384,7 +389,7 @@ Project 行のバッジを出せるようにする。未読の完了通知は従
 
 ## 8. 実装フェーズ
 
-### Phase 1: URL 階層と Project Home の骨格（UI 中心）
+### Phase 1: URL 階層と Project Home の骨格（UI 中心）— 実装済み
 
 - `workspaceRoute` に `projectId` を追加し、`projectRoute` を新設する。
 - `ui/src/routes/workspaces/...` を

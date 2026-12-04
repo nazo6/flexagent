@@ -8,6 +8,12 @@
   - [`docs/07-web-ui-and-pwa.md`](../../07-web-ui-and-pwa.md) §3.1 / §3.2
   - [`docs/proposals/2026-12-03-ade-workbench-ui.md`](../../proposals/2026-12-03-ade-workbench-ui.md)
 
+> **更新（2026-12-04）**: URL と一覧の主単位は
+> [Project ルートの URL と Project Home](./2026-12-04-project-rooted-navigation.md)
+> で置き換えた。Workspace 中心のワークベンチは維持し、URL・サイドバー・Project Home の
+> ナビゲーションだけを Project ルートへ移している。本書の `/workspaces/...` /
+> `/sessions/[id]` / Other workspaces に関する記述は現在の仕様ではない。
+
 ## 背景
 
 ADE ワークベンチへ移行したあとも、左サイドバーには旧グローバルナビ
