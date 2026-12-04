@@ -1,17 +1,23 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Badge } from "#lib/components/ui/badge/index.ts";
   import { Button } from "#lib/components/ui/button/index.ts";
   import SidebarSessionRow from "#lib/components/layout/SidebarSessionRow.svelte";
   import { formatRelativeTimeCompact } from "#lib/format.ts";
-  import type { ProjectSummary } from "#lib/generated/bindings.ts";
+  import type { ProjectOverview, ProjectSummary } from "#lib/generated/bindings.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
+  import { createKeyedResource } from "#lib/stores/resource.svelte.ts";
   import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
   import { cn } from "#lib/utils.ts";
-  import { buildProjectHome, projectHomeCellKey } from "#lib/workbench/project-home.ts";
+  import {
+    buildProjectHome,
+    buildProjectHomeFromOverview,
+    projectHomeCellKey,
+    type ProjectHomeWorkspace,
+  } from "#lib/workbench/project-home.ts";
   import { workspaceRoute } from "#lib/workbench/route.ts";
-  import type { WorkspaceEntry } from "#lib/workbench/workspaces.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -27,8 +33,48 @@
 
   let { project }: Props = $props();
 
-  const data = $derived(buildProjectHome(project, sync.sessions, sync.nodes));
+  const overviews = createKeyedResource<string, ProjectOverview>((projectId) =>
+    sync.connection.client.projectOverview(projectId),
+  );
+  const overviewEntry = $derived(overviews.entry(project.project_id));
+  const data = $derived(
+    overviewEntry.data === undefined
+      ? buildProjectHome(project, sync.sessions, sync.nodes)
+      : buildProjectHomeFromOverview(overviewEntry.data, sync.sessions, sync.nodes),
+  );
   const showSessionNode = $derived(data.nodes.length > 1);
+
+  /** Reload the overview when the project's sessions change (counts / latest session). */
+  const sessionRevision = $derived.by(() => {
+    let count = 0;
+    let latest = 0;
+    let running = 0;
+    let waiting = 0;
+    let error = 0;
+    for (const session of sync.sessions) {
+      if (session.project_id !== project.project_id) continue;
+      count += 1;
+      latest = Math.max(latest, session.updated_at);
+      if (session.status === "running") running += 1;
+      if (session.status === "waiting_permission" || session.status === "waiting_input") {
+        waiting += 1;
+      }
+      if (session.status === "error" && session.archived_at === null) error += 1;
+    }
+    return `${project.project_id}:${count}:${latest}:${running}:${waiting}:${error}`;
+  });
+  let overviewStarted = false;
+  $effect(() => {
+    if (!sync.connection.authenticated) return;
+    // Track the session revision; the resource's internal state must not become
+    // an effect dependency (that would re-trigger the load when data arrives).
+    void sessionRevision;
+    untrack(() => {
+      const options = overviewStarted ? { silent: true } : {};
+      overviewStarted = true;
+      void overviews.load(project.project_id, options);
+    });
+  });
   const showSessionBranch = $derived(data.workstreams.length > 1);
   const hasMoreSessions = $derived(sync.hasMoreSessions(project.project_id));
   const loadingMore = $derived(sync.sessionsLoadingMore(project.project_id));
@@ -38,21 +84,17 @@
     return getNodeAvailability(node, sync.wsConnected, sync.wsReconnecting);
   }
 
-  function latestSession(entry: WorkspaceEntry) {
-    return entry.sessions.find((session) => session.archived_at === null) ?? entry.sessions[0];
-  }
-
   function pathBasename(path: string): string {
     return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
   }
 
-  function workspaceHref(entry: WorkspaceEntry): string {
-    const base = workspaceRoute(entry.projectId, entry.nodeId, entry.localPath);
-    const latest = latestSession(entry);
-    return latest === undefined ? base : `${base}?session=${encodeURIComponent(latest.session_id)}`;
+  function workspaceHref(entry: ProjectHomeWorkspace): string {
+    const base = workspaceRoute(project.project_id, entry.nodeId, entry.localPath);
+    const latest = entry.latestSession;
+    return latest === null ? base : `${base}?session=${encodeURIComponent(latest.session_id)}`;
   }
 
-  function cellEntries(workstreamKey: string, nodeId: string): WorkspaceEntry[] {
+  function cellEntries(workstreamKey: string, nodeId: string): ProjectHomeWorkspace[] {
     return data.cells.get(projectHomeCellKey(workstreamKey, nodeId)) ?? [];
   }
 
@@ -71,7 +113,9 @@
   }
 
   function refresh(): void {
-    void sync.refreshAll();
+    void sync.refreshAll().finally(() => {
+      void overviews.load(project.project_id, { silent: true });
+    });
   }
 
   function loadOlder(): void {
@@ -253,7 +297,7 @@
                     {:else}
                       <div class="flex flex-col gap-1">
                         {#each entries as entry (entry.key)}
-                          {@const latest = latestSession(entry)}
+                          {@const latest = entry.latestSession}
                           {@const lastActivity = latest?.updated_at ?? entry.latestUpdatedAt}
                           <a
                             href={workspaceHref(entry)}
@@ -296,7 +340,7 @@
                                 </span>
                               {/if}
                               <span class="tabular-nums">
-                                {sessionCountLabel(entry.sessions.length)}
+                                {sessionCountLabel(entry.sessionCount)}
                               </span>
                               {#if lastActivity > 0}
                                 <span class="tabular-nums">
@@ -375,12 +419,12 @@
                         </span>
                       {/if}
                       <span class="tabular-nums">
-                        {sessionCountLabel(entry.sessions.length)}
+                        {sessionCountLabel(entry.sessionCount)}
                       </span>
                     </span>
                   </span>
                   <span class="text-muted-foreground truncate text-[10px]">
-                    {latestSession(entry)?.title ?? pathBasename(entry.localPath)}
+                    {entry.latestSession?.title ?? pathBasename(entry.localPath)}
                   </span>
                 </a>
               {/each}

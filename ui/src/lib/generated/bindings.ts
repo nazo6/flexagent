@@ -1575,6 +1575,18 @@ export type ProjectNodeBinding = {
 	last_used_at: number,
 };
 
+/**  `GET /api/v1/projects/:project_id/overview` response. */
+export type ProjectOverview = {
+	/**  Project projection (including bindings and aggregate counts) */
+	project: ProjectSummary,
+	/**  Workspaces on every participating node, including session-only paths */
+	workspaces: ProjectWorkspaceOverview[],
+	/**  Sessions needing attention (waiting for permission/input or active errors), newest first */
+	attention_sessions: SessionSummary[],
+	/**  Time this overview was generated (Unix epoch ms) */
+	generated_at: number,
+};
+
 /**
  *  Automatically resolved project identity for a folder.
  *
@@ -1662,6 +1674,12 @@ export type ProjectSummary = {
 	active_session_count?: number,
 	/**  Number of non-deleted, archived sessions */
 	archived_session_count?: number,
+	/**  Number of sessions currently running (archived sessions included) */
+	running_session_count?: number,
+	/**  Number of sessions waiting for permission or input (archived sessions included) */
+	waiting_session_count?: number,
+	/**  Number of non-archived sessions in an error state */
+	error_session_count?: number,
 	/**  Local path bindings for each participating node */
 	bindings: ProjectBindingSummary[],
 };
@@ -1676,6 +1694,28 @@ export type ProjectUnlinkRequest = {
 export type ProjectUnlinkResponse = {
 	/**  Directory whose binding was removed */
 	local_path: string,
+};
+
+/**  One `(node_id, local_path)` workspace in a Project Home overview. */
+export type ProjectWorkspaceOverview = {
+	/**  Node ID */
+	node_id: NodeId,
+	/**  Local path on the node */
+	local_path: string,
+	/**  Git branch as of the last check (or the latest session snapshot) */
+	git_branch: string | null,
+	/**  Whether this is a git worktree */
+	is_worktree: boolean,
+	/**  `None` when only a session refers to the path (the binding was removed) */
+	path_exists: boolean | null,
+	/**  Last binding use or latest session update (Unix epoch ms) */
+	last_used_at: number,
+	/**  Node projection when the node still exists */
+	node: NodeSummary | null,
+	/**  Session counts for this workspace */
+	session_counts: WorkspaceSessionCounts,
+	/**  Most recently updated session in this workspace, if any */
+	latest_session: SessionSummary | null,
 };
 
 /**  `GET /api/v1/projects` response. */
@@ -3455,6 +3495,28 @@ export type WorkspaceGitSyncResponse = {
 	upstream: string | null,
 	/**  Whether HEAD moved (pull only; always `false` for push) */
 	updated: boolean,
+};
+
+/**  Session counts for one workspace in a Project Home overview. */
+export type WorkspaceSessionCounts = {
+	/**  Total non-deleted sessions (archived sessions included) */
+	total: number,
+	/**  Sessions provisioning an ephemeral VM */
+	provisioning: number,
+	/**  Idle sessions */
+	idle: number,
+	/**  Running sessions */
+	running: number,
+	/**  Sessions waiting for permission approval */
+	waiting_permission: number,
+	/**  Sessions waiting for an elicitation answer */
+	waiting_input: number,
+	/**  Stopped sessions */
+	stopped: number,
+	/**  Non-archived sessions in an error state (the attention count) */
+	error: number,
+	/**  Archived sessions (a subset of `total`) */
+	archived: number,
 };
 
 /**  Worktree operation action (`ManageWorktree` command). */

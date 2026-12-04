@@ -12,7 +12,11 @@
   import { decodeProjectId } from "#lib/workbench/route.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import { workspaceWorkbenchKey, type WorkbenchContext } from "#lib/workbench/types.ts";
-  import { buildWorkspaceEntries, groupWorkspaceEntries } from "#lib/workbench/workspaces.ts";
+  import {
+    buildWorkspaceEntries,
+    groupWorkspaceEntries,
+    projectSessionCounts,
+  } from "#lib/workbench/workspaces.ts";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -288,12 +292,14 @@
       );
     });
   });
-  const overviewGroups = $derived(groupWorkspaceEntries(overviewEntries));
+  const projectCounts = $derived(projectSessionCounts(sync.projects));
+  const overviewGroups = $derived(groupWorkspaceEntries(overviewEntries, projectCounts));
   const otherProjectGroups = $derived(
     currentProjectId === null
       ? []
       : groupWorkspaceEntries(
           overviewEntries.filter((entry) => entry.projectId !== currentProjectId),
+          projectCounts,
         ),
   );
   const alignOverviewToggle = $derived(overviewGroups.some((group) => group.entries.length > 1));

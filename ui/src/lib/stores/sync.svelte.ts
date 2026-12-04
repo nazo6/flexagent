@@ -1468,6 +1468,9 @@ export class SyncStore {
             status: event.payload.data.status,
           });
           sessionsDirty = true;
+          // The sidebar's project badges use ProjectSummary counts (running /
+          // waiting / error), so refresh the project projection as well.
+          projectsDirty = true;
           break;
         case "capabilities_updated":
           sessionsDirty = true;

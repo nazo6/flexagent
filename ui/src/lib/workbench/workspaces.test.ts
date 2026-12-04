@@ -183,6 +183,40 @@ describe("groupWorkspaceEntries", () => {
     expect(groups.flatMap((group) => group.entries)).toHaveLength(2);
   });
 
+  it("prefers project-wide counts over the loaded workspace rows", () => {
+    const entries = buildWorkspaceEntries(
+      [
+        project("a", "alpha", [
+          {
+            node_id: "n1",
+            local_path: "/a",
+            is_worktree: false,
+            path_exists: true,
+            git_branch: "main",
+            last_used_at: 1,
+          },
+        ]),
+      ],
+      [
+        session({
+          session_id: "s1",
+          project_id: "a",
+          node_id: "n1",
+          local_path: "/a",
+          status: "running",
+        }),
+      ],
+    );
+
+    const [group] = groupWorkspaceEntries(
+      entries,
+      new Map([["a", { running: 3, waiting: 2, error: 1 }]]),
+    );
+    expect(group.runningCount).toBe(3);
+    expect(group.waitingCount).toBe(2);
+    expect(group.errorCount).toBe(1);
+  });
+
   it("marks local projects and keeps git-remote projects mergeable", () => {
     const entries = buildWorkspaceEntries(
       [

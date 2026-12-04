@@ -13,6 +13,7 @@
   import {
     buildWorkspaceEntries,
     groupWorkspaceEntries,
+    projectSessionCounts,
     workspaceLabel,
   } from "#lib/workbench/workspaces.ts";
   import { toast } from "svelte-sonner";
@@ -75,7 +76,9 @@
       );
     });
   });
-  const groups = $derived(groupWorkspaceEntries(filteredEntries));
+  const groups = $derived(
+    groupWorkspaceEntries(filteredEntries, projectSessionCounts(sync.projects)),
+  );
   const alignToggle = $derived(groups.some((group) => group.entries.length > 1));
 
   function isGroupExpanded(projectId: string): boolean {

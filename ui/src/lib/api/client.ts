@@ -33,6 +33,7 @@ import type {
   AgentMcpDefinition,
   ProjectLinkRequest,
   ProjectLinkResponse,
+  ProjectOverview,
   ProjectPreview,
   ProjectPreviewRequest,
   ProjectScanRequest,
@@ -222,6 +223,11 @@ export class ApiClient {
   async projects(): Promise<ProjectSummary[]> {
     const response = await this.#request<ProjectsResponse>("GET", "/api/v1/projects");
     return response.projects;
+  }
+
+  /** `GET /api/v1/projects/:id/overview` */
+  projectOverview(projectId: string): Promise<ProjectOverview> {
+    return this.#request("GET", `/api/v1/projects/${encodeURIComponent(projectId)}/overview`);
   }
 
   /** `GET /api/v1/projects/:id/worktrees` */

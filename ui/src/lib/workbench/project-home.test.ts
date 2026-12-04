@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { NodeSummary, ProjectSummary, SessionSummary } from "#lib/generated/bindings.ts";
-import { buildProjectHome, projectHomeCellKey } from "./project-home.ts";
+import type {
+  NodeSummary,
+  ProjectOverview,
+  ProjectSummary,
+  SessionSummary,
+} from "#lib/generated/bindings.ts";
+import {
+  buildProjectHome,
+  buildProjectHomeFromOverview,
+  projectHomeCellKey,
+} from "./project-home.ts";
 
 function node(nodeId: string, name: string, online = true): NodeSummary {
   return {
@@ -174,5 +183,142 @@ describe("buildProjectHome", () => {
     );
 
     expect(data.nodes.map((entry) => entry.nodeId)).toEqual(["node-2", "node-1"]);
+  });
+});
+
+describe("buildProjectHomeFromOverview", () => {
+  it("uses API counts and latest sessions even when no local sessions are loaded", () => {
+    const overview: ProjectOverview = {
+      project: project([binding("node-1", "/repo"), binding("node-2", "/repo")]),
+      generated_at: 1,
+      workspaces: [
+        {
+          node_id: "node-1",
+          local_path: "/repo",
+          git_branch: "main",
+          is_worktree: false,
+          path_exists: true,
+          last_used_at: 100,
+          node: node("node-1", "laptop"),
+          session_counts: {
+            total: 4,
+            provisioning: 0,
+            idle: 1,
+            running: 1,
+            waiting_permission: 1,
+            waiting_input: 1,
+            stopped: 0,
+            error: 0,
+            archived: 0,
+          },
+          latest_session: session({
+            session_id: "local",
+            project_id: "github.com/nazo6/flexagent",
+            title: "Local session",
+            status: "running",
+            node_id: "node-1",
+            updated_at: 100,
+          }),
+        },
+        {
+          node_id: "node-2",
+          local_path: "/repo",
+          git_branch: "main",
+          is_worktree: false,
+          path_exists: true,
+          last_used_at: 200,
+          node: node("node-2", "desktop"),
+          session_counts: {
+            total: 1,
+            provisioning: 0,
+            idle: 0,
+            running: 0,
+            waiting_permission: 0,
+            waiting_input: 0,
+            stopped: 1,
+            error: 0,
+            archived: 0,
+          },
+          latest_session: session({
+            session_id: "remote",
+            project_id: "github.com/nazo6/flexagent",
+            title: "Remote session",
+            status: "stopped",
+            node_id: "node-2",
+            updated_at: 200,
+          }),
+        },
+      ],
+      attention_sessions: [
+        session({
+          session_id: "attention",
+          project_id: "github.com/nazo6/flexagent",
+          title: "Needs attention",
+          status: "waiting_input",
+          node_id: "node-1",
+          updated_at: 150,
+        }),
+      ],
+    };
+
+    const data = buildProjectHomeFromOverview(overview, []);
+
+    expect(data.workstreams).toHaveLength(1);
+    expect(data.workstreams[0].entries.map((entry) => entry.nodeId)).toEqual(["node-2", "node-1"]);
+    expect(data.totals).toEqual({
+      running: 1,
+      waiting: 2,
+      error: 0,
+      sessions: 5,
+      lastActivityAt: 200,
+    });
+    expect(
+      data.cells.get(projectHomeCellKey(data.workstreams[0].key, "node-1"))?.[0]?.latestSession
+        ?.title,
+    ).toBe("Local session");
+    expect(data.attention.map((entry) => entry.session_id)).toEqual(["attention"]);
+  });
+
+  it("keeps session-only paths and marks path existence unknown", () => {
+    const overview: ProjectOverview = {
+      project: project([]),
+      generated_at: 1,
+      workspaces: [
+        {
+          node_id: "node-1",
+          local_path: "/repo-old",
+          git_branch: "main",
+          is_worktree: false,
+          path_exists: null,
+          last_used_at: 50,
+          node: null,
+          session_counts: {
+            total: 1,
+            provisioning: 0,
+            idle: 1,
+            running: 0,
+            waiting_permission: 0,
+            waiting_input: 0,
+            stopped: 0,
+            error: 0,
+            archived: 0,
+          },
+          latest_session: session({
+            session_id: "old",
+            project_id: "github.com/nazo6/flexagent",
+            title: "Old session",
+            status: "idle",
+            node_id: "node-1",
+            local_path: "/repo-old",
+          }),
+        },
+      ],
+      attention_sessions: [],
+    };
+
+    const data = buildProjectHomeFromOverview(overview, []);
+
+    expect(data.workstreams[0].entries[0].pathExists).toBeNull();
+    expect(data.workstreams[0].entries[0].latestSession?.session_id).toBe("old");
   });
 });

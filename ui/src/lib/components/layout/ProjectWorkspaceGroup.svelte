@@ -48,10 +48,8 @@
       null,
   );
 
-  const runningCount = $derived(entries.reduce((total, entry) => total + entry.runningCount, 0));
-  const attentionCount = $derived(
-    entries.reduce((total, entry) => total + entry.waitingCount + entry.errorCount, 0),
-  );
+  const runningCount = $derived(group.runningCount);
+  const attentionCount = $derived(group.waitingCount + group.errorCount);
   const sessionCount = $derived(entries.reduce((total, entry) => total + entry.sessions.length, 0));
   const latestUpdatedAt = $derived(
     entries.reduce((latest, entry) => Math.max(latest, entry.latestUpdatedAt), 0),

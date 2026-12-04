@@ -32,12 +32,40 @@ export interface WorkspaceEntry {
   latestUpdatedAt: number;
 }
 
+export interface ProjectSessionCounts {
+  running: number;
+  waiting: number;
+  error: number;
+}
+
 export interface WorkspaceProjectGroup {
   projectId: string;
   projectName: string;
   /** A local-only project is shown with a badge instead of being merged. */
   isLocal: boolean;
   entries: WorkspaceEntry[];
+  /** Project-wide counters (from `ProjectSummary`, falling back to loaded rows). */
+  runningCount: number;
+  waitingCount: number;
+  errorCount: number;
+}
+
+/** Project-wide counters reported by the hub's ProjectSummary projection. */
+export function projectSessionCounts(
+  projects: ProjectSummary[],
+): Map<string, ProjectSessionCounts> {
+  const counts = new Map<string, ProjectSessionCounts>();
+  for (const project of projects) {
+    // Older servers / fixtures may omit the fields; those projects fall back to
+    // counting the loaded workspace rows instead.
+    if (project.running_session_count === undefined) continue;
+    counts.set(project.project_id, {
+      running: project.running_session_count,
+      waiting: project.waiting_session_count ?? 0,
+      error: project.error_session_count ?? 0,
+    });
+  }
+  return counts;
 }
 
 interface WorkspaceSeed {
@@ -181,17 +209,32 @@ export function buildWorkspaceEntries(
 }
 
 /** Groups entries by logical project, preserving the overview order. */
-export function groupWorkspaceEntries(entries: WorkspaceEntry[]): WorkspaceProjectGroup[] {
+export function groupWorkspaceEntries(
+  entries: WorkspaceEntry[],
+  counts: ReadonlyMap<string, ProjectSessionCounts> = new Map(),
+): WorkspaceProjectGroup[] {
   const groups = new Map<string, WorkspaceProjectGroup>();
   for (const entry of entries) {
-    const group = groups.get(entry.projectId) ?? {
-      projectId: entry.projectId,
-      projectName: entry.projectName,
-      isLocal: entry.projectIsLocal,
-      entries: [],
-    };
+    const projectCounts = counts.get(entry.projectId);
+    let group = groups.get(entry.projectId);
+    if (group === undefined) {
+      group = {
+        projectId: entry.projectId,
+        projectName: entry.projectName,
+        isLocal: entry.projectIsLocal,
+        entries: [],
+        runningCount: projectCounts?.running ?? 0,
+        waitingCount: projectCounts?.waiting ?? 0,
+        errorCount: projectCounts?.error ?? 0,
+      };
+      groups.set(entry.projectId, group);
+    }
+    if (projectCounts === undefined) {
+      group.runningCount += entry.runningCount;
+      group.waitingCount += entry.waitingCount;
+      group.errorCount += entry.errorCount;
+    }
     group.entries.push(entry);
-    groups.set(entry.projectId, group);
   }
   for (const group of groups.values()) {
     group.entries.sort(
