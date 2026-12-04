@@ -71,15 +71,14 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 
 ### 3.2 主要画面仕様
 
-1. **サイドバー（現在のワークスペース中心） & 注意喚起（Needs attention）**:
-   - 上部はブランドと **Workspace スイッチャー**。現在の Project / Branch / Node を常時表示し、クリックでプロジェクト別にグループ化したワークスペース一覧を開く。同じ論理プロジェクトの別マシン・別 Worktree は同じ見出しの下に `branch + node` の行として並べ、Project 見出しには横断の running / 承認待ち件数を集計する。ローカル専用プロジェクトは `Local` バッジで区別し、Git remote 由来のプロジェクトだけをマシン横断でまとめる。
-   - ワークスペースを開いている間は **Workspaces / Files / Changes / Code Search** のパネル切替を置く。Workspaces は **現在のワークスペースのセッションだけ** を表示し、`Active` / `Archived` / `All`、Agent / Status フィルタ、Fork 親子ネスト（既定 OFF、`localStorage["fxg:sidebar_nest_forks"]`）、プロジェクト単位の「Load older sessions」を持つ。旧 View の Project / Worktree / Time 切替とサーバー側の横断検索は持たない（横断検索は `/search`）。
-   - 現在のワークスペースのセッション一覧の下に **Other workspaces** を常時コンパクト表示する。内容（セッション本文・ファイル）は混ぜず、`running` / `waiting_permission` / `waiting_input` / `error` と最終更新だけを示す。行を選ぶとワークスペース全体を切り替える。検索・フィルタ中は集中のためこの節を畳む。
-   - ワークスペースを開いていない画面（`/projects`, `/search`, `/settings` 等）では、同じワークスペース一覧を Project 別の overview として表示する。
+1. **サイドバー（プロジェクト横断セッション一覧 & 注意喚起）**:
+   - ワークスペースを開いている間は、上部に現在の Project / Branch / Node を表示する **スイッチャー** を置き、他プロジェクトの running / 要対応件数バッジを併記する。クリックでプロジェクト一覧を開き、複数マシンや複数 Worktree を持つプロジェクトは必要に応じて展開して特定の `branch + node` 行を直接選べる。ローカル専用プロジェクトは `Local` バッジで区別し、Git remote 由来のプロジェクトだけをマシン横断でまとめる。
+   - スイッチャーの下に **Sessions / Files / Changes / Code Search** のパネル切替を置く。Sessions は **現在の論理プロジェクト配下のセッション（複数マシン・Worktree 横断）** を表示し（他マシン・複数パスに跨ぐ場合は行にノード名・ブランチ名を併記）、`Active` / `Archived` / `All`、Node / Agent / Status フィルタ、Fork 親子ネスト（既定 OFF、`localStorage["fxg:sidebar_nest_forks"]`）、プロジェクト単位の「Load older sessions」を持つ。旧 View の Project / Worktree / Time 切替とサーバー側の横断検索は持たない（横断検索は `/search`）。
+   - ワークスペースを開いていない画面（`/projects`, `/search`, `/settings` 等）では上部のスイッチャーを出さず、同じプロジェクト一覧（複数ワークスペース時は展開可能）を overview としてサイドバー本体に直接表示する。
    - グローバル導線（Projects / External / Session search / Settings）はサイドバー下部の **More** メニューに集約する。Problems と接続先はその下に置く。
-   - 承認 Inbox は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、現在のワークスペースの Needs attention フィルタと、他ワークスペースのプロジェクト見出し集計で示す。`waiting_permission` / `waiting_input` はアーカイブ済みでも残し、`error` は端末ローカルの既読状態で「未確認」の間だけ対象とする（セッションを開くか Dismiss で解除）。`running` は signal 色で示し、`idle` と区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
+   - 承認 Inbox は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、Sessions パネルの Needs attention フィルタとプロジェクト行の集計で示す。`waiting_permission` / `waiting_input` はアーカイブ済みでも残し、`error` は端末ローカルの既読状態で「未確認」の間だけ対象とする（セッションを開くか Dismiss で解除）。`running` は signal 色で示し、`idle` と区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
    - 未読・既読は端末ローカル（`localStorage`）の状態で、ノード / ハブへは同期しない。ノードのオンライン状態は通常行では緑ドットを出さず、ノード停止・切断など利用できない場合のみ表示する。承認・質問への回答は該当セッションのチャット内インラインカードで行う。
-   - セッション一覧は `GET /api/v1/sessions` のカーソルページングを使い、現在のプロジェクトの「Load older sessions」で古いページを追記する。現在のワークスペース内の検索・Agent / Status フィルタはローカル絞り込みで、グローバル横断検索は `/search` が担う。プロジェクトの折りたたみは端末ローカルの `localStorage` に保存する（検索中は全展開）。
+   - セッション一覧は `GET /api/v1/sessions` のカーソルページングを使い、現在のプロジェクトの「Load older sessions」で古いページを追記する。現在のプロジェクト内の検索・Node / Agent / Status フィルタはローカル絞り込みで、グローバル横断検索は `/search` が担う。複数ワークスペースを持つプロジェクトの展開状態は端末ローカルの `localStorage` に保存する（検索中は全展開）。
    - デスクトップでサイドバーを閉じても、左端に全高のレールは残さない。セッション詳細ではヘッダー左の再表示ボタン、それ以外の画面ではメイン領域左上に重ねた再表示ボタン（未対応件数バッジ付き）が担い、同時に開閉ボタンが 2 つ表示されることはない。
 2. **セッション詳細（チャット & ワークスペース）**:
    - **ヘッダー**: ワークスペースバー（Workspace / Branch / Node / プリセット / 新規端末 / 新規セッション）と、各 chat ペインのコンパクトなセッションヘッダー（タイトル・実行ステータス・コンテキストピル・利用上限・操作）で構成する。新規セッションは現在のワークスペースを初期値にしたダイアログで開き、`/` は起動パラメータ付きディープリンクの入口として `/projects` に置換する（単独の New session 画面は持たない）。モバイルではワークスペースバーを chat ヘッダーの文脈行へ畳み、独立した 2 段目のグローバルバーを作らない。chat ペインのヘッダーはタイトル、実行ステータス、コンテキストピル（実行ノード・ブランチ）、利用上限アイコンのみ常時表示し、詳細メタデータ（node 接続状態・作業ディレクトリ・agent・mode・権限ポリシー・使用量・ID・Fork 元）は「Session details」ポップオーバーに集約。利用上限は数値を常時出さず、ヘッダー（狭い split ペインではコンテキスト行）にエージェントアイコンだけを置く。アイコンは `AgentSummary.icon`（エージェントカタログ）から取得し、停止中でも消さない。usage が未取得のときはポップオーバーで再開を促す。source（例: `OpenCode Go` / `Antigravity`）・group・window はポップオーバーで示し、アイコンの title / aria-label に `OpenCode Go · 1m 15% left` のような要約を入れる。

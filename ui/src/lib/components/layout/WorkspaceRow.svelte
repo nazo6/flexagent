@@ -9,6 +9,7 @@
   import CheckIcon from "@lucide/svelte/icons/check";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
+  import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 
   interface Props {
     entry: WorkspaceEntry;
@@ -33,7 +34,7 @@
   aria-current={active ? "page" : undefined}
   title={entry.localPath}
   class={cn(
-    "group flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors",
+    "group flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors",
     active
       ? "border-signal/40 bg-selection text-foreground"
       : "border-transparent text-foreground/85 hover:bg-accent/50 hover:text-foreground",
@@ -41,28 +42,25 @@
 >
   <span class="text-muted-foreground shrink-0">
     {#if entry.isWorktree}
-      <GitBranchIcon class="size-3.5" />
+      <GitBranchIcon class="size-3" />
     {:else}
-      <FolderGit2Icon class="size-3.5" />
+      <FolderGit2Icon class="size-3" />
     {/if}
   </span>
 
-  <span class="flex min-w-0 flex-1 flex-col">
-    <span class="flex min-w-0 items-center gap-1.5">
-      <span class="truncate text-[12px] font-semibold">{label}</span>
-      {#if entry.pathExists === false}
-        <span class="text-danger shrink-0 text-[10px]">{m.projects_path_missing()}</span>
-      {/if}
-    </span>
-    <span class="text-muted-foreground flex min-w-0 items-center gap-1 text-[10px]">
-      {#if showProject}
-        <span class="truncate">{entry.projectName}</span>
-        <span class="shrink-0">·</span>
-      {/if}
-      <span class="flex min-w-0 items-center gap-0.5 truncate">
+  <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
+    <span class="truncate text-[12px] font-medium">{label}</span>
+    {#if entry.pathExists === false}
+      <span class="text-danger shrink-0 text-[10px]">{m.projects_path_missing()}</span>
+    {/if}
+    {#if showProject}
+      <span class="text-muted-foreground truncate text-[10px]">{entry.projectName}</span>
+    {/if}
+    <span class="text-muted-foreground flex min-w-0 items-center gap-1 truncate text-[10px]">
+      {#if !availability.isAvailable}
         <span class={cn("size-1.5 shrink-0 rounded-full", availability.dotColorClass)}></span>
-        <span class="truncate">{node?.name ?? entry.nodeId}</span>
-      </span>
+      {/if}
+      <span class="truncate">{node?.name ?? entry.nodeId}</span>
     </span>
   </span>
 
@@ -86,12 +84,13 @@
         {attentionCount}
       </span>
     {:else if sessionCount > 0}
-      <span class="tabular-nums">{sessionCount}</span>
-    {:else}
-      <span class="text-muted-foreground/70">—</span>
+      <span class="flex items-center gap-0.5 tabular-nums" title={m.workbench_sessions()}>
+        <MessageSquareIcon class="size-2.5 shrink-0" aria-hidden="true" />
+        {sessionCount}
+      </span>
     {/if}
     {#if entry.latestUpdatedAt > 0}
-      <span class="hidden tabular-nums sm:inline">
+      <span class="tabular-nums">
         {formatRelativeTimeCompact(entry.latestUpdatedAt)}
       </span>
     {/if}

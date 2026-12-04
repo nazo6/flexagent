@@ -1,25 +1,18 @@
 <script lang="ts">
   import * as Popover from "#lib/components/ui/popover/index.ts";
   import * as Select from "#lib/components/ui/select/index.ts";
-  import { Badge } from "#lib/components/ui/badge/index.ts";
+  import ProjectWorkspaceGroup from "./ProjectWorkspaceGroup.svelte";
   import SidebarSessionRow from "./SidebarSessionRow.svelte";
-  import WorkspaceRow from "./WorkspaceRow.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
-  import { sessionNeedsAttention } from "#lib/session-status.ts";
+  import { sessionNeedsAttention, shortId } from "#lib/session-status.ts";
   import { cn } from "#lib/utils.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import { workspaceWorkbenchKey, type WorkbenchContext } from "#lib/workbench/types.ts";
-  import {
-    buildWorkspaceEntries,
-    groupWorkspaceEntries,
-    type WorkspaceEntry,
-  } from "#lib/workbench/workspaces.ts";
+  import { buildWorkspaceEntries, groupWorkspaceEntries } from "#lib/workbench/workspaces.ts";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
-  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
-  import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -35,7 +28,7 @@
 
   let { current, onNavigate }: Props = $props();
 
-  const COLLAPSED_PROJECTS_KEY = "fxg:sidebar_collapsed_projects";
+  const EXPANDED_PROJECTS_KEY = "fxg:sidebar_expanded_projects";
   const TAB_KEY = "fxg:sidebar_tab";
   const NEST_FORKS_KEY = "fxg:sidebar_nest_forks";
 
@@ -68,26 +61,26 @@
     }
   }
 
-  function loadCollapsedProjects(): Record<string, boolean> {
+  function loadExpandedProjects(): Record<string, boolean> {
     if (typeof localStorage === "undefined") return {};
     try {
-      const stored: unknown = JSON.parse(localStorage.getItem(COLLAPSED_PROJECTS_KEY) ?? "[]");
+      const stored: unknown = JSON.parse(localStorage.getItem(EXPANDED_PROJECTS_KEY) ?? "[]");
       if (!Array.isArray(stored)) return {};
-      const collapsed: Record<string, boolean> = {};
+      const expanded: Record<string, boolean> = {};
       for (const key of stored) {
-        if (typeof key === "string") collapsed[key] = true;
+        if (typeof key === "string") expanded[key] = true;
       }
-      return collapsed;
+      return expanded;
     } catch {
       return {};
     }
   }
 
-  function saveCollapsedProjects(): void {
+  function saveExpandedProjects(): void {
     if (typeof localStorage === "undefined") return;
     try {
-      const keys = Object.keys(collapsedProjects).filter((key) => collapsedProjects[key]);
-      localStorage.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify(keys));
+      const keys = Object.keys(expandedProjects).filter((key) => expandedProjects[key]);
+      localStorage.setItem(EXPANDED_PROJECTS_KEY, JSON.stringify(keys));
     } catch {
       /* ignore quota/storage errors */
     }
@@ -96,47 +89,86 @@
   let searchQuery = $state("");
   let activeTab = $state<SidebarTab>(loadTab());
   let filterOpen = $state(false);
+  let filterNodeId = $state<string | null>(null);
   let filterAgentId = $state<string | null>(null);
   let filterStatus = $state<string | null>(null);
   let attentionOnly = $state(false);
   let nestForks = $state(loadNestForks());
-  let collapsedProjects = $state<Record<string, boolean>>(loadCollapsedProjects());
+  let expandedProjects = $state<Record<string, boolean>>(loadExpandedProjects());
 
   const currentKey = $derived(
     current === null ? null : workspaceWorkbenchKey(current.nodeId, current.localPath),
   );
   const entries = $derived(buildWorkspaceEntries(sync.projects, sync.sessions));
   const currentEntry = $derived(entries.find((entry) => entry.key === currentKey) ?? null);
+  const currentProjectId = $derived(
+    currentEntry?.projectId ??
+      (current === null
+        ? null
+        : (sync.sessions.find(
+            (session) =>
+              session.node_id === current.nodeId && session.local_path === current.localPath,
+          )?.project_id ?? null)),
+  );
 
-  // Switching workspaces starts from a clean panel; filters belong to the
-  // workspace the user was looking at, not to the next one.
-  let appliedCurrentKey: string | null | undefined;
+  // Switching projects starts from a clean panel; moving between machines or
+  // worktrees inside the same project keeps the active search and filters.
+  let appliedScope: { projectId: string | null; key: string | null } | undefined;
   $effect(() => {
-    const key = currentKey;
-    if (appliedCurrentKey === undefined) {
-      appliedCurrentKey = key;
+    const scope = { projectId: currentProjectId, key: currentKey };
+    if (appliedScope === undefined) {
+      appliedScope = scope;
       return;
     }
-    if (key === appliedCurrentKey) return;
-    appliedCurrentKey = key;
+    const prev = appliedScope;
+    appliedScope = scope;
+    const modeChanged = (scope.key === null) !== (prev.key === null);
+    const projectChanged =
+      scope.projectId !== null && prev.projectId !== null && scope.projectId !== prev.projectId;
+    const unlinkedWorkspaceChanged =
+      scope.projectId === null && prev.projectId === null && scope.key !== prev.key;
+    if (!modeChanged && !projectChanged && !unlinkedWorkspaceChanged) return;
     searchQuery = "";
+    filterNodeId = null;
     filterAgentId = null;
     filterStatus = null;
     attentionOnly = false;
   });
 
-  /** Sessions in the current workspace, before the panel filters. */
-  const workspaceSessions = $derived.by(() => {
+  /** Sessions across the current project (all machines/worktrees), before panel filters. */
+  const projectSessions = $derived.by(() => {
     if (current === null) return [];
     return sync.sessions
-      .filter(
-        (session) => session.node_id === current.nodeId && session.local_path === current.localPath,
+      .filter((session) =>
+        currentProjectId !== null
+          ? session.project_id === currentProjectId
+          : session.node_id === current.nodeId && session.local_path === current.localPath,
       )
       .toSorted(compareSessions);
   });
 
+  const projectEntries = $derived(
+    currentProjectId === null
+      ? []
+      : entries.filter((entry) => entry.projectId === currentProjectId),
+  );
+  const projectNodeIds = $derived([
+    ...new Set([
+      ...projectEntries.map((entry) => entry.nodeId),
+      ...projectSessions.map((session) => session.node_id),
+    ]),
+  ]);
+  const projectPaths = $derived([
+    ...new Set([
+      ...projectEntries.map((entry) => entry.localPath),
+      ...projectSessions.map((session) => session.local_path),
+    ]),
+  ]);
+  const showSessionNode = $derived(projectNodeIds.length > 1);
+  const showSessionBranch = $derived(projectPaths.length > 1);
+
   const attentionSessions = $derived(
-    workspaceSessions.filter((session) =>
+    projectSessions.filter((session) =>
       sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
     ),
   );
@@ -144,12 +176,25 @@
     attentionOnly && attentionSessions.length > 0 && searchQuery.trim() === "",
   );
 
-  const agentOptions = $derived(
-    [...new Set(workspaceSessions.map((session) => session.agent_id))].toSorted(),
+  const nodeOptions = $derived(
+    projectNodeIds
+      .map((id) => ({
+        id,
+        name: sync.nodes.find((node) => node.node_id === id)?.name ?? shortId(id),
+      }))
+      .toSorted((a, b) => a.name.localeCompare(b.name)),
   );
-  const filterCount = $derived((filterAgentId !== null ? 1 : 0) + (filterStatus !== null ? 1 : 0));
+  const agentOptions = $derived(
+    [...new Set(projectSessions.map((session) => session.agent_id))].toSorted(),
+  );
+  const filterCount = $derived(
+    (filterNodeId !== null ? 1 : 0) +
+      (filterAgentId !== null ? 1 : 0) +
+      (filterStatus !== null ? 1 : 0),
+  );
 
   function resetFilters(): void {
+    filterNodeId = null;
     filterAgentId = null;
     filterStatus = null;
   }
@@ -166,16 +211,19 @@
 
   const filteredSessions = $derived.by(() => {
     const needle = searchQuery.trim().toLowerCase();
-    return workspaceSessions.filter((session) => {
+    return projectSessions.filter((session) => {
       if (attentionOnly && attentionSessions.length > 0 && needle === "") {
         return attentionSessions.some((entry) => entry.session_id === session.session_id);
       }
       if (activeTab === "active" && session.archived_at !== null) return false;
       if (activeTab === "archived" && session.archived_at === null) return false;
+      if (filterNodeId !== null && session.node_id !== filterNodeId) return false;
       if (filterAgentId !== null && session.agent_id !== filterAgentId) return false;
       if (filterStatus !== null && session.status !== filterStatus) return false;
       if (needle !== "") {
-        const haystack = [session.title, session.agent_id, session.git_branch ?? ""];
+        const nodeName =
+          sync.nodes.find((node) => node.node_id === session.node_id)?.name ?? session.node_id;
+        const haystack = [session.title, session.agent_id, session.git_branch ?? "", nodeName];
         if (!haystack.some((value) => value.toLowerCase().includes(needle))) return false;
       }
       return true;
@@ -183,11 +231,11 @@
   });
 
   interface SidebarRow {
-    session: (typeof workspaceSessions)[number];
+    session: (typeof projectSessions)[number];
     depth: number;
   }
 
-  function buildRows(sessions: (typeof workspaceSessions)[number][]): SidebarRow[] {
+  function buildRows(sessions: (typeof projectSessions)[number][]): SidebarRow[] {
     const ordered = sessions.toSorted(compareSessions);
     if (!nestForks) return ordered.map((session) => ({ session, depth: 0 }));
 
@@ -222,11 +270,6 @@
 
   const rows = $derived(buildRows(filteredSessions));
 
-  const otherEntries = $derived(
-    currentKey === null ? entries : entries.filter((entry) => entry.key !== currentKey),
-  );
-  const otherGroups = $derived(groupWorkspaceEntries(otherEntries));
-
   const overviewEntries = $derived.by(() => {
     const needle = searchQuery.trim().toLowerCase();
     if (needle === "") return entries;
@@ -239,36 +282,29 @@
     });
   });
   const overviewGroups = $derived(groupWorkspaceEntries(overviewEntries));
+  const alignOverviewToggle = $derived(overviewGroups.some((group) => group.entries.length > 1));
   const filtering = $derived(
-    searchQuery.trim() !== "" || filterAgentId !== null || filterStatus !== null || attentionOnly,
+    searchQuery.trim() !== "" ||
+      filterNodeId !== null ||
+      filterAgentId !== null ||
+      filterStatus !== null ||
+      attentionOnly,
   );
 
-  const currentProjectId = $derived(
-    currentEntry?.projectId ?? workspaceSessions[0]?.project_id ?? null,
-  );
   const canLoadOlder = $derived(
     currentProjectId !== null && !filtering && sync.hasMoreSessions(currentProjectId),
   );
 
   const activeSessionId = $derived(workbench.chatSessionId);
 
-  function toggleGroup(key: string, defaultCollapsed = false): void {
-    const collapsed = collapsedProjects[key] ?? defaultCollapsed;
-    collapsedProjects[key] = !collapsed;
-    saveCollapsedProjects();
+  function toggleGroup(projectId: string): void {
+    expandedProjects[projectId] = !expandedProjects[projectId];
+    saveExpandedProjects();
   }
 
-  function isGroupCollapsed(key: string, defaultCollapsed = false): boolean {
-    if (searchQuery.trim() !== "") return false;
-    return collapsedProjects[key] ?? defaultCollapsed;
-  }
-
-  function groupAttentionCount(groupEntries: WorkspaceEntry[]): number {
-    return groupEntries.reduce((total, entry) => total + entry.waitingCount + entry.errorCount, 0);
-  }
-
-  function groupRunningCount(groupEntries: WorkspaceEntry[]): number {
-    return groupEntries.reduce((total, entry) => total + entry.runningCount, 0);
+  function isGroupExpanded(projectId: string): boolean {
+    if (searchQuery.trim() !== "") return true;
+    return expandedProjects[projectId] ?? false;
   }
 
   function selectTab(tab: SidebarTab): void {
@@ -310,14 +346,24 @@
     sessionLauncher.launch(
       current === null
         ? {}
-        : { project: currentEntry?.projectId, node: current.nodeId, path: current.localPath },
+        : { project: currentProjectId ?? undefined, node: current.nodeId, path: current.localPath },
     );
     onNavigate?.();
   }
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col">
-  <div class="border-b px-2 py-2">
+  <div class="border-b px-2 py-1.5">
+    {#if current === null}
+      <div class="flex items-center justify-between px-1 pb-1">
+        <span class="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+          {m.shell_projects()}
+        </span>
+        <span class="text-muted-foreground/70 text-[10px] tabular-nums">
+          {overviewGroups.length}
+        </span>
+      </div>
+    {/if}
     <div class="flex items-center gap-1">
       <div class="relative flex min-w-0 flex-1 items-center">
         <SearchIcon class="text-muted-foreground pointer-events-none absolute left-2 size-3.5" />
@@ -327,29 +373,29 @@
           oninput={() => (attentionOnly = false)}
           placeholder={current === null
             ? m.shell_search_workspaces()
-            : m.shell_search_workspace_sessions()}
+            : m.shell_search_project_sessions()}
           aria-label={current === null
             ? m.shell_search_workspaces()
-            : m.shell_search_workspace_sessions()}
-          class="bg-chip placeholder:text-muted-foreground focus-visible:ring-ring/40 h-8 w-full rounded-md border border-border pr-2 pl-7 text-[12px] outline-none focus-visible:ring-2"
+            : m.shell_search_project_sessions()}
+          class="bg-chip placeholder:text-muted-foreground focus-visible:ring-ring/40 h-7 w-full rounded-md border border-border pr-2 pl-7 text-[12px] outline-none focus-visible:ring-2"
         />
       </div>
 
-      {#if current !== null}
-        <button
-          type="button"
-          class="text-muted-foreground hover:bg-accent/50 hover:text-foreground flex size-8 shrink-0 items-center justify-center rounded-md border border-border transition-colors"
-          title={m.shell_new_session()}
-          aria-label={m.shell_new_session()}
-          onclick={startSession}
-        >
-          <PlusIcon class="size-3.5" />
-        </button>
+      <button
+        type="button"
+        class="text-muted-foreground hover:bg-accent/50 hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border border-border transition-colors"
+        title={m.shell_new_session()}
+        aria-label={m.shell_new_session()}
+        onclick={startSession}
+      >
+        <PlusIcon class="size-3.5" />
+      </button>
 
+      {#if current !== null}
         <Popover.Root bind:open={filterOpen}>
           <Popover.Trigger
             class={cn(
-              "relative flex size-8 shrink-0 items-center justify-center rounded-md border border-border transition-colors",
+              "relative flex size-7 shrink-0 items-center justify-center rounded-md border border-border transition-colors",
               filterCount > 0
                 ? "bg-selection text-foreground"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -368,6 +414,36 @@
           </Popover.Trigger>
           <Popover.Content align="end" class="w-60 p-3">
             <div class="flex flex-col gap-2.5">
+              {#if nodeOptions.length > 1}
+                <label class="flex flex-col gap-1 text-[11px] font-semibold">
+                  {m.shell_filter_node()}
+                  <Select.Root
+                    type="single"
+                    value={filterNodeId ?? "any"}
+                    onValueChange={(value) => (filterNodeId = value === "any" ? null : value)}
+                  >
+                    <Select.Trigger size="sm" class="w-full text-[12px]">
+                      <span>
+                        {filterNodeId === null
+                          ? m.shell_tab_all()
+                          : (nodeOptions.find((option) => option.id === filterNodeId)?.name ??
+                            filterNodeId)}
+                      </span>
+                    </Select.Trigger>
+                    <Select.Content>
+                      <Select.Item value="any" label={m.shell_tab_all()}>
+                        {m.shell_tab_all()}
+                      </Select.Item>
+                      {#each nodeOptions as option (option.id)}
+                        <Select.Item value={option.id} label={option.name}>
+                          {option.name}
+                        </Select.Item>
+                      {/each}
+                    </Select.Content>
+                  </Select.Root>
+                </label>
+              {/if}
+
               <label class="flex flex-col gap-1 text-[11px] font-semibold">
                 {m.shell_filter_agent()}
                 <Select.Root
@@ -445,7 +521,7 @@
 
     {#if current !== null}
       <div
-        class="mt-2 flex items-center gap-0.5"
+        class="mt-1.5 flex items-center gap-0.5"
         role="tablist"
         aria-label={m.workbench_sessions()}
         tabindex="-1"
@@ -460,7 +536,7 @@
             aria-controls="sidebar-sessions"
             tabindex={activeTab === tab.id ? 0 : -1}
             class={cn(
-              "flex-1 rounded-md px-1.5 py-1 text-[11px] font-semibold transition-colors select-none",
+              "flex-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold transition-colors select-none",
               activeTab === tab.id
                 ? "bg-selection text-foreground ring-1 ring-signal/40 ring-inset"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -476,7 +552,7 @@
 
   <div
     id="sidebar-sessions"
-    class="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto p-2"
+    class="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5"
     role={current === null ? undefined : "tabpanel"}
     aria-labelledby={current === null ? undefined : `sidebar-tab-${activeTab}`}
   >
@@ -491,55 +567,15 @@
           {searchQuery ? m.shell_no_matching_results() : m.shell_no_workspaces()}
         </div>
       {:else}
-        <div class="flex flex-col gap-2">
+        <div class="flex flex-col gap-0.5">
           {#each overviewGroups as group (group.projectId)}
-            {@const groupKey = `project:${group.projectId}`}
-            {@const collapsed = isGroupCollapsed(groupKey)}
-            <div class="flex flex-col">
-              <button
-                type="button"
-                class="hover:bg-muted/40 flex items-center gap-1 rounded-md px-1.5 py-1 text-left transition-colors"
-                onclick={() => toggleGroup(groupKey)}
-              >
-                <span class="text-muted-foreground shrink-0">
-                  {#if collapsed}
-                    <ChevronRightIcon class="size-3.5" />
-                  {:else}
-                    <ChevronDownIcon class="size-3.5" />
-                  {/if}
-                </span>
-                <FolderGit2Icon class="text-muted-foreground size-3.5 shrink-0" />
-                <span class="min-w-0 flex-1 truncate text-[12px] font-semibold">
-                  {group.projectName}
-                </span>
-                {#if group.isLocal}
-                  <span
-                    class="text-warn/80 shrink-0 text-[9px] font-semibold tracking-wide uppercase"
-                  >
-                    {m.projects_identity_local()}
-                  </span>
-                {/if}
-                {#if groupRunningCount(group.entries) > 0}
-                  <span class="text-signal flex shrink-0 items-center gap-0.5 text-[10px]">
-                    <span class="bg-signal size-1.5 rounded-full"></span>
-                    {groupRunningCount(group.entries)}
-                  </span>
-                {/if}
-                {#if groupAttentionCount(group.entries) > 0}
-                  <Badge variant="destructive" class="px-1 py-0 text-[10px] leading-tight">
-                    {groupAttentionCount(group.entries)}
-                  </Badge>
-                {/if}
-                <span class="text-muted-foreground text-[10px]">{group.entries.length}</span>
-              </button>
-              {#if !collapsed}
-                <div class="mt-0.5 flex flex-col gap-0.5 pl-2">
-                  {#each group.entries as entry (entry.key)}
-                    <WorkspaceRow {entry} showProject={false} {onNavigate} />
-                  {/each}
-                </div>
-              {/if}
-            </div>
+            <ProjectWorkspaceGroup
+              {group}
+              alignToggle={alignOverviewToggle}
+              expanded={isGroupExpanded(group.projectId)}
+              onToggle={() => toggleGroup(group.projectId)}
+              {onNavigate}
+            />
           {/each}
         </div>
       {/if}
@@ -576,7 +612,7 @@
       {/if}
 
       {#if rows.length === 0}
-        {#if sync.sessionsLoading && workspaceSessions.length === 0}
+        {#if sync.sessionsLoading && projectSessions.length === 0}
           <div class="text-muted-foreground flex items-center justify-center gap-2 p-3 text-[12px]">
             <LoaderCircleIcon class="size-3.5 animate-spin" />
             {m.common_loading()}
@@ -617,6 +653,8 @@
                 session={row.session}
                 active={activeSessionId === row.session.session_id}
                 forked={row.depth > 0}
+                showNode={showSessionNode}
+                showBranch={showSessionBranch}
                 {onNavigate}
               />
             </li>
@@ -635,66 +673,6 @@
             {m.shell_load_more()}
           </button>
         {/if}
-      {/if}
-
-      {#if !filtering && otherGroups.length > 0}
-        <div class="border-border mt-3 flex flex-col gap-1 border-t pt-2">
-          <div class="flex items-center justify-between px-1">
-            <span class="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
-              {m.shell_other_workspaces()}
-            </span>
-            <span class="text-muted-foreground/70 text-[10px] tabular-nums">
-              {otherGroups.reduce((total, group) => total + group.entries.length, 0)}
-            </span>
-          </div>
-          {#each otherGroups as group (group.projectId)}
-            {@const groupKey = `project:${group.projectId}`}
-            {@const collapsed = isGroupCollapsed(groupKey)}
-            <div class="flex flex-col">
-              <button
-                type="button"
-                class="hover:bg-muted/40 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-left transition-colors"
-                onclick={() => toggleGroup(groupKey)}
-              >
-                <span class="text-muted-foreground shrink-0">
-                  {#if collapsed}
-                    <ChevronRightIcon class="size-3" />
-                  {:else}
-                    <ChevronDownIcon class="size-3" />
-                  {/if}
-                </span>
-                <span class="min-w-0 flex-1 truncate text-[11px] font-medium">
-                  {group.projectName}
-                </span>
-                {#if group.isLocal}
-                  <span
-                    class="text-warn/80 shrink-0 text-[8px] font-semibold tracking-wide uppercase"
-                  >
-                    {m.projects_identity_local()}
-                  </span>
-                {/if}
-                {#if groupRunningCount(group.entries) > 0}
-                  <span class="text-signal flex shrink-0 items-center gap-0.5 text-[9px]">
-                    <span class="bg-signal size-1.5 rounded-full"></span>
-                    {groupRunningCount(group.entries)}
-                  </span>
-                {/if}
-                {#if groupAttentionCount(group.entries) > 0}
-                  <Badge variant="destructive" class="px-1 py-0 text-[9px] leading-tight">
-                    {groupAttentionCount(group.entries)}
-                  </Badge>
-                {/if}
-              </button>
-              {#if !collapsed}
-                <div class="ml-2 flex flex-col gap-0.5">
-                  {#each group.entries as entry (entry.key)}
-                    <WorkspaceRow {entry} showProject={false} {onNavigate} />
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/each}
-        </div>
       {/if}
     {/if}
   </div>

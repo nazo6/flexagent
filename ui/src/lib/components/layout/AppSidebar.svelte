@@ -12,9 +12,9 @@
   import ConnectionMenu from "#lib/components/ConnectionMenu.svelte";
   import ProblemBadge from "#lib/components/ProblemBadge.svelte";
   import PanelLeftCloseIcon from "@lucide/svelte/icons/panel-left-close";
-  import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import FileCodeIcon from "@lucide/svelte/icons/file-code";
+  import MessageSquareIcon from "@lucide/svelte/icons/message-square";
   import SearchIcon from "@lucide/svelte/icons/search";
   import { cn } from "#lib/utils.ts";
 
@@ -38,9 +38,9 @@
   const SIDEBAR_PANELS: {
     id: WorkbenchSidebarPanelId;
     label: () => string;
-    icon: typeof FolderGit2Icon;
+    icon: typeof MessageSquareIcon;
   }[] = [
-    { id: "workspaces", label: () => m.workbench_panel_workspaces(), icon: FolderGit2Icon },
+    { id: "workspaces", label: () => m.workbench_panel_sessions(), icon: MessageSquareIcon },
     { id: "files", label: () => m.workbench_panel_files(), icon: FolderTreeIcon },
     { id: "changes", label: () => m.workbench_panel_changes(), icon: FileCodeIcon },
     { id: "code-search", label: () => m.workbench_panel_search(), icon: SearchIcon },
@@ -72,14 +72,14 @@
   <!-- Sidebar header. In a Window Controls Overlay window this is the left
        half of the title bar; see the `.wco-*` rules in app.css. -->
   <div
-    class="wco-titlebar wco-sidebar-header flex items-center justify-between border-b border-border px-3.5 py-3"
+    class="wco-titlebar wco-sidebar-header flex items-center justify-between border-b border-border px-3 py-2"
   >
     <a
       href="/projects"
-      class="flex items-center gap-2.5 font-semibold tracking-tight hover:opacity-80 transition-opacity"
+      class="flex items-center gap-2 font-semibold tracking-tight hover:opacity-80 transition-opacity"
       onclick={handleBrandClick}
     >
-      <BrandIcon bind:this={brand} class="size-7" />
+      <BrandIcon bind:this={brand} class="size-6" />
       <span class="text-sm">FlexAgent</span>
     </a>
     <button
@@ -93,9 +93,11 @@
     </button>
   </div>
 
-  <div class="border-b border-border p-2">
-    <WorkspaceSwitcher {current} {onNavigate} />
-  </div>
+  {#if current !== null}
+    <div class="border-b border-border p-1.5">
+      <WorkspaceSwitcher {current} {onNavigate} />
+    </div>
+  {/if}
 
   {#if showWorkbenchPanels}
     <div class="border-b border-border p-1">
@@ -107,7 +109,7 @@
             role="tab"
             aria-selected={sidebarPanel === panel.id}
             class={cn(
-              "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-md px-0.5 py-1 text-[10px] font-semibold transition-colors select-none",
+              "flex min-w-0 flex-1 flex-col items-center gap-0 rounded-md px-0.5 py-0.5 text-[10px] font-semibold leading-tight transition-colors select-none",
               sidebarPanel === panel.id
                 ? "bg-selection text-foreground ring-1 ring-signal/40 ring-inset"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",

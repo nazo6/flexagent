@@ -7,6 +7,7 @@
     sessionAttentionBadgeLabel,
     sessionNeedsAttention,
     sessionStatusLabel,
+    shortId,
   } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { toast } from "svelte-sonner";
@@ -31,13 +32,30 @@
     /** The session is the active chat tab in the current workspace. */
     active?: boolean;
     forked?: boolean;
+    /** Show the node name (when the project spans multiple machines). */
+    showNode?: boolean;
+    /** Show the git branch (when the project spans multiple worktrees/paths). */
+    showBranch?: boolean;
     onNavigate?: () => void;
   }
 
-  let { session, active = false, forked = false, onNavigate }: Props = $props();
+  let {
+    session,
+    active = false,
+    forked = false,
+    showNode = false,
+    showBranch = false,
+    onNavigate,
+  }: Props = $props();
 
   const node = $derived(sync.nodes.find((candidate) => candidate.node_id === session.node_id));
   const nodeAvail = $derived(getNodeAvailability(node, sync.wsConnected, sync.wsReconnecting));
+  const sublineParts = $derived.by(() => {
+    const parts: string[] = [];
+    if (showNode) parts.push(node?.name ?? shortId(session.node_id));
+    if (showBranch && session.git_branch) parts.push(session.git_branch);
+    return parts;
+  });
   const isArchived = $derived(session.archived_at !== null);
   const isWaiting = $derived(isWaitingSessionStatus(session.status));
   const isError = $derived(session.archived_at === null && session.status === "error");
@@ -88,7 +106,7 @@
           onclick={onNavigate}
           aria-current={active ? "page" : undefined}
           class={cn(
-            "session-row group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors",
+            "session-row group flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[12px] leading-snug transition-colors",
             active
               ? "bg-selection text-foreground font-semibold ring-1 ring-signal/40 ring-inset"
               : isWaiting
@@ -141,7 +159,14 @@
               <GitForkIcon class="size-3" />
             </span>
           {/if}
-          <span class="min-w-0 flex-1 truncate">{session.title}</span>
+          <span class="flex min-w-0 flex-1 flex-col">
+            <span class="truncate">{session.title}</span>
+            {#if sublineParts.length > 0}
+              <span class="text-muted-foreground truncate text-[10px] leading-tight font-normal">
+                {sublineParts.join(" · ")}
+              </span>
+            {/if}
+          </span>
 
           {#if attentionLabel}
             <span
@@ -243,7 +268,7 @@
       <span class="text-background/70 flex items-center gap-1.5">
         <span class={cn("size-1.5 shrink-0 rounded-full", nodeAvail.dotColorClass)}></span>
         <span class="truncate">
-          {sessionStatusLabel(session.status)} ·
+          {sessionStatusLabel(session.status)} · {session.agent_id} ·
           {m.shell_node_status({
             node: node?.name ?? session.node_id,
             status: nodeAvail.statusText,

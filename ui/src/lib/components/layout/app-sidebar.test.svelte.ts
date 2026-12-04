@@ -7,7 +7,7 @@ import { sync } from "#lib/stores/app.svelte.ts";
 import { workbench } from "#lib/workbench/store.svelte.ts";
 import { workspaceRoute } from "#lib/workbench/route.ts";
 
-const COLLAPSED_PROJECTS_KEY = "fxg:sidebar_collapsed_projects";
+const EXPANDED_PROJECTS_KEY = "fxg:sidebar_expanded_projects";
 
 function node(nodeId: string, name: string, online = true): NodeSummary {
   return {
@@ -144,12 +144,20 @@ describe("AppSidebar workspace overview", () => {
     const { component, text } = render(target);
     try {
       expect(text).toContain("alpha-app");
-      expect(text).toContain("main");
-      expect(text).toContain("feat/remote");
       expect(text).toContain("laptop");
       expect(text).toContain("desktop");
-      // Both rows are under one project group.
-      expect(occurrences(text, "alpha-app")).toBeGreaterThanOrEqual(1);
+      // Collapsed to one project row by default; expanding reveals individual workspaces.
+      expect(occurrences(text, "alpha-app")).toBe(1);
+
+      const toggle = target.querySelector<HTMLButtonElement>(
+        'button[aria-label="Toggle project workspaces"]',
+      );
+      expect(toggle).not.toBeNull();
+      toggle?.click();
+      flushSync();
+
+      expect(target.textContent).toContain("main");
+      expect(target.textContent).toContain("feat/remote");
     } finally {
       unmount(component);
     }
@@ -183,18 +191,33 @@ describe("AppSidebar workspace overview", () => {
       unmount(component);
     }
   });
+
+  it("does not render a duplicate workspace switcher in overview mode", () => {
+    const target = seedOverview([
+      project("alpha-app", "alpha-app", [binding("node-1", "/repo/alpha", "main")]),
+    ]);
+    const { component } = render(target);
+    try {
+      const switcher = target.querySelector('button[aria-label="Switch project"]');
+      expect(switcher).toBeNull();
+    } finally {
+      unmount(component);
+    }
+  });
 });
 
 describe("AppSidebar current workspace", () => {
-  it("shows only this workspace's sessions and links them as workspace tabs", () => {
+  it("shows sessions across machines and worktrees in the same project while excluding other projects", () => {
     const target = seedWorkspace(
       "node-1",
       "/repo/alpha",
       [
         project("alpha-app", "alpha-app", [
           binding("node-1", "/repo/alpha", "main"),
+          binding("node-2", "/repo/alpha", "main"),
           binding("node-1", "/repo/alpha-wt", "feat/other", true),
         ]),
+        project("beta-app", "beta-app", [binding("node-1", "/repo/beta", "main")]),
       ],
       [
         session({
@@ -204,29 +227,113 @@ describe("AppSidebar current workspace", () => {
           status: "idle",
           node_id: "node-1",
           local_path: "/repo/alpha",
+          git_branch: "main",
         }),
         session({
-          session_id: "other",
+          session_id: "remote",
           project_id: "alpha-app",
-          title: "Other workspace session",
+          title: "Remote machine session",
+          status: "idle",
+          node_id: "node-2",
+          local_path: "/repo/alpha",
+          git_branch: "main",
+        }),
+        session({
+          session_id: "worktree",
+          project_id: "alpha-app",
+          title: "Worktree session",
           status: "idle",
           node_id: "node-1",
           local_path: "/repo/alpha-wt",
+          git_branch: "feat/other",
+        }),
+        session({
+          session_id: "other-project",
+          project_id: "beta-app",
+          title: "Other project session",
+          status: "idle",
+          node_id: "node-1",
+          local_path: "/repo/beta",
         }),
       ],
     );
     const { component, text } = render(target);
     try {
       expect(text).toContain("Current workspace session");
-      expect(text).not.toContain("Other workspace session");
-      // The other workspace is still visible as status/overview.
-      expect(text).toContain("Other workspaces");
+      expect(text).toContain("Remote machine session");
+      expect(text).toContain("Worktree session");
+      expect(text).toContain("desktop");
       expect(text).toContain("feat/other");
+      expect(text).not.toContain("Other project session");
+      expect(text).toContain("Sessions");
 
-      const link = target.querySelector<HTMLAnchorElement>(
+      const switcher = target.querySelector('button[aria-label="Switch project"]');
+      expect(switcher).not.toBeNull();
+      expect(switcher?.textContent).toContain("alpha-app");
+      expect(switcher?.textContent).toContain("main");
+
+      const currentLink = target.querySelector<HTMLAnchorElement>(
         `a[href="${workspaceRoute("node-1", "/repo/alpha")}?session=current"]`,
       );
-      expect(link).not.toBeNull();
+      const remoteLink = target.querySelector<HTMLAnchorElement>(
+        `a[href="${workspaceRoute("node-2", "/repo/alpha")}?session=remote"]`,
+      );
+      expect(currentLink).not.toBeNull();
+      expect(remoteLink).not.toBeNull();
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("surfaces running and attention counts from other projects on the switcher", () => {
+    const target = seedWorkspace(
+      "node-1",
+      "/repo/alpha",
+      [
+        project("alpha-app", "alpha-app", [
+          binding("node-1", "/repo/alpha", "main"),
+          binding("node-2", "/repo/alpha", "main"),
+        ]),
+        project("beta-app", "beta-app", [binding("node-2", "/repo/beta", "main")]),
+      ],
+      [
+        session({
+          session_id: "same-project-remote",
+          project_id: "alpha-app",
+          title: "Same project on another node",
+          status: "running",
+          node_id: "node-2",
+          local_path: "/repo/alpha",
+        }),
+        session({
+          session_id: "other-running",
+          project_id: "beta-app",
+          title: "Running elsewhere",
+          status: "running",
+          node_id: "node-2",
+          local_path: "/repo/beta",
+        }),
+        session({
+          session_id: "other-waiting",
+          project_id: "beta-app",
+          title: "Waiting elsewhere",
+          status: "waiting_permission",
+          node_id: "node-2",
+          local_path: "/repo/beta",
+        }),
+      ],
+    );
+    const { component } = render(target);
+    try {
+      const switcher = target.querySelector('button[aria-label="Switch project"]');
+      expect(
+        switcher?.querySelector('[aria-label="Other projects: 1 running"]')?.textContent?.trim(),
+      ).toBe("1");
+      expect(
+        switcher
+          ?.querySelector('[aria-label="Other projects: 1 need attention"]')
+          ?.textContent?.trim(),
+      ).toBe("1");
     } finally {
       unmount(component);
     }
@@ -319,23 +426,27 @@ describe("AppSidebar current workspace", () => {
   });
 });
 
-describe("AppSidebar project collapse", () => {
-  it("restores collapsed project groups on the next mount", () => {
+describe("AppSidebar project expansion", () => {
+  it("restores expanded multi-workspace project groups on the next mount", () => {
     const target = seedOverview([
-      project("alpha-app", "alpha-app", [binding("node-1", "/repo/alpha")]),
+      project("alpha-app", "alpha-app", [
+        binding("node-1", "/repo/alpha", "main"),
+        binding("node-2", "/repo/alpha", "feat/remote"),
+      ]),
     ]);
     const first = render(target);
-    const header = Array.from(target.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("alpha-app"),
+    expect(target.textContent).not.toContain("feat/remote");
+    const toggle = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Toggle project workspaces"]',
     );
-    header?.click();
+    toggle?.click();
     flushSync();
-    expect(localStorage.getItem(COLLAPSED_PROJECTS_KEY)).toBe('["project:alpha-app"]');
+    expect(localStorage.getItem(EXPANDED_PROJECTS_KEY)).toBe('["alpha-app"]');
     unmount(first.component);
 
     const second = render(target);
     try {
-      expect(target.textContent).not.toContain("main");
+      expect(target.textContent).toContain("feat/remote");
     } finally {
       unmount(second.component);
     }

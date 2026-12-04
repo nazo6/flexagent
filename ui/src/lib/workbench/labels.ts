@@ -19,7 +19,7 @@ export function presetLabel(preset: WorkbenchPreset): string {
 export function sidebarPanelLabel(panel: WorkbenchSidebarPanelId): string {
   switch (panel) {
     case "workspaces":
-      return m.workbench_panel_workspaces();
+      return m.workbench_panel_sessions();
     case "files":
       return m.workbench_panel_files();
     case "changes":
