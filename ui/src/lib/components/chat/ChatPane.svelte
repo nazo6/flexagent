@@ -650,7 +650,7 @@
         <div
           bind:this={chatContainer}
           onscroll={handleScroll}
-          class="app-scroll-centered h-full overflow-y-auto pt-11 pr-8 pb-3 pl-4 md:px-8 md:pt-3"
+          class="app-scroll-centered h-full overflow-y-auto pt-10 pr-8 pb-3 pl-4 md:px-8 md:pt-3"
         >
           <div class="mx-auto flex max-w-[760px] flex-col gap-4">
             <ProvisioningLogCard lines={provisioningLines} />

@@ -6,7 +6,7 @@
   import MobileDrawer from "./MobileDrawer.svelte";
   import SidebarReopen from "./SidebarReopen.svelte";
   import NewSessionDialog from "#lib/components/session/NewSessionDialog.svelte";
-  import { sessionNeedsAttention } from "#lib/session-status.ts";
+  import { countAttentionSessions } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
   import { uiTraits } from "#lib/ui-traits.svelte.ts";
@@ -29,9 +29,7 @@
   const SELF_CHROME_ROUTES = new Set(["/sessions/[id]", "/workspaces/[node_id]/[path_key]"]);
   const isSelfChromeRoute = $derived(SELF_CHROME_ROUTES.has(page.route.id ?? ""));
   const attentionCount = $derived(
-    sync.sessions.filter((session) =>
-      sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
-    ).length,
+    countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),
   );
   const drawerOpen = $derived(uiTraits.overlayNav && layoutState.mobileDrawerOpen);
 

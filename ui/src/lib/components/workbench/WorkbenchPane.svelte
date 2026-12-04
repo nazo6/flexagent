@@ -16,10 +16,26 @@
     maximized: boolean;
     /** Only one pane exists, so the welcome view can be the full landing page. */
     full: boolean;
+    topLeft: boolean;
+    topRight: boolean;
+    topRow: boolean;
+    attentionCount: number;
     workspace: WorkspaceViewData;
+    onOpenPalette?: () => void;
   }
 
-  let { leaf, active, maximized, full, workspace }: Props = $props();
+  let {
+    leaf,
+    active,
+    maximized,
+    full,
+    topLeft,
+    topRight,
+    topRow,
+    attentionCount,
+    workspace,
+    onOpenPalette,
+  }: Props = $props();
 
   type DropEdge = "left" | "right" | "top" | "bottom" | "center";
 
@@ -112,8 +128,14 @@
   <WorkspaceTabBar
     pane={leaf}
     sessions={workspace.sessions}
+    {workspace}
     {active}
     {maximized}
+    {topLeft}
+    {topRight}
+    {topRow}
+    preset={workbench.preset}
+    {attentionCount}
     onactivate={activateTab}
     onclose={closeTab}
     onpin={(key) => workbench.pinTab(key)}
@@ -122,6 +144,8 @@
     onmaximize={() => workbench.toggleMaximize(leaf.id)}
     onjoin={() => workbench.joinPane(leaf.id)}
     onnewterminal={() => workbench.openNewTerminal(leaf.id)}
+    onpreset={(preset) => workbench.applyPreset(preset)}
+    onopenpalette={onOpenPalette}
     {canJoin}
   />
 

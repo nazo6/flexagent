@@ -3,10 +3,14 @@
   import PaneWelcome from "./PaneWelcome.svelte";
   import WorkbenchTabContent from "./WorkbenchTabContent.svelte";
   import SidebarPanelHost from "./SidebarPanelHost.svelte";
-  import WorkspaceBar from "./WorkspaceBar.svelte";
   import type { WorkspaceViewData } from "./context.ts";
+  import ProblemBadge from "#lib/components/ProblemBadge.svelte";
+  import WorkspaceSwitcher from "#lib/components/layout/WorkspaceSwitcher.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import { registerOverlay } from "#lib/overlays.ts";
+  import { countAttentionSessions } from "#lib/session-status.ts";
+  import { layoutState } from "#lib/stores/layout.svelte.ts";
+  import { sync } from "#lib/stores/app.svelte.ts";
   import { cn } from "#lib/utils.ts";
   import type { DockLauncherId } from "#lib/dock/registry.ts";
   import { collectTabs, findTab, firstChatTab } from "#lib/workbench/tree.ts";
@@ -14,6 +18,8 @@
   import type { WorkbenchSidebarPanelId } from "#lib/workbench/types.ts";
   import FileCodeIcon from "@lucide/svelte/icons/file-code";
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
+  import MenuIcon from "@lucide/svelte/icons/menu";
+  import PlusIcon from "@lucide/svelte/icons/plus";
   import SearchIcon from "@lucide/svelte/icons/search";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import XIcon from "@lucide/svelte/icons/x";
@@ -25,6 +31,9 @@
 
   let { workspace, onOpenPalette }: Props = $props();
 
+  const attentionCount = $derived(
+    countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),
+  );
   const root = $derived(workbench.root);
   const activeTab = $derived(workbench.activeTab);
   const chatTab = $derived(
@@ -61,7 +70,7 @@
     if (key === lastActiveTabKey && version === lastOpenVersion) return;
     lastActiveTabKey = key;
     lastOpenVersion = version;
-    if (tab === null || tab.kind === "chat") {
+    if (tab === null || tab.kind === "chat" || tab.kind === "welcome") {
       if (tabSheetKey !== null) tabSheetKey = null;
       return;
     }
@@ -147,19 +156,68 @@
 
 <div class="bg-background relative flex h-full min-h-0 w-full flex-col overflow-hidden">
   {#if chatSessionId === null}
-    <div inert={sheetOpen}>
-      <WorkspaceBar
-        projectName={workspace.projectName}
-        localPath={workspace.localPath}
-        branch={workspace.branch}
-        node={workspace.node}
-        preset={workbench.preset}
-        onPreset={(preset) => workbench.applyPreset(preset)}
-        onNewTerminal={() => workbench.openNewTerminal()}
-        onNewSession={workspace.onNewSession}
-        {onOpenPalette}
-      />
-    </div>
+    <header
+      class="wco-titlebar wco-titlebar-bar bg-card/85 border-border relative z-20 flex h-11 shrink-0 items-center gap-1.5 border-b px-3 backdrop-blur"
+      inert={sheetOpen}
+    >
+      <button
+        type="button"
+        class="hover:bg-accent text-muted-foreground hover:text-foreground relative flex size-7 shrink-0 items-center justify-center rounded-md border"
+        onclick={() => layoutState.setMobileDrawer(true)}
+        title={m.shell_open_menu()}
+        aria-label={m.shell_open_menu()}
+      >
+        <MenuIcon class="size-4" />
+        {#if attentionCount > 0}
+          <span
+            class="bg-destructive text-destructive-foreground absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-bold"
+          >
+            {attentionCount > 99 ? "99+" : attentionCount}
+          </span>
+        {/if}
+      </button>
+
+      <div class="flex min-w-0 flex-1 items-center">
+        <WorkspaceSwitcher
+          current={{ nodeId: workspace.nodeId, localPath: workspace.localPath }}
+          variant="compact"
+          class="max-w-full"
+        />
+      </div>
+
+      <div class="flex shrink-0 items-center gap-1">
+        <ProblemBadge class="h-7 min-w-7 px-1.5" />
+        {#if onOpenPalette}
+          <button
+            type="button"
+            class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
+            onclick={onOpenPalette}
+            title={m.workbench_command_palette()}
+            aria-label={m.workbench_command_palette()}
+          >
+            <SearchIcon class="size-4" />
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
+          onclick={() => workbench.openNewTerminal()}
+          title={m.workbench_new_terminal()}
+          aria-label={m.workbench_new_terminal()}
+        >
+          <SquareTerminalIcon class="size-4" />
+        </button>
+        <button
+          type="button"
+          class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
+          onclick={workspace.onNewSession}
+          title={m.shell_new_session()}
+          aria-label={m.shell_new_session()}
+        >
+          <PlusIcon class="size-4" />
+        </button>
+      </div>
+    </header>
   {/if}
 
   <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden" inert={sheetOpen}>

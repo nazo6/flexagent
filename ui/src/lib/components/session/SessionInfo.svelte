@@ -55,10 +55,15 @@
       )}
       title={m.session_details_title()}
     >
-      <NodeStatusBadge {node} showNodeName showLabel={false} />
+      <NodeStatusBadge
+        {node}
+        showNodeName
+        showLabel={false}
+        class="min-w-0 max-w-[7rem] shrink [&>span:last-child]:truncate"
+      />
       {#if session.git_branch}
         <span class="opacity-40">·</span>
-        <span class="min-w-0 truncate font-mono">{session.git_branch}</span>
+        <span class="min-w-0 max-w-[8rem] truncate font-mono">{session.git_branch}</span>
       {/if}
       <ChevronDownIcon class="size-3 shrink-0" />
     </Popover.Trigger>

@@ -109,6 +109,26 @@ export function firstLeaf(node: PaneNode): PaneLeaf {
   return node.type === "leaf" ? node : firstLeaf(node.first);
 }
 
+/** Leaf touching the top-left corner of the pane tree. */
+export function topLeftLeafId(node: PaneNode): string {
+  return node.type === "leaf" ? node.id : topLeftLeafId(node.first);
+}
+
+/** Leaf touching the top-right corner of the pane tree. */
+export function topRightLeafId(node: PaneNode): string {
+  if (node.type === "leaf") return node.id;
+  return node.direction === "horizontal" ? topRightLeafId(node.second) : topRightLeafId(node.first);
+}
+
+/** Whether `leafId` sits along the top edge of the workbench tree. */
+export function isTopRowLeaf(node: PaneNode, leafId: string): boolean {
+  if (node.type === "leaf") return node.id === leafId;
+  if (node.direction === "horizontal") {
+    return isTopRowLeaf(node.first, leafId) || isTopRowLeaf(node.second, leafId);
+  }
+  return isTopRowLeaf(node.first, leafId);
+}
+
 export function activeLeaf(node: PaneNode, activePaneId: string): PaneLeaf {
   return findLeaf(node, activePaneId) ?? firstLeaf(node);
 }

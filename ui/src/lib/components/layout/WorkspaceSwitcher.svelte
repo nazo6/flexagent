@@ -1,5 +1,7 @@
 <script lang="ts">
   import * as Popover from "#lib/components/ui/popover/index.ts";
+  import { copyText } from "#lib/clipboard.ts";
+  import NodeStatusBadge from "#lib/components/NodeStatusBadge.svelte";
   import ProjectWorkspaceGroup from "./ProjectWorkspaceGroup.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
@@ -12,18 +14,23 @@
     groupWorkspaceEntries,
     workspaceLabel,
   } from "#lib/workbench/workspaces.ts";
+  import { toast } from "svelte-sonner";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
+  import CopyIcon from "@lucide/svelte/icons/copy";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
+  import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SearchIcon from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
 
   interface Props {
     current: WorkbenchContext;
+    variant?: "sidebar" | "compact";
+    class?: string;
     onNavigate?: () => void;
   }
 
-  let { current, onNavigate }: Props = $props();
+  let { current, variant = "sidebar", class: className = "", onNavigate }: Props = $props();
 
   let open = $state(false);
   let query = $state("");
@@ -92,6 +99,15 @@
       path: current.localPath,
     });
   }
+
+  async function copyPath(): Promise<void> {
+    try {
+      await copyText(current.localPath);
+      toast.success(m.session_working_dir_copied());
+    } catch {
+      toast.error(m.settings_copy_failed());
+    }
+  }
 </script>
 
 <Popover.Root bind:open>
@@ -101,24 +117,36 @@
         {...props}
         type="button"
         class={cn(
-          "border-border bg-chip hover:bg-accent/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors",
+          variant === "compact"
+            ? "hover:bg-accent text-foreground flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded-sm px-1.5 text-left transition-colors"
+            : "border-border bg-chip hover:bg-accent/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors",
           open && "bg-accent/50",
+          className,
         )}
         title={m.shell_switch_project()}
         aria-label={m.shell_switch_project()}
       >
         <FolderGit2Icon class="text-muted-foreground size-3.5 shrink-0" />
-        <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span class="truncate text-[12px] font-semibold">{heading}</span>
-          {#if currentEntry?.projectIsLocal}
-            <span class="text-warn/80 shrink-0 text-[9px] font-semibold tracking-wide uppercase">
-              {m.projects_identity_local()}
+        {#if variant === "compact"}
+          <span class="truncate text-[12px] font-medium">{heading}</span>
+          {#if currentEntry?.branch}
+            <span class="text-muted-foreground hidden shrink-0 font-mono text-[11px] sm:inline">
+              / {currentEntry.branch}
             </span>
           {/if}
-          <span class="text-muted-foreground min-w-0 truncate text-[10px]">
-            {currentNode === null ? subheading : `${subheading} · ${currentNode.name}`}
+        {:else}
+          <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span class="truncate text-[12px] font-semibold">{heading}</span>
+            {#if currentEntry?.projectIsLocal}
+              <span class="text-warn/80 shrink-0 text-[9px] font-semibold tracking-wide uppercase">
+                {m.projects_identity_local()}
+              </span>
+            {/if}
+            <span class="text-muted-foreground min-w-0 truncate text-[10px]">
+              {currentNode === null ? subheading : `${subheading} · ${currentNode.name}`}
+            </span>
           </span>
-        </span>
+        {/if}
         {#if otherRunningCount > 0}
           <span
             class="text-signal flex shrink-0 items-center gap-0.5 text-[10px] font-medium tabular-nums"
@@ -138,7 +166,7 @@
             {otherAttentionCount}
           </span>
         {/if}
-        <ChevronsUpDownIcon class="text-muted-foreground size-3.5 shrink-0" />
+        <ChevronsUpDownIcon class="text-muted-foreground size-3 shrink-0" />
       </button>
     {/snippet}
   </Popover.Trigger>
@@ -147,6 +175,27 @@
     align="start"
     class="w-[min(23rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0"
   >
+    <div class="border-border bg-card/40 flex flex-col gap-1 border-b px-2.5 py-2">
+      <div class="flex items-center justify-between gap-2">
+        <NodeStatusBadge node={currentNode} showNodeName />
+        {#if currentEntry?.branch}
+          <span class="text-muted-foreground flex min-w-0 items-center gap-1 font-mono text-[11px]">
+            <GitBranchIcon class="size-3 shrink-0" />
+            <span class="truncate">{currentEntry.branch}</span>
+          </span>
+        {/if}
+      </div>
+      <button
+        type="button"
+        class="text-muted-foreground hover:text-foreground flex min-w-0 items-center gap-1 text-left font-mono text-[11px] transition-colors"
+        title={m.session_working_dir_copy_title({ path: current.localPath })}
+        onclick={() => void copyPath()}
+      >
+        <span class="truncate">{current.localPath}</span>
+        <CopyIcon class="size-3 shrink-0" />
+      </button>
+    </div>
+
     <div class="border-b p-1.5">
       <div class="relative flex items-center">
         <SearchIcon class="text-muted-foreground pointer-events-none absolute left-2 size-3.5" />

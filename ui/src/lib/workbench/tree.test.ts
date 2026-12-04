@@ -6,11 +6,14 @@ import {
   createLeaf,
   findTab,
   focusTab,
+  isTopRowLeaf,
   moveTab,
   removeTab,
   splitLeaf,
   splitTabToEdge,
   joinLeaf,
+  topLeftLeafId,
+  topRightLeafId,
   updateTab,
 } from "./tree.ts";
 import {
@@ -226,5 +229,28 @@ describe("workbench tree", () => {
     expect(clampRatio(100)).toBe(95);
     expect(clampRatio(Number.NaN)).toBe(50);
     expect(clampRatio(42)).toBe(42);
+  });
+
+  it("identifies top-left, top-right and top-row leaves", () => {
+    const single = createLeaf("p1");
+    expect(topLeftLeafId(single)).toBe("p1");
+    expect(topRightLeafId(single)).toBe("p1");
+    expect(isTopRowLeaf(single, "p1")).toBe(true);
+
+    // Develop-like tree: left pane ("p1") | right column (top "p2" / bottom "p3")
+    const horizontal = splitLeaf(single, "p1", "horizontal", "p2").root;
+    const nested = splitLeaf(horizontal, "p2", "vertical", "p3").root;
+    expect(topLeftLeafId(nested)).toBe("p1");
+    expect(topRightLeafId(nested)).toBe("p2");
+    expect(isTopRowLeaf(nested, "p1")).toBe(true);
+    expect(isTopRowLeaf(nested, "p2")).toBe(true);
+    expect(isTopRowLeaf(nested, "p3")).toBe(false);
+
+    // Vertical root: top "p1" / bottom "p2"
+    const vertical = splitLeaf(single, "p1", "vertical", "p2").root;
+    expect(topLeftLeafId(vertical)).toBe("p1");
+    expect(topRightLeafId(vertical)).toBe("p1");
+    expect(isTopRowLeaf(vertical, "p1")).toBe(true);
+    expect(isTopRowLeaf(vertical, "p2")).toBe(false);
   });
 });

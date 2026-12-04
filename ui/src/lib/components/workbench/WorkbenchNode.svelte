@@ -2,20 +2,36 @@
   import Self from "./WorkbenchNode.svelte";
   import WorkbenchPane from "./WorkbenchPane.svelte";
   import type { WorkspaceViewData } from "./context.ts";
-  import { clampRatio } from "#lib/workbench/tree.ts";
+  import { clampRatio, isTopRowLeaf } from "#lib/workbench/tree.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { PaneNode } from "#lib/workbench/types.ts";
   import { cn } from "#lib/utils.ts";
 
   interface Props {
     node: PaneNode;
+    displayRoot: PaneNode;
     activePaneId: string;
     maximizedPaneId: string | null;
     full: boolean;
+    topLeftId: string;
+    topRightId: string;
+    attentionCount: number;
     workspace: WorkspaceViewData;
+    onOpenPalette?: () => void;
   }
 
-  let { node, activePaneId, maximizedPaneId, full, workspace }: Props = $props();
+  let {
+    node,
+    displayRoot,
+    activePaneId,
+    maximizedPaneId,
+    full,
+    topLeftId,
+    topRightId,
+    attentionCount,
+    workspace,
+    onOpenPalette,
+  }: Props = $props();
 
   let container = $state<HTMLDivElement | null>(null);
   let dragRatio = $state<number | null>(null);
@@ -73,7 +89,18 @@
     class={cn("flex h-full min-h-0 w-full min-w-0 flex-1", horizontal ? "flex-row" : "flex-col")}
   >
     <div class="min-h-0 min-w-0" style={horizontal ? `width:${ratio}%;` : `height:${ratio}%;`}>
-      <Self node={node.first} {activePaneId} {maximizedPaneId} {full} {workspace} />
+      <Self
+        node={node.first}
+        {displayRoot}
+        {activePaneId}
+        {maximizedPaneId}
+        {full}
+        {topLeftId}
+        {topRightId}
+        {attentionCount}
+        {workspace}
+        {onOpenPalette}
+      />
     </div>
 
     <button
@@ -113,7 +140,18 @@
     </button>
 
     <div class="min-h-0 min-w-0 flex-1">
-      <Self node={node.second} {activePaneId} {maximizedPaneId} {full} {workspace} />
+      <Self
+        node={node.second}
+        {displayRoot}
+        {activePaneId}
+        {maximizedPaneId}
+        {full}
+        {topLeftId}
+        {topRightId}
+        {attentionCount}
+        {workspace}
+        {onOpenPalette}
+      />
     </div>
   </div>
 {:else}
@@ -122,6 +160,11 @@
     active={node.id === activePaneId}
     maximized={maximizedPaneId === node.id}
     {full}
+    topLeft={node.id === topLeftId}
+    topRight={node.id === topRightId}
+    topRow={isTopRowLeaf(displayRoot, node.id)}
+    {attentionCount}
     {workspace}
+    {onOpenPalette}
   />
 {/if}

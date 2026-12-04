@@ -62,7 +62,7 @@
   </div>
 
   <div class="flex items-center gap-1">
-    <ProblemBadge class="size-8 px-0" />
+    <ProblemBadge class="h-8 min-w-8 px-1.5" />
     <a
       href="/search"
       class="hover:bg-accent flex size-8 items-center justify-center rounded-md border text-muted-foreground"

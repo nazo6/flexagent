@@ -13,7 +13,7 @@
     SessionUsage,
   } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
-  import { sessionNeedsAttention } from "#lib/session-status.ts";
+  import { countAttentionSessions } from "#lib/session-status.ts";
   import { problems } from "#lib/stores/problems.svelte.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
@@ -82,11 +82,7 @@
   const actionsHidden = $derived(actionsCollapsed && problems.problems.length === 0);
 
   const otherAttentionCount = $derived(
-    sync.sessions.filter(
-      (s) =>
-        s.session_id !== session?.session_id &&
-        sessionNeedsAttention(s, sync.hasUnseenActivity(s.session_id)),
-    ).length,
+    countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id), session?.session_id),
   );
 
   // The quota control is a single instance: in the top bar when the header has
@@ -141,8 +137,12 @@
       </button>
     {/if}
     <!-- On desktop the sidebar footer owns the badge; when the sidebar is
-         collapsed this header is the only remaining place for it. -->
-    <ProblemBadge class={layoutState.sidebarCollapsed ? "size-7 px-0" : "size-7 px-0 lg:hidden"} />
+         collapsed the workbench bar/tab bar owns it if `showSidebarToggle` is false. -->
+    <ProblemBadge
+      class={layoutState.sidebarCollapsed && showSidebarToggle
+        ? "h-7 min-w-7 px-1.5"
+        : "h-7 min-w-7 px-1.5 lg:hidden"}
+    />
     {#if session && showDock}
       <div
         class="border-border flex items-center rounded-md border p-0.5 lg:hidden"
@@ -197,7 +197,7 @@
   <!-- In an installed desktop PWA this row also serves as the window title bar
        (Window Controls Overlay); see the `.wco-*` rules in app.css. -->
   <div
-    class={cn("wco-titlebar-row flex items-center gap-2 px-3 lg:px-4", compact ? "h-10" : "h-12")}
+    class={cn("wco-titlebar-row flex items-center gap-2 px-3 lg:px-4", compact ? "h-9" : "h-11")}
   >
     <!-- Mobile: open the session drawer -->
     <button
@@ -286,7 +286,7 @@
     id="session-compact-actions"
     class={cn(
       "absolute inset-x-0 z-20 h-8 overflow-hidden md:hidden",
-      compact ? "top-10" : "top-12",
+      compact ? "top-9" : "top-11",
     )}
     inert={actionsHidden}
     aria-hidden={actionsHidden}
