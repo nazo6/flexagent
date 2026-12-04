@@ -6,7 +6,7 @@
   import { shortId } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { cn } from "#lib/utils.ts";
-  import { workspaceRoute } from "#lib/workbench/route.ts";
+  import { projectRoute } from "#lib/workbench/route.ts";
   import { workspaceLabel, type WorkspaceProjectGroup } from "#lib/workbench/workspaces.ts";
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -114,10 +114,10 @@
       {/if}
 
       <a
-        href={workspaceRoute(primaryEntry.nodeId, primaryEntry.localPath)}
+        href={projectRoute(group.projectId)}
         onclick={onNavigate}
-        aria-current={highlightGroup ? "page" : undefined}
-        title={primaryEntry.localPath}
+        aria-current={highlightGroup ? "true" : undefined}
+        title={m.project_home_title()}
         class={cn(
           "group flex min-w-0 flex-1 items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition-colors",
           highlightGroup
@@ -188,7 +188,7 @@
       </a>
     </div>
 
-    {#if hasMultiple && expanded}
+    {#if !hasMultiple || expanded}
       <div class="border-border mt-0.5 ml-2.5 flex flex-col gap-0.5 border-l pl-2">
         {#each entries as entry (entry.key)}
           <WorkspaceRow

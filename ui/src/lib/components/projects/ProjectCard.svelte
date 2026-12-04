@@ -6,6 +6,7 @@
   import type { ProjectSummary, WorktreeInfo } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
   import type { ResourceEntry } from "#lib/stores/resource.svelte.ts";
+  import { projectRoute } from "#lib/workbench/route.ts";
   import AlertTriangleIcon from "@lucide/svelte/icons/alert-triangle";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
@@ -59,7 +60,9 @@
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div class="flex min-w-0 flex-col gap-1">
       <div class="flex flex-wrap items-center gap-2">
-        <h2 class="truncate text-sm font-semibold tracking-tight">{project.name}</h2>
+        <h2 class="truncate text-sm font-semibold tracking-tight">
+          <a href={projectRoute(project.project_id)} class="hover:underline">{project.name}</a>
+        </h2>
         {#if isLocal}
           <Badge
             class="border-warn/35 bg-warn-soft text-warn gap-1"

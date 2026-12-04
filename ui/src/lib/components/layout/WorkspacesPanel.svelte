@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from "$app/state";
   import * as Popover from "#lib/components/ui/popover/index.ts";
   import * as Select from "#lib/components/ui/select/index.ts";
   import ProjectWorkspaceGroup from "./ProjectWorkspaceGroup.svelte";
@@ -8,6 +9,7 @@
   import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
   import { sessionNeedsAttention, shortId } from "#lib/session-status.ts";
   import { cn } from "#lib/utils.ts";
+  import { decodeProjectId } from "#lib/workbench/route.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import { workspaceWorkbenchKey, type WorkbenchContext } from "#lib/workbench/types.ts";
   import { buildWorkspaceEntries, groupWorkspaceEntries } from "#lib/workbench/workspaces.ts";
@@ -101,10 +103,15 @@
   );
   const entries = $derived(buildWorkspaceEntries(sync.projects, sync.sessions));
   const currentEntry = $derived(entries.find((entry) => entry.key === currentKey) ?? null);
+  const routeProjectId = $derived(
+    page.route.id === "/projects/[project_key]"
+      ? decodeProjectId(page.params.project_key ?? "")
+      : null,
+  );
   const currentProjectId = $derived(
     currentEntry?.projectId ??
       (current === null
-        ? null
+        ? routeProjectId
         : (sync.sessions.find(
             (session) =>
               session.node_id === current.nodeId && session.local_path === current.localPath,
@@ -282,7 +289,15 @@
     });
   });
   const overviewGroups = $derived(groupWorkspaceEntries(overviewEntries));
+  const otherProjectGroups = $derived(
+    currentProjectId === null
+      ? []
+      : groupWorkspaceEntries(
+          overviewEntries.filter((entry) => entry.projectId !== currentProjectId),
+        ),
+  );
   const alignOverviewToggle = $derived(overviewGroups.some((group) => group.entries.length > 1));
+  const alignOtherToggle = $derived(otherProjectGroups.some((group) => group.entries.length > 1));
   const filtering = $derived(
     searchQuery.trim() !== "" ||
       filterNodeId !== null ||
@@ -304,7 +319,7 @@
 
   function isGroupExpanded(projectId: string): boolean {
     if (searchQuery.trim() !== "") return true;
-    return expandedProjects[projectId] ?? false;
+    return expandedProjects[projectId] ?? projectId === currentProjectId;
   }
 
   function selectTab(tab: SidebarTab): void {
@@ -345,7 +360,7 @@
   function startSession(): void {
     sessionLauncher.launch(
       current === null
-        ? {}
+        ? { project: routeProjectId ?? undefined }
         : { project: currentProjectId ?? undefined, node: current.nodeId, path: current.localPath },
     );
     onNavigate?.();
@@ -673,6 +688,29 @@
             {m.shell_load_more()}
           </button>
         {/if}
+      {/if}
+
+      {#if otherProjectGroups.length > 0}
+        <div class="border-border mt-2 border-t pt-2">
+          <div
+            class="text-muted-foreground px-1 pb-1 text-[10px] font-semibold tracking-wide uppercase"
+          >
+            {m.shell_other_projects()}
+          </div>
+          <div class="flex flex-col gap-0.5">
+            {#each otherProjectGroups as group (group.projectId)}
+              <ProjectWorkspaceGroup
+                {group}
+                {currentKey}
+                {currentProjectId}
+                alignToggle={alignOtherToggle}
+                expanded={isGroupExpanded(group.projectId)}
+                onToggle={() => toggleGroup(group.projectId)}
+                {onNavigate}
+              />
+            {/each}
+          </div>
+        </div>
       {/if}
     {/if}
   </div>

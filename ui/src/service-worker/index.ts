@@ -18,6 +18,7 @@
 import { version } from "$app/env";
 import { assets, immutable } from "$app/manifest";
 import { urlBase64ToUint8Array } from "#lib/push-keys.ts";
+import { sessionWorkspaceRoute } from "#lib/workbench/route.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -209,9 +210,31 @@ async function showFailure(payload: PushPayload, message: string): Promise<void>
   });
 }
 
+/** Resolves a notification's session to its project-rooted workspace URL. */
+async function sessionTarget(sessionId: string): Promise<string> {
+  try {
+    const response = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+      credentials: "same-origin",
+    });
+    if (!response.ok) return "/projects";
+    const detail = (await response.json()) as {
+      session: {
+        session_id: string;
+        project_id: string;
+        node_id: string;
+        local_path: string;
+      };
+    };
+    return sessionWorkspaceRoute(detail.session);
+  } catch {
+    // A notification tap while the hub is unreachable should still open the app.
+    return "/projects";
+  }
+}
+
 /** Focus an existing app window, or open a new one. */
 async function openApp(sessionId: string | undefined): Promise<void> {
-  const target = sessionId ? `/sessions/${sessionId}` : "/projects";
+  const target = sessionId ? await sessionTarget(sessionId) : "/projects";
   const windows = await self.clients.matchAll({
     type: "window",
     includeUncontrolled: true,

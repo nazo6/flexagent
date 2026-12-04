@@ -9,6 +9,7 @@
   import { m } from "#lib/paraglide/messages.js";
   import { shortId } from "#lib/session-status.ts";
   import { connection, sync } from "#lib/stores/app.svelte.ts";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
   import { toast } from "svelte-sonner";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
 
@@ -103,12 +104,14 @@
                 <Badge variant="secondary">{nodeName(log.node_id)}</Badge>
               {/if}
               {#if log.session_id}
-                <a
+                {@const sessionId = log.session_id}
+                <button
+                  type="button"
                   class="ml-auto text-[13px] font-medium hover:underline"
-                  href={`/sessions/${log.session_id}`}
+                  onclick={() => void openSessionById(sessionId)}
                 >
-                  {sessionTitle(log.session_id)}
-                </a>
+                  {sessionTitle(sessionId)}
+                </button>
               {/if}
             </div>
             {#if log.client_user_agent}

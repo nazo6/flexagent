@@ -29,7 +29,7 @@
 </script>
 
 <a
-  href={workspaceRoute(entry.nodeId, entry.localPath)}
+  href={workspaceRoute(entry.projectId, entry.nodeId, entry.localPath)}
   onclick={onNavigate}
   aria-current={active ? "page" : undefined}
   title={entry.localPath}

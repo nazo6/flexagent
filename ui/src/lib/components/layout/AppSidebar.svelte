@@ -27,7 +27,7 @@
   let brand = $state<ReturnType<typeof BrandIcon> | null>(null);
 
   const workbenchRoute = $derived(
-    page.route.id === "/sessions/[id]" || page.route.id === "/workspaces/[node_id]/[path_key]",
+    page.route.id === "/projects/[project_key]/workspaces/[node_id]/[path_key]",
   );
   const current = $derived(workbenchRoute ? workbench.context : null);
   const showWorkbenchPanels = $derived(workbenchRoute && current !== null);

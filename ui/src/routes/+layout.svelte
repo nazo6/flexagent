@@ -15,6 +15,7 @@
   import { initViewport } from "#lib/viewport.ts";
   import { closeTopOverlay } from "#lib/overlays.ts";
   import { uiTraits } from "#lib/ui-traits.svelte.ts";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
   import type { RecoveryAction } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { ModeWatcher } from "mode-watcher";
@@ -89,7 +90,7 @@
         break;
       case "resume_with_replay":
       case "show_logs":
-        void goto(`/sessions/${action.session_id}`);
+        if (action.session_id !== null) void openSessionById(action.session_id);
         break;
       case "reinstall_agent":
         void goto(nodeSettingsPath("agents", action.node_id));

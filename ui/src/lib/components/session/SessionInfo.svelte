@@ -14,6 +14,7 @@
   import { formatEpochMs } from "#lib/format.ts";
   import { sessionStatusLabel } from "#lib/session-status.ts";
   import { m } from "#lib/paraglide/messages.js";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
   import { cn } from "#lib/utils.ts";
   import { toast } from "svelte-sonner";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -141,14 +142,16 @@
         <dd class="font-mono text-[11px]">{formatEpochMs(session.updated_at)}</dd>
 
         {#if session.parent_session_id}
+          {@const parentSessionId = session.parent_session_id}
           <dt class="text-muted-foreground">{m.session_details_forked_from()}</dt>
           <dd>
-            <a
+            <button
+              type="button"
               class="text-primary underline underline-offset-2"
-              href={`/sessions/${session.parent_session_id}`}
+              onclick={() => void openSessionById(parentSessionId)}
             >
-              {session.parent_session_id.slice(0, 8)}
-            </a>
+              {parentSessionId.slice(0, 8)}
+            </button>
           </dd>
         {/if}
 

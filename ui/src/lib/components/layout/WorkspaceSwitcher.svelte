@@ -9,6 +9,7 @@
   import { cn } from "#lib/utils.ts";
   import type { WorkbenchContext } from "#lib/workbench/types.ts";
   import { workspaceWorkbenchKey } from "#lib/workbench/types.ts";
+  import { projectRoute } from "#lib/workbench/route.ts";
   import {
     buildWorkspaceEntries,
     groupWorkspaceEntries,
@@ -240,6 +241,16 @@
         <PlusIcon class="size-3.5 shrink-0" />
         <span class="truncate">{m.shell_new_session()}</span>
       </button>
+      {#if currentProjectId !== null}
+        <a
+          href={projectRoute(currentProjectId)}
+          onclick={close}
+          class="text-muted-foreground hover:bg-accent hover:text-foreground flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors"
+        >
+          <FolderGit2Icon class="size-3.5" />
+          {m.project_home_title()}
+        </a>
+      {/if}
       <a
         href="/projects"
         onclick={close}

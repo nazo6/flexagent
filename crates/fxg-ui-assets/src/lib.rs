@@ -34,7 +34,7 @@ pub fn resolve(path: &str) -> Option<rust_embed::EmbeddedFile> {
     if let Some(file) = get(normalized) {
         return Some(file);
     }
-    // Client-side routes (e.g. `/sessions/<id>`) fall back to index.html
+    // Client-side routes (e.g. `/projects/<id>/workspaces/...`) fall back to index.html
     let last_segment = normalized.rsplit('/').next().unwrap_or_default();
     if !last_segment.contains('.') {
         return get("index.html");

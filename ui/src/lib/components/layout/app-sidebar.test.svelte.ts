@@ -5,7 +5,7 @@ import type { NodeSummary, ProjectSummary, SessionSummary } from "#lib/generated
 import AppSidebar from "./AppSidebar.svelte";
 import { sync } from "#lib/stores/app.svelte.ts";
 import { workbench } from "#lib/workbench/store.svelte.ts";
-import { workspaceRoute } from "#lib/workbench/route.ts";
+import { projectRoute, workspaceRoute } from "#lib/workbench/route.ts";
 
 const EXPANDED_PROJECTS_KEY = "fxg:sidebar_expanded_projects";
 
@@ -109,8 +109,18 @@ function seedWorkspace(
   sessions: SessionSummary[] = [],
 ): HTMLElement {
   resetStore();
-  page.route.id = "/workspaces/[node_id]/[path_key]";
-  page.url = new URL(`http://localhost${workspaceRoute(nodeId, localPath)}`);
+  const projectId =
+    projects.find((candidate) =>
+      candidate.bindings.some(
+        (binding) => binding.node_id === nodeId && binding.local_path === localPath,
+      ),
+    )?.project_id ??
+    sessions.find((session) => session.node_id === nodeId && session.local_path === localPath)
+      ?.project_id ??
+    projects[0]?.project_id ??
+    "";
+  page.route.id = "/projects/[project_key]/workspaces/[node_id]/[path_key]";
+  page.url = new URL(`http://localhost${workspaceRoute(projectId, nodeId, localPath)}`);
   sync.projects = projects;
   sync.nodes = [node("node-1", "laptop"), node("node-2", "desktop")];
   sync.sessions = sessions;
@@ -185,8 +195,13 @@ describe("AppSidebar workspace overview", () => {
     const { component, text } = render(target);
     try {
       expect(text).toContain("feat/empty");
-      const link = target.querySelector<HTMLAnchorElement>('a[href^="/workspaces/node-1/"]');
+      const link = target.querySelector<HTMLAnchorElement>(
+        `a[href="${workspaceRoute("empty-wt", "node-1", "/repo-wt-empty")}"]`,
+      );
       expect(link).not.toBeNull();
+      expect(
+        target.querySelector<HTMLAnchorElement>(`a[href="${projectRoute("empty-wt")}"]`),
+      ).not.toBeNull();
     } finally {
       unmount(component);
     }
@@ -265,6 +280,8 @@ describe("AppSidebar current workspace", () => {
       expect(text).toContain("desktop");
       expect(text).toContain("feat/other");
       expect(text).not.toContain("Other project session");
+      expect(text).toContain("Other projects");
+      expect(text).toContain("beta-app");
       expect(text).toContain("Sessions");
 
       const switcher = target.querySelector('button[aria-label="Switch project"]');
@@ -273,10 +290,10 @@ describe("AppSidebar current workspace", () => {
       expect(switcher?.textContent).toContain("main");
 
       const currentLink = target.querySelector<HTMLAnchorElement>(
-        `a[href="${workspaceRoute("node-1", "/repo/alpha")}?session=current"]`,
+        `a[href="${workspaceRoute("alpha-app", "node-1", "/repo/alpha")}?session=current"]`,
       );
       const remoteLink = target.querySelector<HTMLAnchorElement>(
-        `a[href="${workspaceRoute("node-2", "/repo/alpha")}?session=remote"]`,
+        `a[href="${workspaceRoute("alpha-app", "node-2", "/repo/alpha")}?session=remote"]`,
       );
       expect(currentLink).not.toBeNull();
       expect(remoteLink).not.toBeNull();
@@ -370,10 +387,10 @@ describe("AppSidebar current workspace", () => {
     const { component } = render(target);
     try {
       const parent = target.querySelector<HTMLAnchorElement>(
-        `a[href="${workspaceRoute("node-1", "/repo/alpha")}?session=parent"]`,
+        `a[href="${workspaceRoute("alpha-app", "node-1", "/repo/alpha")}?session=parent"]`,
       );
       const child = target.querySelector<HTMLAnchorElement>(
-        `a[href="${workspaceRoute("node-1", "/repo/alpha")}?session=child"]`,
+        `a[href="${workspaceRoute("alpha-app", "node-1", "/repo/alpha")}?session=child"]`,
       );
       expect(parent?.closest("li")?.getAttribute("style")).toBeNull();
       expect(child?.closest("li")?.getAttribute("style")).toContain("margin-left");

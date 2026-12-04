@@ -7,6 +7,8 @@
   import { snippetSegments } from "#lib/search.ts";
   import { shortId } from "#lib/session-status.ts";
   import { connection, sync } from "#lib/stores/app.svelte.ts";
+  import { sessionWorkspaceRoute } from "#lib/workbench/route.ts";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
   import { motion } from "#lib/motion.svelte.ts";
   import { toast } from "svelte-sonner";
   import { fly } from "svelte/transition";
@@ -82,9 +84,17 @@
     return meta;
   });
 
-  /** Deep link to the matched event (the session page loads and flashes it). */
-  function hitHref(hit: SearchHit): string {
-    return `/sessions/${hit.session_id}?seq=${hit.node_seq}`;
+  /** Deep link to the matched event when the session aggregate is loaded. */
+  function hitHref(hit: SearchHit): string | null {
+    const session = sync.sessions.find((entry) => entry.session_id === hit.session_id);
+    return session === undefined ? null : sessionWorkspaceRoute(session, hit.node_seq);
+  }
+
+  /** Falls back to fetching the aggregate for a hit outside the loaded pages. */
+  function handleHitClick(event: MouseEvent, hit: SearchHit): void {
+    if (hitHref(hit) !== null) return;
+    event.preventDefault();
+    void openSessionById(hit.session_id, hit.node_seq);
   }
 </script>
 
@@ -138,7 +148,11 @@
           class="border-border flex flex-col gap-1 border-b py-3"
         >
           <div class="flex flex-wrap items-center gap-2 text-[11px]">
-            <a class="text-[13px] font-medium hover:underline" href={hitHref(hit)}>
+            <a
+              class="text-[13px] font-medium hover:underline"
+              href={hitHref(hit) ?? "/projects"}
+              onclick={(event) => handleHitClick(event, hit)}
+            >
               {sessionTitle(hit.session_id)}
             </a>
             {#if meta?.project}
@@ -153,7 +167,11 @@
               {formatRelativeTime(hit.created_at)}
             </span>
           </div>
-          <a href={hitHref(hit)} class="block transition-opacity hover:opacity-80">
+          <a
+            href={hitHref(hit) ?? "/projects"}
+            onclick={(event) => handleHitClick(event, hit)}
+            class="block transition-opacity hover:opacity-80"
+          >
             <p class="text-[13px] break-words whitespace-pre-wrap">
               {#each snippetSegments(hit.snippet) as segment, index (index)}
                 {#if segment.match}

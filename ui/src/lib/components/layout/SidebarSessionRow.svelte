@@ -15,7 +15,7 @@
   import { m } from "#lib/paraglide/messages.js";
   import SessionActionsMenu from "#lib/components/session/SessionActionsMenu.svelte";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
-  import { workspaceRoute } from "#lib/workbench/route.ts";
+  import { sessionWorkspaceRoute } from "#lib/workbench/route.ts";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
@@ -67,9 +67,7 @@
   );
   const isPinned = $derived(session.pinned_at !== null);
   const isUnread = $derived(sync.hasUnread(session.session_id));
-  const href = $derived(
-    `${workspaceRoute(session.node_id, session.local_path)}?session=${encodeURIComponent(session.session_id)}`,
-  );
+  const href = $derived(sessionWorkspaceRoute(session));
 
   async function toggleArchive(wasArchived: boolean): Promise<void> {
     const wasPinned = session.pinned_at !== null;

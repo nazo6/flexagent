@@ -21,12 +21,11 @@
    */
   const SELF_SCROLLING_ROUTES = new Set([
     "/",
-    "/sessions/[id]",
-    "/workspaces/[node_id]/[path_key]",
+    "/projects/[project_key]/workspaces/[node_id]/[path_key]",
   ]);
   const mainScrolls = $derived(!SELF_SCROLLING_ROUTES.has(page.route.id ?? ""));
   /** Session and workbench pages render their own top chrome. */
-  const SELF_CHROME_ROUTES = new Set(["/sessions/[id]", "/workspaces/[node_id]/[path_key]"]);
+  const SELF_CHROME_ROUTES = new Set(["/projects/[project_key]/workspaces/[node_id]/[path_key]"]);
   const isSelfChromeRoute = $derived(SELF_CHROME_ROUTES.has(page.route.id ?? ""));
   const attentionCount = $derived(
     countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),

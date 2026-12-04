@@ -510,7 +510,7 @@
   /** Stay in the workspace after the last chat tab is gone. */
   function handleDeleted(): void {
     if (session !== null) {
-      void goto(workspaceRoute(session.node_id, session.local_path));
+      void goto(workspaceRoute(session.project_id, session.node_id, session.local_path));
       return;
     }
     void goto("/projects");

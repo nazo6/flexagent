@@ -1,6 +1,5 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import WorkspaceWorkbench from "#lib/components/workbench/WorkspaceWorkbench.svelte";
@@ -9,11 +8,18 @@
   import type { SessionSummary } from "#lib/generated/bindings.ts";
   import { connection, sync } from "#lib/stores/app.svelte.ts";
   import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
-  import { decodeWorkspacePath, workspaceRoute } from "#lib/workbench/route.ts";
+  import {
+    decodeProjectId,
+    decodeWorkspacePath,
+    projectRoute,
+    workspaceRoute,
+  } from "#lib/workbench/route.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
 
+  const projectKey = $derived(page.params.project_key ?? "");
+  const urlProjectId = $derived(decodeProjectId(projectKey));
   const nodeId = $derived(page.params.node_id ?? "");
   const encodedPath = $derived(page.params.path_key ?? "");
   const localPath = $derived(decodeWorkspacePath(encodedPath));
@@ -95,17 +101,31 @@
     });
   });
   const loading = $derived(
-    localPath !== null && !ready && sync.projects.length === 0 && sync.sessions.length === 0,
+    localPath !== null &&
+      urlProjectId !== null &&
+      !ready &&
+      sync.projects.length === 0 &&
+      sync.sessions.length === 0,
   );
   const notFound = $derived(
     localPath !== null &&
-      ready &&
-      !loading &&
-      binding === null &&
-      workspaceSessions.length === 0 &&
-      fallbackSession === null &&
-      (sessionParam === null || missingSessionParam === sessionParam),
+      (urlProjectId === null ||
+        (ready &&
+          !loading &&
+          binding === null &&
+          workspaceSessions.length === 0 &&
+          fallbackSession === null &&
+          (sessionParam === null || missingSessionParam === sessionParam))),
   );
+
+  /** The project segment is a breadcrumb; a re-linked workspace redirects to its current project. */
+  $effect(() => {
+    if (!ready || projectId === null || urlProjectId === null || localPath === null) return;
+    if (projectId === urlProjectId) return;
+    void goto(`${workspaceRoute(projectId, nodeId, localPath)}${page.url.search}`, {
+      replace: true,
+    });
+  });
 
   // Deleted worktrees lose their saved layout only after the node is online and
   // its complete binding list is loaded. Sessions keep their path alive.
@@ -189,9 +209,10 @@
     redirecting = true;
     const params = new URLSearchParams(page.url.search);
     params.set("session", session.session_id);
-    void goto(`${workspaceRoute(session.node_id, session.local_path)}?${params.toString()}`, {
-      replace: true,
-    });
+    void goto(
+      `${workspaceRoute(session.project_id, session.node_id, session.local_path)}?${params.toString()}`,
+      { replace: true },
+    );
   }
 
   /** Focuses the deep-linked chat tab once per session parameter. */
@@ -210,18 +231,9 @@
 
   /** Updates the workspace URL without a navigation (no unsaved-buffer prompt). */
   function replaceWorkspaceUrl(params: URLSearchParams): void {
-    if (localPath === null) return;
+    if (localPath === null || projectId === null) return;
     const query = params.toString();
-    const href =
-      query === ""
-        ? resolve("/workspaces/[node_id]/[path_key]", {
-            node_id: nodeId,
-            path_key: encodedPath,
-          })
-        : resolve(
-            `/workspaces/[node_id]/[path_key]?${query}` as `/workspaces/[node_id]/[path_key]?${string}`,
-            { node_id: nodeId, path_key: encodedPath },
-          );
+    const href = `${workspaceRoute(projectId, nodeId, localPath)}${query === "" ? "" : `?${query}`}`;
     if (`${page.url.pathname}${page.url.search}` === href) return;
     void goto(href, {
       state: page.state,
@@ -271,7 +283,13 @@
       <FolderGit2Icon class="text-muted-foreground size-8" />
       <h1 class="text-[16px] font-semibold">{m.workbench_not_found()}</h1>
       <p class="text-muted-foreground font-mono text-[11px] break-all">{localPath}</p>
-      <Button href="/projects" variant="outline" size="sm">{m.shell_projects()}</Button>
+      <Button
+        href={projectId === null ? "/projects" : projectRoute(projectId)}
+        variant="outline"
+        size="sm"
+      >
+        {projectId === null ? m.shell_projects() : m.project_home_title()}
+      </Button>
     </div>
   </div>
 {:else}

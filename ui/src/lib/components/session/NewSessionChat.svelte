@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import AgentIcon from "#lib/components/agent/AgentIcon.svelte";
   import BrandIcon from "#lib/components/BrandIcon.svelte";
@@ -52,6 +51,7 @@
     type SessionModePreference,
   } from "#lib/session-prefs.ts";
   import { composerDrafts, NEW_SESSION_SCOPE } from "#lib/stores/composer-drafts.ts";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
   import type { NewSessionLaunchParams } from "#lib/stores/session-launcher.svelte.ts";
   import { onDocumentHidden } from "#lib/visibility.ts";
   import { prefs } from "#lib/stores/prefs.svelte.ts";
@@ -848,7 +848,7 @@
       composerDrafts.clearScope(draftScope);
       // Replace the consumed new-session screen so Back returns to where the
       // user came from instead of the submitted form.
-      await goto(`/sessions/${response.session_id}`, { replace: true });
+      await openSessionById(response.session_id, undefined, { replace: true });
       onCreated?.();
     } catch (error) {
       // The form state (including the prompt) is intentionally kept so the
