@@ -39,3 +39,4 @@
 | [2026-11-28-session-management-overhaul.md](./2026-11-28-session-management-overhaul.md)                                 | セッション管理システムの刷新（整理メタデータの単一権威化とサイドバー刷新） | `Implemented`           | `01`, `02`, `03`, `05`, `07`             |
 | [2026-11-30-hub-only-client-surface.md](./2026-11-30-hub-only-client-surface.md)                                         | クライアント面のハブ一本化（ノードの UI・ローカル API 撤去）               | `Implemented`           | `01`, `02`, `03`, `04`, `05`, `07`       |
 | [2026-12-03-ade-workbench-ui.md](./2026-12-03-ade-workbench-ui.md)                                                       | ADE ワークベンチ UI 設計提案（Workspace 中心・柔軟ペイン構成）             | `Draft`                 | `03`, `07`, `backlog.md`                 |
+| [2026-12-04-project-rooted-navigation.md](./2026-12-04-project-rooted-navigation.md)                                     | Project をルートにした画面・URL 構成とマシン横断一覧（Project Home）       | `Draft`                 | `01`, `03`, `07`, `backlog.md`           |
