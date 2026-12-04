@@ -78,7 +78,8 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
    - スイッチャーの下に **Sessions / Files / Changes / Code Search** のパネル切替を置く。Sessions は **現在の論理プロジェクト配下のセッション（複数マシン・Worktree 横断）** を表示し（他マシン・複数パスに跨ぐ場合は行にノード名・ブランチ名を併記）、`Active` / `Archived` / `All`、Node / Agent / Status フィルタ、Fork 親子ネスト（既定 OFF、`localStorage["fxg:sidebar_nest_forks"]`）、プロジェクト単位の「Load older sessions」を持つ。ワークスペースを開いている間も、他プロジェクトはサイドバー下部の **Other projects** に running / 要対応バッジ付きで表示し、Project 見出しから Project Home へ移動できる。旧 View の Project / Worktree / Time 切替とサーバー側の横断検索は持たない（横断検索は `/search`）。
    - ワークスペースを開いていない画面（`/projects`, `/projects/[project_key]`, `/search`, `/settings` 等）では上部のスイッチャーを出さず、同じプロジェクト一覧（複数ワークスペース時は展開可能）を overview としてサイドバー本体に直接表示する。Project Home では対象 Project を既定で展開する。
    - グローバル導線（Projects / External / Session search / Settings）はサイドバー下部の **More** メニューに集約する。Problems と接続先はその下に置く。
-   - 承認 Inbox は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、Sessions パネルの Needs attention フィルタとプロジェクト行の集計で示す。`waiting_permission` / `waiting_input` はアーカイブ済みでも残し、`error` は端末ローカルの既読状態で「未確認」の間だけ対象とする（セッションを開くか Dismiss で解除）。`running` は signal 色で示し、`idle` と区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
+   - 承認 Inbox は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、Sessions パネルの Needs attention フィルタで示す。プロジェクト行の running / 要対応バッジは `ProjectSummary` の
+     `running_session_count` / `waiting_session_count` / `error_session_count` を使い、読み込み済みセッション数に依存しない。`waiting_permission` / `waiting_input` はアーカイブ済みでも残し、`error` は端末ローカルの既読状態で「未確認」の間だけ対象とする（セッションを開くか Dismiss で解除）。`running` は signal 色で示し、`idle` と区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
    - 未読・既読は端末ローカル（`localStorage`）の状態で、ノード / ハブへは同期しない。ノードのオンライン状態は通常行では緑ドットを出さず、ノード停止・切断など利用できない場合のみ表示する。承認・質問への回答は該当セッションのチャット内インラインカードで行う。
    - セッション一覧は `GET /api/v1/sessions` のカーソルページングを使い、現在のプロジェクトの「Load older sessions」で古いページを追記する。現在のプロジェクト内の検索・Node / Agent / Status フィルタはローカル絞り込みで、グローバル横断検索は `/search` が担う。複数ワークスペースを持つプロジェクトの展開状態は端末ローカルの `localStorage` に保存する（検索中は全展開）。
    - デスクトップでサイドバーを閉じても、左端に全高のレールは残さない。ワークベンチでは最上段左端のタブバーの再表示ボタン（コンパクトなスイッチャー併設）、それ以外の画面ではメイン領域左上に重ねた再表示ボタン（未対応件数バッジ付き）が担い、同時に開閉ボタンが 2 つ表示されることはない。
@@ -86,6 +87,7 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
    - Project の全 Workspace を 1 画面で俯瞰する。ヘッダーに Project 名・Git URL・参加ノード数・running / waiting / error・最終活動を出し、New session / Refresh / Manage project を置く。
    - 本文は **Workstream（branch。不明時はフォルダ）× ノード** のマトリクス。セルは `(node_id, local_path)` の Workspace レプリカで、running / waiting / error / path missing / offline / 最終活動 / セッション数を表示する。セルをクリックすると Workspace を開き、最新セッションがあれば `?session=` を付ける。空セルからはそのノードの New session を開ける。
    - マトリクスの下に全ノードの横断セッション（最近の更新順、node / branch バッジ付き、Load older sessions）と Needs attention（`waiting_permission` / `waiting_input` / `error`）を並べる。オフラインノードは `last_seen_at` 付きで残し、一時 VM はバッジで区別する。
+   - マトリクスの counts / 最新セッション / node online / Needs attention は `GET /api/v1/projects/:project_id/overview` を正とする。読み込み中・取得失敗時は読み込み済みセッションから組み立てたローカル値でフォールバックし、ページは停止しない。横断セッション一覧は既存の `GET /api/v1/sessions` ページングを使う。
    - 同じ branch の複数ノードは 1 つの Workstream 行にまとめるが、セッション・状態・カウントはマージしない。branch 不明時は `(project_id, local_path)` を Workstream として扱う。
    - モバイル（`< 64rem`）ではマトリクスを Workstream カード + ノード行に転置する。Project Home は閲覧とジャンプに徹し、ペイン分割やファイル編集は行わない。
    - セッション ID だけを持つ通知・監査ログ・Fork 元リンクは、読み込み済みセッションまたは `GET /api/v1/sessions/:id` から Workspace URL を解決して遷移する。

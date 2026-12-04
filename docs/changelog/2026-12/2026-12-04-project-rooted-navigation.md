@@ -1,9 +1,9 @@
 # Project ルートの URL と Project Home によるマシン横断一覧
 
 - **日付**: 2026-12-04
-- **対象パッケージ**: `ui`
+- **対象パッケージ**: `ui`, `fxg-protocol`, `fxg-db`, `fxg-hub`
 - **対象スクリプト / 設定**: `mise run check`, `mise run fmt`, `mise run types`,
-  `pnpm --dir ui test`
+  `mise run sqlx:prepare`, `cargo test -p fxg-db`, `pnpm --dir ui test`
 - **関連ドキュメント**:
   - [`docs/07-web-ui-and-pwa.md`](../../07-web-ui-and-pwa.md) §3.1 / §3.2
   - [`docs/proposals/2026-12-04-project-rooted-navigation.md`](../../proposals/2026-12-04-project-rooted-navigation.md)
@@ -34,6 +34,15 @@ URL も `/projects` と `/workspaces/...` がトップレベルで並列し、�
   セッションまたは `GET /api/v1/sessions/:id` から Workspace URL + `?session=` を解決する。
   Service Worker の通知クリックも同じ解決を行う。
 - **プロジェクト索引**: Project カードのプロジェクト名を Project Home へのリンクにした。
+- **集計 API**: `GET /api/v1/projects/:project_id/overview` を追加した。binding と
+  session-only の `(node_id, local_path)` を union し、`WorkspaceSessionCounts`、
+  最新セッション、node online、`path_exists`、Needs attention（最大 50 件）を返す。
+- **プロジェクト集計**: `ProjectSummary` に `running_session_count` /
+  `waiting_session_count` / `error_session_count` を追加した。running / waiting は
+  アーカイブ済みも含み、error は未アーカイブの error のみ。サイドバーのプロジェクト行は
+  読み込み済みセッションではなくこの集計を使う。
+- **Project Home のデータ**: マトリクスの counts / 最新セッション / node online は
+  overview API を正とし、読み込み中・取得失敗時はローカル値でフォールバックする。
 
 ## 不変条件
 
@@ -51,5 +60,5 @@ URL も `/projects` と `/workspaces/...` がトップレベルで並列し、�
 
 本変更は
 [Project をルートにした画面・URL 構成とマシン横断一覧](../../proposals/2026-12-04-project-rooted-navigation.md)
-の Phase 1（UI 中心）に対応する。ハブの集計 API（Phase 2）と、共有 Workstream
-グルーピング / レプリカ切替（Phase 3）は未着手。
+の Phase 1（URL / Project Home の骨格）と Phase 2（overview API / ProjectSummary の集計）に
+対応する。共有 Workstream グルーピングとレプリカ切替（Phase 3）は未着手。

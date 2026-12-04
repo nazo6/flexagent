@@ -1,7 +1,7 @@
 # Project をルートにした画面・URL 構成とマシン横断一覧（Project Home）
 
 - **日付**: 2026-12-04
-- **ステータス**: `Partially Implemented`（Phase 1 完了 / Phase 2・3 未着手）
+- **ステータス**: `Partially Implemented`（Phase 1・2 完了 / Phase 3 未着手）
 - **対象パッケージ**: `ui`, `fxg-hub`, `fxg-protocol`, `fxg-db`（Phase 2 の集計クエリ）
 - **対象スクリプト / 設定**: `mise run fmt` / `mise run check` /
   `mise run types` / `mise run sqlx:prepare`
@@ -15,9 +15,10 @@
   - [`docs/proposals/2026-11-09-settings-consolidation-and-project-identity.md`](./2026-11-09-settings-consolidation-and-project-identity.md)
 
 > **実装状況（2026-12-04）**: Phase 1（Project ルートの URL 階層、Project Home の骨格、
-> project-first サイドバー、旧 `/workspaces` / `/sessions/[id]` の撤去）を実装済み。
-> Phase 2（ハブ集計 API と `ProjectSummary` の拡張）と Phase 3（Workstream の共有
-> グルーピングとレプリカ切替）は未着手。
+> project-first サイドバー、旧 `/workspaces` / `/sessions/[id]` の撤去）と Phase 2
+> （`GET /api/v1/projects/:project_id/overview`、`ProjectSummary` の running / waiting /
+> error 集計、Project Home とサイドバーバッジの API 化）を実装済み。Phase 3
+> （Workstream の共有グルーピングとレプリカ切替）は未着手。
 
 ---
 
@@ -324,7 +325,7 @@ detached HEAD への移動で Workspace URL が変わらないことを保証す
 
 ## 7. 集計 API
 
-### 7.1 `GET /api/v1/projects/{project_id}/overview`
+### 7.1 `GET /api/v1/projects/{project_id}/overview`（実装済み）
 
 Project Home 用の読み取り専用 API を追加する。既存の worktrees API と同じく、
 パスパラメータは `encodeURIComponent(project_id)` で渡す。
@@ -335,6 +336,7 @@ Project Home 用の読み取り専用 API を追加する。既存の worktrees 
 ProjectOverview
   project: ProjectSummary
   workspaces: WorkspaceOverview[]
+  attention_sessions: SessionSummary[]
   generated_at: i64
 
 WorkspaceOverview
@@ -359,6 +361,8 @@ SessionStatusCounts
 ```
 
 - bindings だけでなく、セッションだけが参照している `(node_id, local_path)` も含める。
+- `attention_sessions` は waiting（permission / input）と未アーカイブ error を更新順に
+  最大 50 件返す。Needs attention の一覧を、読み込み済みセッションに依存させない。
 - 1 プロジェクト分のセッションを `(node_id, local_path)` で集計し、最新セッションを
   同時に取得する。既存の `idx_sessions_project_updated` を起点にし、必要なら
   マイグレーションでインデックスを追加する（DDL の正は `crates/fxg-db/migrations/`）。
@@ -366,7 +370,7 @@ SessionStatusCounts
 - worktree の dirty / ahead-behind はハブ DB にないため、この API には含めない。
   UI が必要時にノードへ問い合わせる。
 
-### 7.2 `ProjectSummary` の集計
+### 7.2 `ProjectSummary` の集計（実装済み）
 
 サイドバーの Project バッジのために、`ProjectSummary` に次を追加する。
 
@@ -404,7 +408,7 @@ Project 行のバッジを出せるようにする。未読の完了通知は従
 全 binding（0 セッション・オフライン含む）を表示する。Workspace のペイン復元と PTY が
 従来どおり動く。
 
-### Phase 2: 集計 API と ProjectSummary の拡張
+### Phase 2: 集計 API と ProjectSummary の拡張 — 実装済み
 
 - `ProjectOverview` / `WorkspaceOverview` / `SessionStatusCounts` を `fxg-protocol` に追加する。
 - ハブに `GET /api/v1/projects/{project_id}/overview` を追加する。

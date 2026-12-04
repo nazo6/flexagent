@@ -258,38 +258,46 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 
 #### プロジェクト / Worktree / ノード
 
-| Method / Path                                                      | 内容                                                                                                                  |
-| :----------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/projects`                                             | 論理プロジェクトとノード / Worktree バインディング。`has_sessions` は非削除セッションの有無（アーカイブ済みも含む）。 |
-| `GET/POST/DELETE /api/v1/projects/:project_id/worktrees`           | 一覧 / 作成 / 削除。DELETE は body `{ node_id, path, force }`。                                                       |
-| `POST /api/v1/projects/:project_id/worktrees/prune`                | `git worktree prune`。body `{ node_id }`。                                                                            |
-| `POST /api/v1/nodes/:node_id/projects/inspect`                     | パスのプロジェクト同一性を読み取り専用で解決。                                                                        |
-| `POST /api/v1/nodes/:node_id/projects/add`                         | パスを検出してバインディングを登録。                                                                                  |
-| `POST /api/v1/nodes/:node_id/projects/scan`                        | ディレクトリ配下を一括スキャン。                                                                                      |
-| `POST /api/v1/nodes/:node_id/projects/link`                        | 任意ディレクトリを論理プロジェクトへ手動紐付け。                                                                      |
-| `POST /api/v1/nodes/:node_id/projects/unlink`                      | バインディングを削除。                                                                                                |
-| `GET /api/v1/nodes`                                                | ノード一覧、オンライン状態、一時ノード属性、利用可能エージェント。                                                    |
-| `GET /api/v1/nodes/:node_id/fs/browse`                             | ノードのファイルシステム閲覧（フォルダピッカー用）。                                                                  |
-| `GET /api/v1/nodes/:node_id/workspace/fs/list`                     | 登録済み workspace 内のディレクトリ一覧。                                                                             |
-| `GET /api/v1/nodes/:node_id/workspace/fs/file`                     | workspace 内のファイル内容（テキスト / 画像 / バイナリ / 大きすぎる）。                                               |
-| `GET /api/v1/nodes/:node_id/workspace/fs/search`                   | workspace 内のファイル名クイックオープン（相対パスの部分一致、`q` / `limit`）。                                       |
-| `POST /api/v1/nodes/:node_id/workspace/fs/write`                   | workspace 内のテキスト保存。`expected_content_hash` による楽観ロック、原子的置換。                                    |
-| `GET /api/v1/nodes/:node_id/workspace/fs/grep`                     | workspace のテキスト検索（リテラル、`q` / `case_sensitive` / `limit`）。ignore 規則に従い上限で打ち切る。             |
-| `GET /api/v1/nodes/:node_id/workspace/git/status`                  | workspace の `git status`（branch / ahead / behind / 変更一覧）。                                                     |
-| `GET /api/v1/nodes/:node_id/workspace/git/diff`                    | workspace または 1 ファイルの diff（scope / base / file）。                                                           |
-| `POST /api/v1/nodes/:node_id/workspace/git/commit`                 | worktree の全変更を stage して 1 コミット作成。                                                                       |
-| `POST /api/v1/nodes/:node_id/workspace/git/pull`                   | upstream を fetch し fast-forward のみ。                                                                              |
-| `POST /api/v1/nodes/:node_id/workspace/git/push`                   | 現在のブランチを push（force なし、初回は `origin` に upstream 設定）。                                               |
-| `GET /api/v1/nodes/:node_id/settings`                              | ノード設定スナップショット（トークン値は返さない）。                                                                  |
-| `PATCH /api/v1/nodes/:node_id/settings/node` / `.../agents`        | ノード所有設定の更新。                                                                                                |
-| `PUT/DELETE /api/v1/nodes/:node_id/settings/pairing`               | ハブ接続先の保存 / 解除。                                                                                             |
-| `POST /api/v1/nodes/:node_id/settings/pairing/test`                | 保存せずに WebSocket ハンドシェイクを試す。                                                                           |
-| `GET /api/v1/nodes/:node_id/secrets` / `PUT/DELETE .../:secret_id` | ノード所有の秘密メタデータ。値は返さない。                                                                            |
-| `GET /api/v1/hub/secrets` / `PUT/DELETE .../:secret_id`            | ハブ所有の秘密メタデータ。                                                                                            |
-| `GET /api/v1/nodes/tokens` / `POST` / `DELETE .../:node_id`        | ノード個別トークンの一覧 / 発行 / 失効（ハブのみ）。                                                                  |
-| `GET /api/v1/nodes/:node_id/diagnostics`                           | 指定ノードの診断（component health / counters / log path）。                                                          |
-| `GET /api/v1/nodes/:node_id/audit/logs`                            | 指定ノードの監査ログ。                                                                                                |
-| `POST /api/v1/nodes/:node_id/shutdown`                             | 指定ノードの graceful shutdown。                                                                                      |
+| Method / Path                                                      | 内容                                                                                                                                                   |
+| :----------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/projects`                                             | 論理プロジェクトとノード / Worktree バインディング。`has_sessions` は非削除セッションの有無（アーカイブ済みも含む）。                                  |
+| `GET /api/v1/projects/:project_id/overview`                        | Project Home 用の読み取りモデル。binding と session-only の workspace、status 別 session counts、最新セッション、node online、Needs attention を返す。 |
+| `GET/POST/DELETE /api/v1/projects/:project_id/worktrees`           | 一覧 / 作成 / 削除。DELETE は body `{ node_id, path, force }`。                                                                                        |
+| `POST /api/v1/projects/:project_id/worktrees/prune`                | `git worktree prune`。body `{ node_id }`。                                                                                                             |
+| `POST /api/v1/nodes/:node_id/projects/inspect`                     | パスのプロジェクト同一性を読み取り専用で解決。                                                                                                         |
+| `POST /api/v1/nodes/:node_id/projects/add`                         | パスを検出してバインディングを登録。                                                                                                                   |
+| `POST /api/v1/nodes/:node_id/projects/scan`                        | ディレクトリ配下を一括スキャン。                                                                                                                       |
+| `POST /api/v1/nodes/:node_id/projects/link`                        | 任意ディレクトリを論理プロジェクトへ手動紐付け。                                                                                                       |
+| `POST /api/v1/nodes/:node_id/projects/unlink`                      | バインディングを削除。                                                                                                                                 |
+| `GET /api/v1/nodes`                                                | ノード一覧、オンライン状態、一時ノード属性、利用可能エージェント。                                                                                     |
+| `GET /api/v1/nodes/:node_id/fs/browse`                             | ノードのファイルシステム閲覧（フォルダピッカー用）。                                                                                                   |
+| `GET /api/v1/nodes/:node_id/workspace/fs/list`                     | 登録済み workspace 内のディレクトリ一覧。                                                                                                              |
+| `GET /api/v1/nodes/:node_id/workspace/fs/file`                     | workspace 内のファイル内容（テキスト / 画像 / バイナリ / 大きすぎる）。                                                                                |
+| `GET /api/v1/nodes/:node_id/workspace/fs/search`                   | workspace 内のファイル名クイックオープン（相対パスの部分一致、`q` / `limit`）。                                                                        |
+| `POST /api/v1/nodes/:node_id/workspace/fs/write`                   | workspace 内のテキスト保存。`expected_content_hash` による楽観ロック、原子的置換。                                                                     |
+| `GET /api/v1/nodes/:node_id/workspace/fs/grep`                     | workspace のテキスト検索（リテラル、`q` / `case_sensitive` / `limit`）。ignore 規則に従い上限で打ち切る。                                              |
+| `GET /api/v1/nodes/:node_id/workspace/git/status`                  | workspace の `git status`（branch / ahead / behind / 変更一覧）。                                                                                      |
+| `GET /api/v1/nodes/:node_id/workspace/git/diff`                    | workspace または 1 ファイルの diff（scope / base / file）。                                                                                            |
+| `POST /api/v1/nodes/:node_id/workspace/git/commit`                 | worktree の全変更を stage して 1 コミット作成。                                                                                                        |
+| `POST /api/v1/nodes/:node_id/workspace/git/pull`                   | upstream を fetch し fast-forward のみ。                                                                                                               |
+| `POST /api/v1/nodes/:node_id/workspace/git/push`                   | 現在のブランチを push（force なし、初回は `origin` に upstream 設定）。                                                                                |
+| `GET /api/v1/nodes/:node_id/settings`                              | ノード設定スナップショット（トークン値は返さない）。                                                                                                   |
+| `PATCH /api/v1/nodes/:node_id/settings/node` / `.../agents`        | ノード所有設定の更新。                                                                                                                                 |
+| `PUT/DELETE /api/v1/nodes/:node_id/settings/pairing`               | ハブ接続先の保存 / 解除。                                                                                                                              |
+| `POST /api/v1/nodes/:node_id/settings/pairing/test`                | 保存せずに WebSocket ハンドシェイクを試す。                                                                                                            |
+| `GET /api/v1/nodes/:node_id/secrets` / `PUT/DELETE .../:secret_id` | ノード所有の秘密メタデータ。値は返さない。                                                                                                             |
+| `GET /api/v1/hub/secrets` / `PUT/DELETE .../:secret_id`            | ハブ所有の秘密メタデータ。                                                                                                                             |
+| `GET /api/v1/nodes/tokens` / `POST` / `DELETE .../:node_id`        | ノード個別トークンの一覧 / 発行 / 失効（ハブのみ）。                                                                                                   |
+| `GET /api/v1/nodes/:node_id/diagnostics`                           | 指定ノードの診断（component health / counters / log path）。                                                                                           |
+| `GET /api/v1/nodes/:node_id/audit/logs`                            | 指定ノードの監査ログ。                                                                                                                                 |
+| `POST /api/v1/nodes/:node_id/shutdown`                             | 指定ノードの graceful shutdown。                                                                                                                       |
+
+`ProjectSummary` はプロジェクト全体の表示用集計として `running_session_count` /
+`waiting_session_count` / `error_session_count` を持つ。running / waiting はアーカイブ済みも
+含み、error は未アーカイブの error のみを数える（Needs attention の件数）。
+`GET /api/v1/projects/:project_id/overview` の `WorkspaceSessionCounts` は binding 単位で
+同じ規則の集計と `total` / `archived` を返す。dirty / ahead / behind はノード固有のため
+overview には含めず、必要時に worktree API で取得する。
 
 `workspace/*` はハブ経由でも利用できます。ハブは要求を対象ノードへ中継し、
 ノード側で同じ検証を行います。パスは登録済み workspace
