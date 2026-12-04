@@ -37,9 +37,11 @@
 
   const entries = $derived(group.entries);
   const hasMultiple = $derived(entries.length > 1);
+  const showGroupSummary = $derived(!hasMultiple || !expanded);
   const isActiveProject = $derived(
     currentProjectId !== null && group.projectId === currentProjectId,
   );
+  const highlightGroup = $derived(isActiveProject && showGroupSummary);
   const primaryEntry = $derived(
     (isActiveProject ? entries.find((entry) => entry.key === currentKey) : undefined) ??
       entries[0] ??
@@ -114,11 +116,11 @@
       <a
         href={workspaceRoute(primaryEntry.nodeId, primaryEntry.localPath)}
         onclick={onNavigate}
-        aria-current={isActiveProject ? "page" : undefined}
+        aria-current={highlightGroup ? "page" : undefined}
         title={primaryEntry.localPath}
         class={cn(
           "group flex min-w-0 flex-1 items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition-colors",
-          isActiveProject
+          highlightGroup
             ? "border-signal/40 bg-selection text-foreground"
             : "border-transparent text-foreground/85 hover:bg-accent/50 hover:text-foreground",
         )}
@@ -134,56 +136,60 @@
               </span>
             {/if}
           </span>
-          <span
-            class="text-muted-foreground flex min-w-0 items-center gap-1 text-[10px] leading-tight"
-          >
-            {#if unavailableNode !== null}
-              <span class={cn("size-1.5 shrink-0 rounded-full", unavailableNode.dotColorClass)}
-              ></span>
-            {/if}
-            <span class="truncate">{subtitle}</span>
-          </span>
+          {#if showGroupSummary}
+            <span
+              class="text-muted-foreground flex min-w-0 items-center gap-1 text-[10px] leading-tight"
+            >
+              {#if unavailableNode !== null}
+                <span class={cn("size-1.5 shrink-0 rounded-full", unavailableNode.dotColorClass)}
+                ></span>
+              {/if}
+              <span class="truncate">{subtitle}</span>
+            </span>
+          {/if}
         </span>
 
-        <span class="text-muted-foreground flex shrink-0 items-center gap-1.5 text-[10px]">
-          {#if runningCount > 0}
-            <span
-              class="text-signal flex items-center gap-0.5"
-              title={m.shell_has_running_sessions()}
-              aria-label={m.shell_has_running_sessions()}
-            >
-              <span class="bg-signal size-1.5 rounded-full"></span>
-              {runningCount}
-            </span>
-          {/if}
-          {#if attentionCount > 0}
-            <span
-              class="bg-warn/15 text-warn flex items-center gap-0.5 rounded px-1 font-semibold"
-              title={m.shell_needs_attention()}
-              aria-label={m.shell_needs_attention()}
-            >
-              {attentionCount}
-            </span>
-          {:else if sessionCount > 0}
-            <span class="flex items-center gap-0.5 tabular-nums" title={m.workbench_sessions()}>
-              <MessageSquareIcon class="size-2.5 shrink-0" aria-hidden="true" />
-              {sessionCount}
-            </span>
-          {/if}
-          {#if latestUpdatedAt > 0}
-            <span class="tabular-nums">
-              {formatRelativeTimeCompact(latestUpdatedAt)}
-            </span>
-          {/if}
-          {#if isActiveProject}
-            <CheckIcon class="text-signal size-3" aria-hidden="true" />
-          {/if}
-        </span>
+        {#if showGroupSummary}
+          <span class="text-muted-foreground flex shrink-0 items-center gap-1.5 text-[10px]">
+            {#if runningCount > 0}
+              <span
+                class="text-signal flex items-center gap-0.5"
+                title={m.shell_has_running_sessions()}
+                aria-label={m.shell_has_running_sessions()}
+              >
+                <span class="bg-signal size-1.5 rounded-full"></span>
+                {runningCount}
+              </span>
+            {/if}
+            {#if attentionCount > 0}
+              <span
+                class="bg-warn/15 text-warn flex items-center gap-0.5 rounded px-1 font-semibold"
+                title={m.shell_needs_attention()}
+                aria-label={m.shell_needs_attention()}
+              >
+                {attentionCount}
+              </span>
+            {:else if sessionCount > 0}
+              <span class="flex items-center gap-0.5 tabular-nums" title={m.workbench_sessions()}>
+                <MessageSquareIcon class="size-2.5 shrink-0" aria-hidden="true" />
+                {sessionCount}
+              </span>
+            {/if}
+            {#if latestUpdatedAt > 0}
+              <span class="tabular-nums">
+                {formatRelativeTimeCompact(latestUpdatedAt)}
+              </span>
+            {/if}
+            {#if isActiveProject}
+              <CheckIcon class="text-signal size-3" aria-hidden="true" />
+            {/if}
+          </span>
+        {/if}
       </a>
     </div>
 
     {#if hasMultiple && expanded}
-      <div class="mt-0.5 flex flex-col gap-px pl-5">
+      <div class="border-border mt-0.5 ml-2.5 flex flex-col gap-0.5 border-l pl-2">
         {#each entries as entry (entry.key)}
           <WorkspaceRow
             {entry}

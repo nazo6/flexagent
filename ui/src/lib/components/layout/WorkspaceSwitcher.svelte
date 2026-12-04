@@ -175,27 +175,6 @@
     align="start"
     class="w-[min(23rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0"
   >
-    <div class="border-border bg-card/40 flex flex-col gap-1 border-b px-2.5 py-2">
-      <div class="flex items-center justify-between gap-2">
-        <NodeStatusBadge node={currentNode} showNodeName />
-        {#if currentEntry?.branch}
-          <span class="text-muted-foreground flex min-w-0 items-center gap-1 font-mono text-[11px]">
-            <GitBranchIcon class="size-3 shrink-0" />
-            <span class="truncate">{currentEntry.branch}</span>
-          </span>
-        {/if}
-      </div>
-      <button
-        type="button"
-        class="text-muted-foreground hover:text-foreground flex min-w-0 items-center gap-1 text-left font-mono text-[11px] transition-colors"
-        title={m.session_working_dir_copy_title({ path: current.localPath })}
-        onclick={() => void copyPath()}
-      >
-        <span class="truncate">{current.localPath}</span>
-        <CopyIcon class="size-3 shrink-0" />
-      </button>
-    </div>
-
     <div class="border-b p-1.5">
       <div class="relative flex items-center">
         <SearchIcon class="text-muted-foreground pointer-events-none absolute left-2 size-3.5" />
@@ -229,6 +208,27 @@
           {/each}
         </div>
       {/if}
+    </div>
+
+    <div class="border-border bg-card/40 flex flex-col gap-1 border-t px-2.5 py-1.5">
+      <div class="flex items-center justify-between gap-2">
+        <NodeStatusBadge node={currentNode} showNodeName />
+        {#if currentEntry?.branch}
+          <span class="text-muted-foreground flex min-w-0 items-center gap-1 font-mono text-[11px]">
+            <GitBranchIcon class="size-3 shrink-0" />
+            <span class="truncate">{currentEntry.branch}</span>
+          </span>
+        {/if}
+      </div>
+      <button
+        type="button"
+        class="text-muted-foreground hover:text-foreground flex min-w-0 items-center gap-1 text-left font-mono text-[11px] transition-colors"
+        title={m.session_working_dir_copy_title({ path: current.localPath })}
+        onclick={() => void copyPath()}
+      >
+        <span class="truncate">{current.localPath}</span>
+        <CopyIcon class="size-3 shrink-0" />
+      </button>
     </div>
 
     <div class="border-border flex items-center gap-1 border-t p-1">
