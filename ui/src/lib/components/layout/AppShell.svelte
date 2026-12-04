@@ -5,6 +5,7 @@
   import CompactTopBar from "./CompactTopBar.svelte";
   import MobileDrawer from "./MobileDrawer.svelte";
   import SidebarReopen from "./SidebarReopen.svelte";
+  import NewSessionDialog from "#lib/components/session/NewSessionDialog.svelte";
   import { sessionNeedsAttention } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
@@ -93,4 +94,6 @@
       onclose={() => layoutState.setMobileDrawer(false)}
     />
   {/if}
+
+  <NewSessionDialog />
 </div>

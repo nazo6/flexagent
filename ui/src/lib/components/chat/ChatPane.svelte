@@ -21,6 +21,8 @@
   import type { NodeSummary, SessionSummary } from "#lib/generated/bindings.ts";
   import type { DockLauncherId } from "#lib/dock/registry.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
+  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { workspaceRoute } from "#lib/workbench/route.ts";
   import { motion } from "#lib/motion.svelte.ts";
   import {
     provisioningLogLines,
@@ -482,27 +484,36 @@
 
   function handleForkItem(item: TimelineItem): void {
     if (!sessionId || !session) return;
-    const params = new URLSearchParams();
-    params.set("fork_session", sessionId);
-    params.set("project", session.project_id);
-    params.set("node", session.node_id);
-    params.set("path", session.local_path);
-    if (session.agent_id) params.set("agent", session.agent_id);
     // A message-scope agent can fork at a boundary. `last` agents must fork at
     // the current end, so their request intentionally omits the boundary.
-    if (forkScope === "message") params.set("fork_upto", String(item.seq));
-    void goto(`/?${params.toString()}`);
+    sessionLauncher.launch({
+      forkSession: sessionId,
+      project: session.project_id,
+      node: session.node_id,
+      path: session.local_path,
+      agent: session.agent_id,
+      forkUpTo: forkScope === "message" ? item.seq : null,
+    });
   }
 
   /** Open a new session on the same node and working directory as this session. */
   function handleNewSessionHere() {
     if (!session) return;
-    const params = new URLSearchParams();
-    params.set("project", session.project_id);
-    params.set("node", session.node_id);
-    params.set("path", session.local_path);
-    if (session.agent_id) params.set("agent", session.agent_id);
-    void goto(`/?${params.toString()}`);
+    sessionLauncher.launch({
+      project: session.project_id,
+      node: session.node_id,
+      path: session.local_path,
+      agent: session.agent_id,
+    });
+  }
+
+  /** Stay in the workspace after the last chat tab is gone. */
+  function handleDeleted(): void {
+    if (session !== null) {
+      void goto(workspaceRoute(session.node_id, session.local_path));
+      return;
+    }
+    void goto("/projects");
   }
 
   /** Resume a stopped session via history replay (`POST /sessions/:id/resume`). */
@@ -571,7 +582,7 @@
     {onToggleTool}
     {turnsOpen}
     onToggleTurns={() => (turnsOpen = !turnsOpen)}
-    onDeleted={() => void goto("/")}
+    onDeleted={handleDeleted}
     {showDock}
     {showSidebarToggle}
     {compact}

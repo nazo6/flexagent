@@ -537,6 +537,28 @@ export class SyncStore {
     await Promise.all([this.refreshSessions(), this.refreshNodes(), this.refreshProjects()]);
   }
 
+  /**
+   * Merges one session aggregate fetched outside the paged list.
+   *
+   * Deep links and persisted chat tabs can point at a session older than the
+   * loaded pages; this keeps the header, sidebar and workspace tab list in
+   * sync without refetching the whole first page.
+   */
+  rememberSession(session: SessionSummary): void {
+    const index = this.sessions.findIndex((entry) => entry.session_id === session.session_id);
+    if (index === -1) {
+      this.sessions = sortSessions([...this.sessions, session]);
+      return;
+    }
+    const existing = this.sessions[index];
+    // A WebSocket projection may already be newer than the fetched aggregate.
+    if (session.last_node_seq < existing.last_node_seq) return;
+    if (session.updated_at < existing.updated_at) return;
+    const next = [...this.sessions];
+    next[index] = session;
+    this.sessions = sortSessions(next);
+  }
+
   async refreshSessions(): Promise<void> {
     this.sessionsLoading = true;
     try {

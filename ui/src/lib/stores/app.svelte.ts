@@ -1,3 +1,4 @@
+import { replaceState } from "$app/navigation";
 import { ConnectionStore } from "./connection.svelte";
 import { problems } from "./problems.svelte.ts";
 import { SyncStore } from "./sync.svelte";
@@ -42,10 +43,12 @@ function readUrlToken(): string | null {
 
 /** Remove `?token=` from history (keep it out of the address bar / history). */
 function stripUrlToken(): void {
-  if (typeof history === "undefined" || typeof location === "undefined") return;
+  if (typeof location === "undefined") return;
   const url = new URL(location.href);
   url.searchParams.delete("token");
-  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  // This rewrites the current URL in place; it is not a route transition.
+  // eslint-disable-next-line svelte/no-navigation-without-resolve
+  replaceState(`${url.pathname}${url.search}${url.hash}`, {});
 }
 
 /** Log in from the token input dialog and start syncing. */

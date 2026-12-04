@@ -153,7 +153,10 @@
    * Unsaved editor buffers survive a cancelled navigation; the confirm runs
    * for any in-app route change, not only a page unload.
    */
-  beforeNavigate(({ cancel }) => {
+  beforeNavigate(({ cancel, shallow }) => {
+    // Shallow updates only rewrite the URL (for example `?session=`); they do
+    // not leave the workspace, so unsaved buffers are safe.
+    if (shallow) return;
     if (hasAnyUnsaved() && !window.confirm(m.dock_file_unsaved_close())) cancel();
   });
 

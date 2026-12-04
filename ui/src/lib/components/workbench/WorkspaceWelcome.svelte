@@ -19,19 +19,21 @@
     branch: string | null;
     node: NodeSummary | null;
     sessions: SessionSummary[];
+    onNewSession: () => void;
     onOpenSession: (sessionId: string) => void;
   }
 
-  let { projectName, projectId, nodeId, localPath, branch, node, sessions, onOpenSession }: Props =
-    $props();
-
-  const newSessionHref = $derived.by(() => {
-    const params = new URLSearchParams();
-    if (projectId !== null) params.set("project", projectId);
-    params.set("node", nodeId);
-    params.set("path", localPath);
-    return `/?${params.toString()}`;
-  });
+  let {
+    projectName,
+    projectId: _projectId,
+    nodeId: _nodeId,
+    localPath,
+    branch,
+    node,
+    sessions,
+    onNewSession,
+    onOpenSession,
+  }: Props = $props();
 </script>
 
 <div class="app-scroll-centered h-full overflow-y-auto">
@@ -56,7 +58,7 @@
     </div>
 
     <div class="flex flex-wrap gap-2">
-      <Button href={newSessionHref}>
+      <Button onclick={onNewSession}>
         <PlusIcon class="size-4" />
         {m.shell_start_session()}
       </Button>
@@ -78,7 +80,7 @@
         >
           <FolderGit2Icon class="text-muted-foreground size-6" />
           <p class="text-muted-foreground text-[13px]">{m.workbench_no_sessions()}</p>
-          <Button href={newSessionHref} size="sm">
+          <Button onclick={onNewSession} size="sm">
             <PlusIcon class="size-3.5" />
             {m.shell_start_session()}
           </Button>

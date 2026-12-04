@@ -495,13 +495,18 @@ export class WorkbenchStore {
 
   /** Points the workbench at a workspace. Only a workspace change swaps state. */
   setContext(context: WorkbenchContext | null): void {
-    this.context = context;
     if (context === null) {
+      if (this.context === null && this.currentKey === null) return;
+      this.context = null;
       this.currentKey = null;
       return;
     }
     const key = workspaceWorkbenchKey(context.nodeId, context.localPath);
+    // Keep the context identity stable for the same workspace. Replacing it on
+    // every call would re-run effects that watch `context` (notably the URL
+    // synchronizer) even though nothing changed.
     if (key === this.currentKey) return;
+    this.context = context;
     this.currentKey = key;
     if (this.workspaces[key] === undefined) {
       this.workspaces = pruneToLimit(

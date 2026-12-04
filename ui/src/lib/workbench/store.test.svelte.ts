@@ -54,6 +54,18 @@ describe("WorkbenchStore", () => {
     expect(store.activePane?.tabs.map((tab) => tab.kind)).toEqual(["chat", "file"]);
   });
 
+  it("keeps the context identity when pointed at the same workspace", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    const identity = store.context;
+
+    // Route effects can call setContext again after unrelated URL changes.
+    // Replacing the object would re-run every effect that watches `context`.
+    store.setContext(context());
+
+    expect(store.context).toBe(identity);
+  });
+
   it("swaps state when the workspace changes", () => {
     const { store } = newStore();
     store.setContext(context("node-1", "/repo"));

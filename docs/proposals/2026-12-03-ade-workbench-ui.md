@@ -39,18 +39,18 @@
 
 ### 0.1 実装前の決定事項（2026-12-03）
 
-| 項目             | 決定                                                                                                                                                |
-| :--------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace の URL | `/workspaces/[node_id]/[base64url(canonical local_path)]`。`project_id` は含めない。端末ローカルの保存キーは `node_id + NUL + local_path`。         |
-| Workspace 一覧   | Project bindings と読み込み済みセッションをマージ。ゼロセッションの Worktree も表示。削除はノードがオンラインで binding が無い場合だけ反映する。    |
-| 左サイドバー     | 上段に現行グローバルナビ、下段に Workspaces / Files / Changes / Code Search の切替。既存 `/search` は Session Search として区別する。               |
-| ヘッダー         | Workspace バー + 各 Chat ペインのコンパクトヘッダー。Session details は現行のポップオーバーを維持する。右サイドバーは Phase 1 では作らない。        |
-| タブ             | Workbench 全体で resource（session / file / terminal）を dedupe。プレビューはペイン単位、未保存バッファは resource ごとに 1 つ。                    |
-| Diff             | 単一ファイル diff は file タブの `view` / `diff` mode。複数ファイル diff だけ独立した `diff` タブにする。                                           |
-| プリセット       | 既存タブの再配置のみ。空スロットはクイックアクション付きの空ペイン、余りは同種の直近ペインへ。ユーザー定義は Phase 2 以降。                         |
-| モバイル         | 全画面シートは一時表示。保存済みの分割ツリーを変更せず、閉じてもタブは残す。                                                                        |
-| Phase 1          | 1a（基盤・単一ペイン・Chat）/ 1b（分割・プリセット・全 view 移行・旧 dock 撤去）/ 1c（仕上げ）に分割する。                                          |
-| キーボード       | ターミナル優先。パレットは `Cmd+K` / `Cmd/Ctrl+Shift+P`、クイックオープンは `Cmd/Ctrl+P` / `Ctrl+Shift+O`。`Ctrl+W/T/N` は ADE の既定キーにしない。 |
+| 項目             | 決定                                                                                                                                                                                                                                                                                                |
+| :--------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace の URL | `/workspaces/[node_id]/[base64url(canonical local_path)]`。`project_id` は含めない。端末ローカルの保存キーは `node_id + NUL + local_path`。`/sessions/[id]` は互換入口として Workspace URL + `?session=` へリダイレクトする。                                                                       |
+| Workspace 一覧   | Project bindings と読み込み済みセッションをマージ。ゼロセッションの Worktree も表示。削除はノードがオンラインで binding が無い場合だけ反映する。                                                                                                                                                    |
+| 左サイドバー     | 上部に Workspace スイッチャー、その下に Workspaces / Files / Changes / Code Search の切替。Workspaces は現在のワークスペースのセッションだけを表示し、他ワークスペースは状態のみのコンパクトな一覧に分離する。グローバル導線は下部 More メニュー。既存 `/search` は Session Search として区別する。 |
+| ヘッダー         | Workspace バー + 各 Chat ペインのコンパクトヘッダー。Session details は現行のポップオーバーを維持する。右サイドバーは Phase 1 では作らない。                                                                                                                                                        |
+| タブ             | Workbench 全体で resource（session / file / terminal）を dedupe。プレビューはペイン単位、未保存バッファは resource ごとに 1 つ。                                                                                                                                                                    |
+| Diff             | 単一ファイル diff は file タブの `view` / `diff` mode。複数ファイル diff だけ独立した `diff` タブにする。                                                                                                                                                                                           |
+| プリセット       | 既存タブの再配置のみ。空スロットはクイックアクション付きの空ペイン、余りは同種の直近ペインへ。ユーザー定義は Phase 2 以降。                                                                                                                                                                         |
+| モバイル         | 全画面シートは一時表示。保存済みの分割ツリーを変更せず、閉じてもタブは残す。                                                                                                                                                                                                                        |
+| Phase 1          | 1a（基盤・単一ペイン・Chat）/ 1b（分割・プリセット・全 view 移行・旧 dock 撤去）/ 1c（仕上げ）に分割する。                                                                                                                                                                                          |
+| キーボード       | ターミナル優先。パレットは `Cmd+K` / `Cmd/Ctrl+Shift+P`、クイックオープンは `Cmd/Ctrl+P` / `Ctrl+Shift+O`。`Ctrl+W/T/N` は ADE の既定キーにしない。                                                                                                                                                 |
 
 ---
 
@@ -93,7 +93,7 @@
   - binding が消えてもセッションが参照している `local_path` は、そのセッションを開くために残す（ノード側の `validate_terminal_path` と同じ扱い）。
   - 将来、`project_path_links` だけの Workspace や実行中ターミナル件数まで含めた単一の一覧が必要になったら、ハブに読み取り専用の Workspace 一覧 API を追加する（Phase 1 では追加しない）。
 - **URL ルーティング**:
-  - 既存の `/sessions/[id]` を完全互換で維持する（Web Push 通知、検索結果 `?seq=`、Fork 元リンクからのディープリンクを壊さない）。`/sessions/[id]` を開いたときは、対象セッションの Workspace ワークベンチをアクティブにし、そのセッションの `chat` タブをフォーカスする（未開放ならアクティブペインに開く）。
+  - 既存の `/sessions/[id]` を互換入口として維持する（Web Push 通知、検索結果 `?seq=`、Fork 元リンクからのディープリンクを壊さない）。`/sessions/[id]` を開いたときは、対象セッションの `/workspaces/...?session=<id>` へ `replaceState` でリダイレクトし、そのセッションの `chat` タブをフォーカスする（未開放ならアクティブペインに開く）。
   - Workspace の直接ルートは `/workspaces/[node_id]/[base64url(canonical local_path)]` とする。パスは `TextEncoder` で UTF-8 にし、base64url（`-` / `_` を使う URL-safe Base64、padding なし）で 1 セグメントにエンコードする。これにより Windows のドライブレター / UNC / 日本語パスをそのまま扱え、`%2F` の正規化にも依存しない。
   - ルート解決は、デコードしたパスを `node_id` と組み合わせて Project bindings / セッションの `local_path` に完全一致で照合する。見つからない場合は Workspace を自動作成せず、`workspace not found` とプロジェクトへの導線を表示する。
   - `/workspaces/...` を開いたときは、保存済みレイアウトを復元し、Chat タブが無ければ `welcome` を表示する。Project / Worktree 一覧やコマンドパレットからの遷移先として使う。
@@ -148,8 +148,8 @@
   - モバイルではワークスペースバーを Chat ヘッダーのコンテキスト行へ畳み、独立した 2 段目のグローバルバーを作らない。
   - Session details は現行どおりポップオーバーに集約する。
 - **左サイドバー（探索・切替の起点）**:
-  - 上段に現行のグローバルナビ（New / Projects / External / Session Search / Settings）、その下にワークスペースパネル切替（`Workspaces` / `Files` / `Changes` / `Code Search`）を置く。Phase 1 では両方を残し、グローバルナビの導線を失わない。既存 `/search` は Session Search、新パネルは Code Search として区別する。
-  - `Workspaces` パネルは現行 `AppSidebar` の機能（Active/Archived/All、Project/Worktree/Time グルーピング、Fork ネスト、Needs attention フィルタ、未読・実行中表示）を継承し、Worktree 行クリックでその Workspace ワークベンチへ、Session 行クリックで対象 Workspace + Chat タブへ移動する。セッションが 0 件の Worktree も行として表示し、その Workspace を直接開ける。
+  - 上部に Workspace スイッチャー（Project / Branch / Node、プロジェクト別のワークスペース一覧）、その下にワークスペースパネル切替（`Workspaces` / `Files` / `Changes` / `Code Search`）を置く。グローバル導線（Projects / External / Session Search / Settings）は下部の More メニューへ移す。既存 `/search` は Session Search、新パネルは Code Search として区別する。
+  - `Workspaces` パネルは現在のワークスペースのセッションだけを表示する（Active/Archived/All、Agent / Status フィルタ、Fork ネスト、Needs attention、未読・実行中表示）。他ワークスペースは内容を混ぜず、状態だけのコンパクトな一覧（Other workspaces）として分離し、行クリックでワークスペース全体を切り替える。セッションが 0 件の Worktree も一覧に表示し、その Workspace を直接開ける。同じプロジェクトの別マシンは Project 見出しの下に `branch + node` の行として並べ、ローカル専用プロジェクトは `Local` バッジで区別する。
   - 閉じているときは全高のレールを残さず、トップバー左の再表示ボタン（未対応バッジ付き）のみを置く（現行の設計原則を継承）。
 - **中央ワークベンチ（対等な作業面）**:
   - ペインツリーは二分木モデルで表現する：

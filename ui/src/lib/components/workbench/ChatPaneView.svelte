@@ -71,7 +71,9 @@
     void sync.connection.client
       .sessionDetail(id)
       .then((detail) => {
-        if (!cancelled) fallbackSession = { id, session: detail.session };
+        if (cancelled) return;
+        fallbackSession = { id, session: detail.session };
+        sync.rememberSession(detail.session);
       })
       .catch(() => {
         /* ChatPane shows the not-found state. */

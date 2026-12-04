@@ -54,6 +54,7 @@
     {branch}
     {node}
     {sessions}
+    {onNewSession}
     {onOpenSession}
   />
 {:else}
