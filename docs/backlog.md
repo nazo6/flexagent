@@ -97,3 +97,20 @@ Phase 0（ACP v1 端末のライフサイクル・単体停止・スナップシ
 - [ ] 添付の共有（content-addressed blob とアップロード API、GC）
 - [ ] node ⇔ hub の下書き複製（tombstone の伝播を含む）
 - [ ] tombstone の保持期間 / GC と、下書きの件数・本文サイズ上限
+
+## 9. Project ルートのナビゲーション（Phase 2/3）
+
+出典: [`docs/proposals/2026-12-04-project-rooted-navigation.md`](./proposals/2026-12-04-project-rooted-navigation.md)
+
+Phase 1（Project ルートの URL、Project Home の骨格、project-first サイドバー）は実装済み。
+残タスクは次のとおり。
+
+- [ ] ハブに `GET /api/v1/projects/{project_id}/overview` を追加し、binding 単位の
+      session counts / latest session / node online / path_exists を返す
+- [ ] `ProjectSummary` に running / waiting / error の集計を追加し、サイドバーの
+      プロジェクトバッジを読み込み済みセッションに依存させない
+- [ ] Workstream グルーピングを純関数として共有し、サイドバーと Project Home で
+      同じ `(project_id, branch)` グループを使う
+- [ ] ワークベンチヘッダーに同一 Project のレプリカ切替を追加する
+- [ ] HEAD SHA / ahead-behind をノードから lazy に取得して Workstream 行に表示する
+- [ ] Phase 2 完了後に `docs/03` の API と `docs/07` の Project Home データ仕様を更新する
