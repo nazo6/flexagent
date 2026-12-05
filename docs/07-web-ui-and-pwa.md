@@ -44,8 +44,8 @@ PC ブラウザと Android スマートフォン（ホーム画面追加 PWA）�
 PC ブラウザと PWA を単一 SPA で提供するため、レイアウトの分岐は「何を変えるか」で置き場所を固定します。画面コンポーネントごとに `isMobile` を判定しないことが不変条件です。
 
 - **見た目（余白・密度・表示/非表示）**: Tailwind の `lg:` / `max-lg:` と `pointer: coarse` の CSS だけで表す。JS 分岐にしない。
-- **構造（何をどこにマウントするか）**: `AppShell` が `uiTraits.overlayNav` で chrome だけを切り替え、ページ本文は単一の `<main>` に残す（再マウントさせない）。ドックも `DockSurface`（中身）と `DockSplitPane` / `DockSheet`（外枠）に分け、`mobile` boolean を渡さない。PTY のようにマウント自体が副作用を持つものだけが JS 分岐の対象。
-- **操作モデル（ドロワー / シート / ジェスチャー）**: 能力名の trait（`overlayNav` / `overlayPanels` / `sheetPickers`）で選び、プリミティブ（`AppShell`、`ResponsivePicker`、`Dock*`）の内側に閉じ込める。`FilesTool` の単一ペイン判定はビューポートではなくツール自身の幅で行う（狭いデスクトップの分割ペインでも同じ挙動）。ドロワーのドラッグ判定は `edge-drawer.ts` の純関数と `edge-drawer.svelte.ts` の controller に分離する。
+- **構造（何をどこにマウントするか）**: `AppShell` が `uiTraits.overlayNav` で chrome だけを切り替え、ページ本文は単一の `<main>` に残す（再マウントさせない）。ワークベンチも `WorkbenchTabContent`（中身）と `DesktopWorkbench` / `MobileWorkbench`（外枠）に分け、`mobile` boolean を渡さない。PTY のようにマウント自体が副作用を持つものだけが JS 分岐の対象。
+- **操作モデル（ドロワー / シート / ジェスチャー）**: 能力名の trait（`overlayNav` / `overlayPanels` / `sheetPickers`）で選び、プリミティブ（`AppShell`、`ResponsivePicker`、`Workbench*`）の内側に閉じ込める。`FilesPanel` / `ChangesPanel` はサイドバー幅でも全画面シート幅でも同じツリー・一覧を使う。ドロワーのドラッグ判定は `edge-drawer.ts` の純関数と `edge-drawer.svelte.ts` の controller に分離する。
 - **状態（開閉・折りたたみ）**: 描画に使う値は trait との論理積で派生させる。モードが変わったときのフラグ正規化は `AppShell` の 1 箇所だけ。
 - **ブレークポイントの正**: `ui/src/lib/ui-traits.svelte.ts`。`64rem` は Tailwind の `lg` と一致させ、JS 側は `(width < 64rem)` の完全な補集合を使う。画面やヘッダーで `window.innerWidth` / `matchMedia` を直接読まない。
 
@@ -55,31 +55,45 @@ PC ブラウザと PWA を単一 SPA で提供するため、レイアウトの�
 
 ### 3.1 URL ルーティング契約
 
-| パス                              | 用途                                                                            |
-| :-------------------------------- | :------------------------------------------------------------------------------ |
-| `/`                               | 新規セッション作成（統一コンポーザー）                                          |
-| `/projects`                       | 論理プロジェクト & 各ノードの Git Worktree 一覧・作成・削除                     |
-| `/external`                       | エージェント側の既存セッション一覧と取り込み                                    |
-| `/search`                         | FTS5 全文検索（3 文字以上または LIKE フォールバック、`?seq=` で該当イベントへ） |
-| `/sessions/[id]`                  | セッション詳細（チャット・ワークスペースドック）                                |
-| `/settings/hub/[tab]`             | Hub スコープ設定（`general`, `process`, `tokens`, `provisioners`, `audit`）     |
-| `/settings/nodes/[node_id]/[tab]` | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`）         |
-| `/settings/browser/[tab]`         | Browser スコープ設定（`appearance`, `notifications`）                           |
+| パス                                                      | 用途                                                                                                                                                     |
+| :-------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                                       | セッション作成ランチャー。起動パラメータを読んで `/projects` へ `replaceState` し、必要なら New session ダイアログを開く（単独画面は持たない）           |
+| `/projects`                                               | 論理プロジェクト & 各ノードの Git Worktree 一覧・作成・削除。各カードから Project Home へ                                                                |
+| `/projects/[project_key]`                                 | Project Home。マシン × Workstream のマトリクス、横断セッション、Needs attention                                                                          |
+| `/external`                                               | エージェント側の既存セッション一覧と取り込み                                                                                                             |
+| `/search`                                                 | FTS5 全文検索（3 文字以上または LIKE フォールバック、`?seq=` で該当イベントへ）                                                                          |
+| `/projects/[project_key]/workspaces/[node_id]/[path_key]` | 正規の Workspace ワークベンチ。`?session=` で対象 chat タブ、`?seq=` で該当イベントを開く（保存済みのペイン構成を復元。復元だけでは URL を書き換えない） |
 
-Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`, `/settings/nodes/[node_id]`, `/settings/browser`）のみデフォルト先へ `replaceState: true` で補完リダイレクトし、タブ・スコープ切替は通常のブラウザ履歴に積む。利用不可なスコープやオフラインノードは画面内に案内を表示する。
+`project_key` と `path_key` は Base64url の 1 セグメント、`node_id` は `encodeURIComponent` で表現する。Project の同一性変更で URL の project セグメントが古くなった場合は、Workspace を `(node_id, local_path)` で解決し、現在の Project URL へ `replaceState` する。旧 `/sessions/[id]` と `/workspaces/...` は互換リダイレクトなしで撤去している。
+| `/settings/hub/[tab]` | Hub スコープ設定（`general`, `process`, `tokens`, `provisioners`, `audit`） |
+| `/settings/nodes/[node_id]/[tab]` | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`） |
+| `/settings/browser/[tab]` | Browser スコープ設定（`appearance`, `notifications`） |
+
+Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`, `/settings/nodes/[node_id]`, `/settings/browser`）のみデフォルト先へ `replace: true` で補完リダイレクトし、タブ・スコープ切替は通常のブラウザ履歴に積む。利用不可なスコープやオフラインノードは画面内に案内を表示する。
 
 ### 3.2 主要画面仕様
 
-1. **サイドバー & 注意喚起（Needs attention）**:
-   - ナビゲーション（New / Projects / External / Search / Settings）はアイコンと短いラベルの 1 行にまとめ、セッション一覧へ縦幅を優先する。ラベルの全文はツールチップで示す。
-   - サイドバーは **`Active` / `Archived` / `All`** の 3 タブで切り替え、View ポップオーバーで **`Project` / `Worktree` / `Time`** のグルーピングと Fork 親子ネスト（既定 OFF）を選ぶ（いずれも端末ローカルの `localStorage["fxg:sidebar_view"]`）。`Worktree` は main checkout をプロジェクト名、worktree をブランチ名で見出しにし、同一 Worktree 上のセッションをまとめる。`Time` は `Pinned` / `Today` / `Yesterday` / `Last 7 days` / `Older` のバケットで時系列に並べる。Fork ネストは親が同じグループに存在するときだけ子をインデントし、親が未読み込み・別タブ・削除済みなら通常行として残す（消えない）。（選択タブは端末ローカルの `localStorage["fxg:sidebar_tab"]`）。`Active` は全件、`Archived` / `All` はプロジェクトごとに初期 5 件＋「Show N more」で追加読み込みする。検索・フィルタ（Node / Agent / Status）・タブはハブ API に渡してサーバー側で適用し、端末に読み込み済みの範囲に限定しない。行のホバーアクションからワンクリックで Archive / Unarchive でき、Undo トーストで取り消せる（Archive 時に Pin されていた場合は Undo で Pin も戻す）。Pin は `SessionSummary.pinned_at` を正とし、アーカイブ済みセッションは常に非表示にならない（要対応の承認は Archived タブでも Needs attention に残す）。
-   - 専用の承認 Inbox 画面は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、サイドバー上部の「Needs attention」フィルタ・プロジェクト別件数バッジ・各セッション行のステータスアイコン＆ピルで強調表示する。`waiting_permission` / `waiting_input` は対応が必要な間ずっと対象（アーカイブ済みでも残す）。`error` は終端状態であり、端末ローカルの既読状態で「未確認」の間だけ対象とし、セッションを開くかメニューの「Dismiss attention」で解除する。解除後も行の `Error` ピルとヘッダーのステータスは残し、新しい error イベントで再び対象へ戻す。フィルタは同じセッションを一覧の別の場所に重複表示せず、押すと要対応セッションだけの一覧へ切り替わる（サイドバーの検索入力中は解除される）。`running` は signal 色の回転インジケータで実行中を常時示し、`idle` とは区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
-   - 未読・既読は端末ローカル（`localStorage`）の状態で、ノード / ハブへは同期しない。ノードのオンライン状態は通常行では緑ドットを出さず、ノード停止・切断など利用できない場合のみ表示する。
-   - 承認・質問への回答は該当セッションのチャット内インラインカードで行う。
-   - 一覧は `GET /api/v1/sessions` のカーソルページングを使い、既定は最新100件。フィルタと `limit` はサーバー側で適用され、`project_cursors` はページに含まれるプロジェクトだけを返す。各プロジェクトの「Load older sessions」で、そのプロジェクトの古いページだけを追記する（応答の `project_cursors` を使う）。セッションがまだ読み込まれていないプロジェクトは「Load sessions」で先頭ページを取得するが、`ProjectSummary.has_sessions` が `false` のプロジェクト（登録済みでセッションが 1 件も無い）は読み込むものが無いため「Start a session」を出す。最初のページはイベント反映時に再取得し、読み込み済みの古いページは保持する（更新されたセッションは `updated_at` が進むため先頭ページに現れる）。プロジェクトの折りたたみは端末ローカルの `localStorage` に保存し、再訪時も維持する（検索中は全展開）。
-   - デスクトップでサイドバーを閉じても、左端に全高のレールは残さない。セッション詳細ではヘッダー左の再表示ボタン、それ以外の画面ではメイン領域左上に重ねた再表示ボタン（未対応件数バッジ付き）が担い、同時に開閉ボタンが 2 つ表示されることはない。
-2. **セッション詳細（チャット & ワークスペース）**:
-   - **ヘッダー**: タイトル、実行ステータス、コンテキストピル（実行ノード・ブランチ）、利用上限アイコンのみ常時表示し、詳細メタデータ（node 接続状態・作業ディレクトリ・agent・mode・権限ポリシー・使用量・ID・Fork 元）は「Session details」ポップオーバーに集約。利用上限は数値を常時出さず、デスクトップはトップバー、モバイルはコンテキスト行にエージェントアイコンだけを置く。アイコンは `AgentSummary.icon`（エージェントカタログ）から取得し、停止中でも消さない。usage が未取得のときはポップオーバーで再開を促す。source（例: `OpenCode Go` / `Antigravity`）・group・window はポップオーバーで示し、アイコンの title / aria-label に `OpenCode Go · 1m 15% left` のような要約を入れる。
+1. **サイドバー（プロジェクト横断セッション一覧 & 注意喚起）**:
+   - ワークスペースを開いている間は、上部に現在の Project / Branch / Node を表示する **スイッチャー** を置き、他プロジェクトの running / 要対応件数バッジを併記する。クリックでプロジェクト一覧を開く。Project 見出しは Project Home へ、展開した `branch + node` 行は Workspace へ遷移する。複数マシンや複数 Worktree を持つプロジェクトは必要に応じて展開できる。ローカル専用プロジェクトは `Local` バッジで区別し、Git remote 由来のプロジェクトだけをマシン横断でまとめる。
+   - スイッチャーの下に **Sessions / Files / Changes / Code Search** のパネル切替を置く。Sessions は **現在の論理プロジェクト配下のセッション（複数マシン・Worktree 横断）** を表示し（他マシン・複数パスに跨ぐ場合は行にノード名・ブランチ名を併記）、`Active` / `Archived` / `All`、Node / Agent / Status フィルタ、Fork 親子ネスト（既定 OFF、`localStorage["fxg:sidebar_nest_forks"]`）、プロジェクト単位の「Load older sessions」を持つ。ワークスペースを開いている間も、他プロジェクトはサイドバー下部の **Other projects** に running / 要対応バッジ付きで表示し、Project 見出しから Project Home へ移動できる。旧 View の Project / Worktree / Time 切替とサーバー側の横断検索は持たない（横断検索は `/search`）。
+   - ワークスペースを開いていない画面（`/projects`, `/projects/[project_key]`, `/search`, `/settings` 等）では上部のスイッチャーを出さず、同じプロジェクト一覧（複数ワークスペース時は展開可能）を overview としてサイドバー本体に直接表示する。Project Home では対象 Project を既定で展開する。
+   - グローバル導線（Projects / External / Session search / Settings）はサイドバー下部の **More** メニューに集約する。Problems と接続先はその下に置く。
+   - 承認 Inbox は持たず、`SessionSummary.status`（`waiting_permission` / `waiting_input` / `error`）を単一ソースとして、Sessions パネルの Needs attention フィルタで示す。プロジェクト行の running / 要対応バッジは `ProjectSummary` の
+     `running_session_count` / `waiting_session_count` / `error_session_count` を使い、読み込み済みセッション数に依存しない。`waiting_permission` / `waiting_input` はアーカイブ済みでも残し、`error` は端末ローカルの既読状態で「未確認」の間だけ対象とする（セッションを開くか Dismiss で解除）。`running` は signal 色で示し、`idle` と区別する。完了したエージェントメッセージを未読のまま別画面にいるセッションは signal 色のドットで示す。
+   - 未読・既読は端末ローカル（`localStorage`）の状態で、ノード / ハブへは同期しない。ノードのオンライン状態は通常行では緑ドットを出さず、ノード停止・切断など利用できない場合のみ表示する。承認・質問への回答は該当セッションのチャット内インラインカードで行う。
+   - セッション一覧は `GET /api/v1/sessions` のカーソルページングを使い、現在のプロジェクトの「Load older sessions」で古いページを追記する。現在のプロジェクト内の検索・Node / Agent / Status フィルタはローカル絞り込みで、グローバル横断検索は `/search` が担う。複数ワークスペースを持つプロジェクトの展開状態は端末ローカルの `localStorage` に保存する（検索中は全展開）。
+   - デスクトップでサイドバーを閉じても、左端に全高のレールは残さない。ワークベンチでは最上段左端のタブバーの再表示ボタン（コンパクトなスイッチャー併設）、それ以外の画面ではメイン領域左上に重ねた再表示ボタン（未対応件数バッジ付き）が担い、同時に開閉ボタンが 2 つ表示されることはない。
+2. **Project Home（`/projects/[project_key]`）**:
+   - Project の全 Workspace を 1 画面で俯瞰する。ヘッダーに Project 名・Git URL・参加ノード数・running / waiting / error・最終活動を出し、New session / Refresh / Manage project を置く。
+   - 本文は **Workstream（branch。不明時はフォルダ）× ノード** のマトリクス。セルは `(node_id, local_path)` の Workspace レプリカで、running / waiting / error / path missing / offline / 最終活動 / セッション数を表示する。セルをクリックすると Workspace を開き、最新セッションがあれば `?session=` を付ける。空セルからはそのノードの New session を開ける。
+   - マトリクスの下に全ノードの横断セッション（最近の更新順、node / branch バッジ付き、Load older sessions）と Needs attention（`waiting_permission` / `waiting_input` / `error`）を並べる。オフラインノードは `last_seen_at` 付きで残し、一時 VM はバッジで区別する。
+   - マトリクスの counts / 最新セッション / node online / Needs attention は `GET /api/v1/projects/:project_id/overview` を正とする。読み込み中・取得失敗時は読み込み済みセッションから組み立てたローカル値でフォールバックし、ページは停止しない。横断セッション一覧は既存の `GET /api/v1/sessions` ページングを使う。
+   - 同じ branch の複数ノードは 1 つの Workstream 行にまとめるが、セッション・状態・カウントはマージしない。branch 不明時は `(project_id, local_path)` を Workstream として扱う。
+   - モバイル（`< 64rem`）ではマトリクスを Workstream カード + ノード行に転置する。Project Home は閲覧とジャンプに徹し、ペイン分割やファイル編集は行わない。
+   - セッション ID だけを持つ通知・監査ログ・Fork 元リンクは、読み込み済みセッションまたは `GET /api/v1/sessions/:id` から Workspace URL を解決して遷移する。
+
+3. **セッション詳細（チャット & ワークスペース）**:
+   - **ヘッダー**: 独立した上部のワークスペースバーは置かず、デスクトップでは最上段のタブバー（左端にサイドバー閉時の再表示・コンパクトスイッチャー、右端にプリセット・コマンドパレット・新規セッション）と左サイドバーのスイッチャー（パスコピー・ノード状態を含む）へ統合する。各 chat ペインはコンパクトなセッションヘッダー（タイトル・実行ステータス・コンテキストピル・利用上限・操作）で構成する。新規セッションは現在のワークスペースを初期値にしたダイアログで開き、`/` は起動パラメータ付きディープリンクの入口として `/projects` に置換する（単独の New session 画面は持たない）。モバイルではチャット表示中に独立した 2 段目のグローバルバーを作らず（チャット外では 1 行のコンパクトバー）、chat ヘッダーの文脈行へ畳む。chat ペインのヘッダーはタイトル、実行ステータス、コンテキストピル（実行ノード・ブランチ）、利用上限アイコンのみ常時表示し、詳細メタデータ（node 接続状態・作業ディレクトリ・agent・mode・権限ポリシー・使用量・ID・Fork 元）は「Session details」ポップオーバーに集約。利用上限は数値を常時出さず、ヘッダー（狭い split ペインではコンテキスト行）にエージェントアイコンだけを置く。アイコンは `AgentSummary.icon`（エージェントカタログ）から取得し、停止中でも消さない。usage が未取得のときはポップオーバーで再開を促す。source（例: `OpenCode Go` / `Antigravity`）・group・window はポップオーバーで示し、アイコンの title / aria-label に `OpenCode Go · 1m 15% left` のような要約を入れる。
    - **チャットタイムライン**:
      - `provisioning` 状態時は「Provisioner Log」カードに `stderr` をリアルタイム表示。
      - `LiveStreamDelta` を逐次描画し、確定イベントで置換。思考プロセスはストリーミング中のみ自動展開し、確定後に自動折りたたみ（ユーザーの手動開閉を優先）。
@@ -88,26 +102,30 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
      - 端末カードはコマンドとライブ出力を表示する。コマンドは開始イベントで確定するため、実行中も ID ではなくコマンド名が出る。**実行中の端末出力は折りたたまず**、停止ボタンを出したまま残す。停止は `kill_terminal` でそのコマンドだけを終了し（ターンやセッションは止めない）、終了すると exit code バッジに変わる。
      - 履歴は `before_cursor` で最新ページから読み込み、上部の「Load earlier messages」で古いページを追加する。セッション先頭のページ（capabilities / provisioning log などセッション全体のメタデータ）は別に保持し、会話のページングが先頭へ到達した時点で表示に統合する。開いていないセッションのイベントは保持上限を超えると古いものから破棄し、開いたときに再取得する。
      - **ターン間の移動**: タイムライン右端に常時表示するターンレール（`TurnRail`）が、レンダリング済みの高さに比例した位置へターン開始のティックを置き、いま読んでいるターンだけ色を変える。表示範囲を囲う枠は持たず、スクロールバーと役割が重ならないようにする。未解決の承認・質問は点で示し、エラー通知は最後のターンのものだけを点・目次バッジにする（過去ターンの通知は本文に残し、次の `user` イベントで注意喚起から外す）。クリックでそのターン先頭へ、ドラッグでスクラブし、上端のシェブロンは未読み込みの古い履歴（追加読み込みのみ）。ヘッダーの Turns ボタンで開くターン目次（`TurnOutline`）は本文に重ねるオーバーレイで、発言の先頭行と要対応バッジを一覧し、スクロール位置に追従する。上部の検索欄は `session_id` を付けた `GET /api/v1/search` でそのセッションだけを検索し、ヒットを選ぶとタイムラインの該当イベントへ移動して点滅させる（古いページは必要に応じて追加読み込みする）。ターンは `user` イベントで区切って作る（`ActivityBlock` で畳まれる作業を単位にしない）。
-     - 本文の Markdown リンクが workspace 内のファイルを指す場合（相対 / 絶対パス、`file:` URI、Windows ドライブ / UNC）は、新しいタブではなく Files ツールのプレビューで開く（プレビュータブとして開き、既存のプレビュータブを置き換える）。`#L12` / `:42` の行番号は該当行へスクロールして強調し、行番号付きの Markdown ファイルは Source 表示を既定にする。ハブ経由でも同じように Files ツールで開き、workspace 外のパスはリンクの既定動作を変えない。
+     - 本文の Markdown リンクが workspace 内のファイルを指す場合（相対 / 絶対パス、`file:` URI、Windows ドライブ / UNC）は、新しいブラウザタブではなくワークベンチの file タブで開く（プレビュータブとして開き、同じペインの既存プレビュータブを置き換える）。`#L12` / `:42` の行番号は該当行へスクロールして強調し、行番号付きの Markdown ファイルは Source 表示を既定にする。ハブ経由でも同じように Files ツールで開き、workspace 外のパスはリンクの既定動作を変えない。
    - `native_features` に `revert` があるエージェントでは、メッセージ境界の
      「Revert to here」を表示する。revert は `SessionReverted` を境界として
      区間をタイムラインから隠し、それ以降の新しいターンは表示する。
      - サブエージェントは `SubagentUpdated` と `subagent_id` から親タイムライン内にツリー・インラインカードとして再構築する。
      - 境界行のアクションから Copy / Fork from here を実行可能（Fork 先ではコピー履歴末尾に元セッションへのリンクを表示）。
-   - **Workspace Dock（右レール / モバイルオーバーレイ）**:
-     - 右ペインは workspace（`node_id` + canonical `local_path`）スコープのツールドック。外側のツールは **Files / Changes / Terminal の固定**で、切替はデスクトップのレールとモバイルのセッションヘッダーのアイコンで行う。アクティブツール・Files のツリー表示・開いているファイル・プレビューのモード・幅を workspace ごとに保持し、セッション切替では閉じない。workspace が変わったときだけ状態を入れ替える。
-     - ドックのヘッダーはアクティブツール名と閉じるボタンだけを持ち、外側の可変タブは持たない。ドックを閉じるのはヘッダー / オーバーレイの閉じるボタンで、ツールを閉じる概念はない。
-     - モバイルではセッションヘッダーの Files / Changes / Terminal アイコンから 1 タップで開く。会話の上に背景を暗くした全画面オーバーレイとして表示し、背景タップまたは右上の閉じるボタンで畳む。会話は背後に残すが `inert` にして操作対象から外す。
-     - **Files**: workspace の Git toplevel（非 Git なら workspace パス）を起点にした遅延読み込みのツリーと、ファイルプレビューの 2 ペイン。`git status` の変更バッジ、隠しファイル / 重いディレクトリの表示切替、変更のみの一覧を持つ。ツリー上部のフィルタは `GET .../workspace/fs/search` による **ファイル名のクイックオープン** で、展開していないディレクトリのファイルも相対パスの部分一致で探してプレビューで開ける（Git では `git ls-files` の tracked + untracked - ignored、非 Git では上限付きの走査）。デスクトップではツリーを隠してプレビューを全幅にでき、分割比は境界のドラッグで変更できる（workspace ごとに保持）。ツールの幅が狭い単一ペインでは、ツリー ↔ プレビューを戻るボタンで切り替える。ハブ経由でも利用できる（ハブが対象ノードへ中継する）。
-     - **File preview（Files 内）**: プレビュー上部にファイルタブ（可変・中クリックで閉じる）を持つ。タブには **プレビュー（一時）** と **固定** の 2 種があり、プレビュータブは常に最大 1 枚で、次のプレビューオープンがその位置を置き換える（タブは増えない）。ツリー / 変更一覧 / チャットのファイルリンクの単クリックはプレビュー、ダブルクリックは固定で開き、タブのダブルクリックでも固定できる（プレビューのヘッダーのピンボタンでも固定できる）。同じファイルを開き直したときはタブを増やさず内容と行を更新し、固定で開き直すとプレビューは固定へ昇格する。プレビュー状態は workspace ごとに保存・復元する。`View` は Shiki の読み取り専用表示（Markdown は Preview / Source を切替、PNG / JPEG / GIF / WebP / BMP / AVIF / ICO は画像プレビュー）、`Diff` は単一ファイルの diff（PC は `monaco-editor`、モバイルは `shiki`）。Git status バッジを表示し、バイナリ・大きすぎるファイル・削除済みファイルを区別する。**Phase 1 は読み取り専用**で、編集・保存は未対応（[`docs/backlog.md`](./backlog.md) §6）。
-     - **Changes**: `Session`（セッション内の tool diff）/ `Worktree`（`git status`）/ `Branch`（base との累積 diff）の 3 スコープ。行をクリックすると Files ツールのプレビューにファイルを開く（Diff モード）。Session の編集差分はノードがオフラインでも閲覧できる。`Worktree` スコープでは変更一覧の下の入力欄から、worktree の全変更を `git add -A` で stage して 1 コミットを作成できる（メッセージ必須、部分 stage は対象外）。ヘッダーの Pull / Push から upstream と同期できる。Pull は fetch + `git merge --ff-only` のみで、merge commit の作成や conflict の解消は行わない。Push は force せず、upstream が未設定なら `origin` に初回 push して upstream を設定する。
-     - **Terminal**: workspace の統合 Web PTY（§4）。タブごとに独立したシェルを持ち、`+` で追加、× / 中クリックで閉じる。ドックが開いている間は非アクティブのタブもマウントを維持し、PTY の attach を保つ。
-3. **統一コンポーザー**:
+   - **ワークスペースワークベンチ（中央ペイン）**:
+     - 中央は workspace（`node_id` + canonical `local_path`）スコープのペインツリー。各ペインは **Chat / File / Diff / Terminal** を対等なタブとして持ち、水平・垂直に分割できる。ペイン境界は 1px ヘアライン＋6px のドラッグ領域で、比率は workspace ごとに保存する。アクティブペインはタブバー上端の signal ヘアラインと文字ウェイトだけで示し、強い枠線や影は使わない。
+     - タブは Workbench 全体で resource ごとに 1 つ（chat = `session_id`、file = 絶対パス、terminal = `terminal_id`）。同じ resource を開いたときは既存タブのペインへフォーカスする。プレビュー枠はペイン単位で最大 1 枚、固定タブは全体で一意。タブのドラッグ＆ドロップでペイン間移動と、ペインの上下左右エッジへのドロップによる新規分割ができる。中クリックで閉じ、キーボードでもタブ移動・分割（`Cmd/Ctrl+Shift+→` / `↓`）・最大化（`Cmd/Ctrl+Shift+M`）・プリセット切替（`Cmd/Ctrl+Shift+1..4`）を操作できる。コマンドパレットは `Cmd/Ctrl+Shift+P`（`Cmd/Ctrl+K` も可）、クイックオープンは `Cmd/Ctrl+P`（`Cmd/Ctrl+Shift+O` も可）。ターミナルにフォーカスがある間は plain な `Ctrl/Cmd` キーを端末へ残し、Shift 付きの形だけをワークベンチが受け取る。
+     - ペインが空になったら兄弟を昇格してツリーを折りたたむ。最後の 1 ペインだけはクイックアクション付きの Welcome（セッション一覧・Files / Changes / Terminal を開く）を残す。1 ペインだけのときは Workspace のランディング画面として同じ Welcome を使う。
+     - **プリセット（Perspectives）**は **Agent / Review / Develop / Terminal** の 4 種。既存タブを破棄せず、種別に応じて新しいペイン構成へ再配置するだけ。空スロットは Welcome、余ったタブは同種を受け入れる直近のペインへ残す。ユーザー定義プリセットは Phase 2 以降。
+     - **Files パネル**（左サイドバー / モバイルシート）: workspace の Git toplevel（非 Git なら workspace パス）を起点にした遅延読み込みのツリー。`git status` の変更バッジ、隠しファイル / 重いディレクトリの表示切替、変更のみの一覧を持つ。上部のフィルタは `GET .../workspace/fs/search` による **ファイル名のクイックオープン** で、展開していないディレクトリのファイルも相対パスの部分一致で探して開ける。行の単クリックはプレビュー、ダブルクリックは固定タブとして開く。ハブ経由でも利用できる（ハブが対象ノードへ中継する）。
+     - **File タブ**: 読み取りは Shiki 表示（Markdown は Preview / Source を切替、PNG / JPEG / GIF / WebP / BMP / AVIF / ICO は画像プレビュー）と、単一ファイルの Diff を同じタブの `view` / `diff` モードで切り替える（PC は `monaco-editor`、モバイルは `shiki`）。テキストは `Edit` で Monaco の編集モードに入り、`Cmd/Ctrl+S` または Save で `POST .../workspace/fs/write` に保存する。保存は最後に読んだ `content_hash` を期待値にした楽観ロックで、ディスク側が変わっていれば競合バナー（Reload / Overwrite）を出し、手元の本文は失わない。未保存のままタブを閉じる・ワークスペースを移る・ページを離れる操作は確認する。保存後は Changes パネルが再取得される。Git status バッジ、バイナリ・大きすぎるファイル・削除済みファイルを区別する。
+     - **Code Search パネル**: `GET .../workspace/fs/grep` によるリテラル検索。リポジトリの ignore 規則に従い、大小文字の切替と 200 行 / 20,000 ファイルの上限を持つ。結果はファイルごとにまとめ、行をクリックすると該当行へジャンプする file タブを開く（未編集なら編集モードを抜ける）。
+     - **コマンドパレット**: `CommandRegistry`（owner ごとに登録・解除）のコマンドを検索して実行する。標準コマンドは新規ターミナル / セッション、ペイン分割・最大化・結合、プリセット、サイドバーパネル、クイックオープン。クイックオープンは `GET .../workspace/fs/search` のファイル名検索で、選択すると固定タブで開く。
+     - **Changes パネル**: `Session`（セッション内の tool diff）/ `Worktree`（`git status`）/ `Branch`（base との累積 diff）の 3 スコープ。行をクリックすると単一ファイルの Diff モードで file タブを開く。複数ファイルをまとめて見る場合は専用の diff タブを開く。Session の編集差分はノードがオフラインでも閲覧できる。`Worktree` スコープでは変更一覧の下の入力欄から、worktree の全変更を `git add -A` で stage して 1 コミットを作成できる（メッセージ必須、部分 stage は対象外）。ヘッダーの Pull / Push から upstream と同期できる。Pull は fetch + `git merge --ff-only` のみで、merge commit の作成や conflict の解消は行わない。Push は force せず、upstream が未設定なら `origin` に初回 push して upstream を設定する。
+     - **Terminal タブ**: workspace の統合 Web PTY（§4）。タブごとに独立したシェルを持ち、タブバーの `+` で追加、× / 中クリックで閉じる。同じペイン内の非アクティブのターミナルタブは `hidden` でマウントを維持し、PTY の attach を保つ。タブを閉じたときは `kill` を送る。
+     - **モバイル投影**: `< 64rem` では保存済みの分割ツリーを変更せず、アクティブな chat を全画面表示する。Files / Changes / Code Search / Terminal と非チャットタブは全画面シートとして重ね、背景の chat は `inert` にする。シートを閉じてもタブは残し、デスクトップへ戻ると元の分割・タブ位置がそのまま復元される。
+4. **統一コンポーザー**:
    - 新規セッション画面とセッション詳細画面で同一コンポーザーを使用。「文脈行（新規のみ）→ 入力 → セレクタ行（Agent / Mode / Model / その他）→ アクション行（添付 / 自動承認 / その他 / 中断 / 送信）」の順を固定し、未存在項目は非表示にするだけで位置を動かさない。添付チップの一覧と画像添付ボタンは `ComposerAttachments` / `ComposerAttachImageButton` を共有し、2 画面で同じ見た目・削除・再選択の挙動にする。
    - セッション詳細の入力欄は既定 2 行（内容に応じて自動伸長、上限あり）とし、会話タイムラインへ縦スペースを優先配分する。
    - 入力途中のプロンプトは複数の下書きとしてハブの `hub.db` に保存し、そのストアに接続する端末間で共有する。下書きは本文を初めて入力した時点で作成し、空のコンポーザーは保存しない。コンポーザーの Drafts メニューから切替・新規作成・リネーム・削除ができ、本文はデバウンス付きで自動保存する。保存中 / 未保存の状態を表示し、失敗時はその場で再試行できる。選択中の下書きは端末ローカルの `localStorage` に保持し、内容は同期しない。添付はメモリ内に保持し、v1 では内容を同期しない。送信に成功した下書きは破棄する（空の下書きは用意しない）。セッションなし下書きの一覧・切替もこのメニューで行い、専用の一覧画面は持たない。編集が競合した場合はサーバー側の内容を採用し、手元の本文は複製として残す。他端末の更新は Client WS の `DraftChanged` で反映し、編集中の端末は未保存の変更を優先する。
    - 送信時、ネイティブ復元対応エージェントであれば停止済みセッションでも自動再開（Auto Resume on Send）して送信する（非対応時はメニューの Resume から履歴 Replay）。
-4. **Problem center & 接続スイッチャー**:
+5. **Problem center & 接続スイッチャー**:
    - ブラウザで収集したエラー / 警告はサイドバー下部・モバイルヘッダーの件数バッジから開く **Problem center** シートに集約し、レイアウトを押し下げない。
    - 接続先バッジはハブへの接続状態を表示し、緊急停止（Kill Switch）は Hub 設定の Process タブに配置する。
 
@@ -123,20 +141,20 @@ Web ターミナルは `ghostty-web`（WASM 版 `libghostty-vt` + Canvas 2D）�
   は `sessionId` ではなく workspace + terminal ID の変化で再接続します）。
 - `/api/v1/pty/ws` の `open` は workspace + terminal ID に対して冪等で、既存の
   シェルがあれば attach します。タブを増やすと terminal ID が変わるため、同じ
-  workspace に独立したシェルが複数できます。ドックを閉じる・リロードすると socket
+  workspace に独立したシェルが複数できます。ターミナルタブを unmount する・リロードすると socket
   は閉じますが、ノード側は **detach** するだけでシェルは残ります（無操作 TTL の
   既定は 30 分）。同じ workspace のセッション切替では socket を維持します。
 - attach 時は保持済み出力（リングバッファ + シーケンス番号）が先に送られるため、開き直すと scrollback が復元されます。UI は再描画の重複を避けるため、再接続前に端末バッファを clear します。
-- **1 表示 1 PTY**: ドックはデスクトップ用（分割ペイン）とモバイル用（全画面）の
-  スロットをビューポートで切り替えて**片方だけ**マウントします。両方をマウント
+- **1 表示 1 PTY**: ワークベンチはデスクトップ用（分割ペイン）とモバイル用（全画面シート）の
+  外殻をビューポートで切り替えて**片方だけ**マウントします。両方をマウント
   すると同じ `terminal_id` の `TerminalView` が 2 つ動き、同じシェルへ 2 つの
   socket が attach して resize とフォーカスが競合します。ターミナルのタブ自体は
   複数持てますが、各タブの表示は 1 つだけです。
-- **タブ切替と detach**: ドックが開いている間、非アクティブのターミナルタブは
-  `hidden` でマウントしたままにし、タブ切替や外側ツールの切替で PTY を detach
-  しない。再アクティブ時に `fit()` と resize を送る。タブを閉じたときは `kill`
-  を送る。ドック自体を閉じたときだけ unmount → detach し、再度開くと `open` が
-  冪等に attach + replay する。
+- **タブ切替と detach**: 同じペイン内の非アクティブのターミナルタブは
+  `hidden` でマウントしたままにし、タブ切替や Files / Changes の表示で PTY を
+  detach しない。再アクティブ時に `fit()` と resize を送る。タブを閉じたときは
+  `kill` を送る。ペイン自体を閉じた・最大化で隠れたときだけ unmount → detach し、
+  再度開くと `open` が冪等に attach + replay する。
 - **IME 入力の不変条件**: `ghostty-web` は入力用の隠し `textarea` ではなく `contenteditable` なラッパーにフォーカスし、ラッパーで `beforeinput` を打ち消す（`textarea` からバブリングする分も止まる）上に、変換中 (`isComposing` / `keyCode === 229`) のキーをすべて破棄する。このため `GhosttyWebAdapter` がフォーカスを `textarea` へ移し、`beforeinput` を `textarea` で止めて挿入を許可したうえで、挿入されたテキストを `input`（`compositionend` が先に来る場合の取りこぼしも）から 1 回だけ送る。変換中テキストはカーソルセルに自前で描画する。
 - ウィンドウ幅がデスクトップ / モバイルの境界（`64rem`）をまたいで再マウントされても、dispose は detach のみなので PTY は作り直されません。
 - モバイル向けに仮想キーバー（`Ctrl`, `Esc`, `Tab`, 矢印キー等）を提供。
@@ -150,7 +168,7 @@ Web ターミナルは `ghostty-web`（WASM 版 `libghostty-vt` + Canvas 2D）�
 - **モバイル入力とスクロール**: `viewport` に `interactive-widget=resizes-content` を指定し、`innerHeight` と `visualViewport` の差から `--app-height` / `--keyboard-inset` を更新する。シェルとポータルは下インセットを `max(safe-area, keyboard)` で確保するため、composer がキーボードに隠れない。スクロール領域は `overscroll-behavior-y: contain` で scroll chaining と PWA の pull-to-refresh（アプリ再起動）を止め、タップ可能要素は `touch-action: manipulation` と透明な tap highlight で 300ms 待ち・二重タップズーム・グレーのフラッシュを避ける。
 - **戻る操作とオーバーレイ**: モバイルで開く drawer / dock / TurnOutline / SubagentDetail / Problem center / ピッカーシート / ダイアログは、開いている間だけ overlay stack に登録する。`beforeNavigate` の `popstate` で最上位を閉じて遷移をキャンセルするため、戻るは「最上位のシートを閉じる」、次の戻るが「前の画面へ」になる。オーバーレイのために番兵の履歴エントリは積まない。
 - **ドロワーのスワイプ**: モバイルのナビゲーション drawer は左端 24px からの横スワイプで指に追従して開き、開いている間は左スワイプで閉じる。パネル位置と backdrop の不透明度は同じ進捗で動き、35% / 65% の閾値と velocity で開閉をスナップする。OS の戻るジェスチャー（Android のエッジスワイプ / iOS の画面端スワイプ）が優先される環境ではブラウザがタッチを渡さないため、ヘッダーのメニューボタンも併用する。
-- **タッチ形状**: コントロールの見た目とヒット領域はデスクトップと同じサイズを使い、`pointer: coarse` で拡大しない。入力欄だけは 16px にして iOS のフォーカスズームを避ける。`lg` 未満かつ `pointer: coarse` のときだけピッカーを vaul のボトムシートにし、マウス操作の狭いデスクトップウィンドウでは通常の Popover を使う。workspace dock は `lg` 未満で全画面シートにする。
+- **タッチ形状**: コントロールの見た目とヒット領域はデスクトップと同じサイズを使い、`pointer: coarse` で拡大しない。入力欄だけは 16px にして iOS のフォーカスズームを避ける。`lg` 未満かつ `pointer: coarse` のときだけピッカーを vaul のボトムシートにし、マウス操作の狭いデスクトップウィンドウでは通常の Popover を使う。ワークベンチの非チャットタブとサイドバーパネルは `lg` 未満で全画面シートにする。
 - **モバイルのセッションヘッダー**: 1 行目にタイトルとメニュー、2 行目にコンテキストとセッションアクションを置く。2 行目は上方向のスクロール（古い履歴を読む方向）で上に隠れたままになり、下方向のスクロールまたは最上部で戻る。スクロール停止では戻さない。2 行目はタイムラインの上に重ねるだけで高さを変えないため、開閉でスクロール位置が動かない。隠れている間は 1 行目右端の「…」で呼び出せる。問題（Problem center）がある間は隠さない。
 - **幅と入力デバイスの分離**: シェルの compact / desktop は画面幅（`lg`）で決め、ボトムシートのようなタッチ専用 UI は「幅 + coarse pointer」で決める。横幅が狭いだけのデスクトップ（マウス / トラックパッド）は、通常の Popover とコンパクトなコントロールを使う。
 - **タッチ向け先読み**: `data-sveltekit-preload-data="tap"` により、hover のないタッチ端末でもタップ開始時に遷移先のデータ / コードを取得する。

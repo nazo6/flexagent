@@ -6,7 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::EnumParseError;
+use super::{EnumParseError, SessionSummary};
 use crate::{NodeId, ProjectId};
 
 /// Lifecycle status of a node (same values as `nodes.lifecycle_status`).
@@ -191,6 +191,15 @@ pub struct ProjectSummary {
     /// Number of non-deleted, archived sessions
     #[serde(default)]
     pub archived_session_count: u32,
+    /// Number of sessions currently running (archived sessions included)
+    #[serde(default)]
+    pub running_session_count: u32,
+    /// Number of sessions waiting for permission or input (archived sessions included)
+    #[serde(default)]
+    pub waiting_session_count: u32,
+    /// Number of non-archived sessions in an error state
+    #[serde(default)]
+    pub error_session_count: u32,
     /// Local path bindings for each participating node
     pub bindings: Vec<ProjectBindingSummary>,
 }
@@ -214,6 +223,68 @@ pub struct ProjectBindingSummary {
     pub git_branch: Option<String>,
     /// Last used time (Unix epoch ms)
     pub last_used_at: i64,
+}
+
+/// Session counts for one workspace in a Project Home overview.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct WorkspaceSessionCounts {
+    /// Total non-deleted sessions (archived sessions included)
+    pub total: u32,
+    /// Sessions provisioning an ephemeral VM
+    pub provisioning: u32,
+    /// Idle sessions
+    pub idle: u32,
+    /// Running sessions
+    pub running: u32,
+    /// Sessions waiting for permission approval
+    pub waiting_permission: u32,
+    /// Sessions waiting for an elicitation answer
+    pub waiting_input: u32,
+    /// Stopped sessions
+    pub stopped: u32,
+    /// Non-archived sessions in an error state (the attention count)
+    pub error: u32,
+    /// Archived sessions (a subset of `total`)
+    pub archived: u32,
+}
+
+/// One `(node_id, local_path)` workspace in a Project Home overview.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct ProjectWorkspaceOverview {
+    /// Node ID
+    pub node_id: NodeId,
+    /// Local path on the node
+    pub local_path: String,
+    /// Git branch as of the last check (or the latest session snapshot)
+    pub git_branch: Option<String>,
+    /// Whether this is a git worktree
+    pub is_worktree: bool,
+    /// `None` when only a session refers to the path (the binding was removed)
+    pub path_exists: Option<bool>,
+    /// Last binding use or latest session update (Unix epoch ms)
+    pub last_used_at: i64,
+    /// Node projection when the node still exists
+    pub node: Option<NodeSummary>,
+    /// Session counts for this workspace
+    pub session_counts: WorkspaceSessionCounts,
+    /// Most recently updated session in this workspace, if any
+    pub latest_session: Option<SessionSummary>,
+}
+
+/// `GET /api/v1/projects/:project_id/overview` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct ProjectOverview {
+    /// Project projection (including bindings and aggregate counts)
+    pub project: ProjectSummary,
+    /// Workspaces on every participating node, including session-only paths
+    pub workspaces: Vec<ProjectWorkspaceOverview>,
+    /// Sessions needing attention (waiting for permission/input or active errors), newest first
+    pub attention_sessions: Vec<SessionSummary>,
+    /// Time this overview was generated (Unix epoch ms)
+    pub generated_at: i64,
 }
 
 /// Node information exposed to clients (`GET /api/v1/nodes` / `GET /api/v1/system/info`).

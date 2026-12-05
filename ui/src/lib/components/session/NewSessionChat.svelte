@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import AgentIcon from "#lib/components/agent/AgentIcon.svelte";
   import BrandIcon from "#lib/components/BrandIcon.svelte";
@@ -52,6 +51,8 @@
     type SessionModePreference,
   } from "#lib/session-prefs.ts";
   import { composerDrafts, NEW_SESSION_SCOPE } from "#lib/stores/composer-drafts.ts";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
+  import type { NewSessionLaunchParams } from "#lib/stores/session-launcher.svelte.ts";
   import { onDocumentHidden } from "#lib/visibility.ts";
   import { prefs } from "#lib/stores/prefs.svelte.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
@@ -76,13 +77,36 @@
   type PathMode = "existing" | "new_worktree";
   type RunTarget = "node" | "provisioner";
 
-  /**
-   * Deep-link parameters, read once when the screen is created.
-   *
-   * The URL is an entry point, not a reactive input: applying it again while
-   * the user edits the form would overwrite their selections.
-   */
+  interface Props {
+    /**
+     * Context supplied by the launcher. Deep links fall back to the URL, which
+     * is read once: applying it again while the user edits the form would
+     * overwrite their selections.
+     */
+    initialParams?: NewSessionLaunchParams | null;
+    /** Called after the session was created and the route moved to it. */
+    onCreated?: () => void;
+  }
+
+  let { initialParams = null, onCreated }: Props = $props();
+
   const initialUrl = untrack(() => {
+    if (initialParams !== null) {
+      return {
+        project: initialParams.project ?? "",
+        node: initialParams.node ?? "",
+        path: initialParams.path ?? "",
+        forkSession: initialParams.forkSession ?? "",
+        forkUpTo:
+          initialParams.forkUpTo !== null &&
+          initialParams.forkUpTo !== undefined &&
+          Number.isSafeInteger(initialParams.forkUpTo) &&
+          initialParams.forkUpTo >= 0
+            ? initialParams.forkUpTo
+            : null,
+        agent: initialParams.agent ?? "",
+      };
+    }
     const params = page.url.searchParams;
     const forkUptoRaw = params.get("fork_upto");
     const forkUpto = forkUptoRaw === null ? Number.NaN : Number(forkUptoRaw);
@@ -824,7 +848,8 @@
       composerDrafts.clearScope(draftScope);
       // Replace the consumed new-session screen so Back returns to where the
       // user came from instead of the submitted form.
-      await goto(`/sessions/${response.session_id}`, { replaceState: true });
+      await openSessionById(response.session_id, undefined, { replace: true });
+      onCreated?.();
     } catch (error) {
       // The form state (including the prompt) is intentionally kept so the
       // user can retry without retyping.

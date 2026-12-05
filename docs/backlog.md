@@ -50,19 +50,21 @@ incidents とサポートバンドルは 2026-11-17 に削除済み
 - [ ] 終了済みターミナルの直近 1 世代（exit code + scrollback）を表示する
 - [ ] UI から明示的にシェルを起動し直す「New shell」操作（プロトコルは `open { new: true }` に対応済み）
 
-## 6. Workspace Files の編集（Phase 2, TODO）
+## 6. Workspace Files の編集（Phase 2, 完了）
 
 出典: [`docs/proposals/2026-11-14-workspace-dock.md`](./proposals/2026-11-14-workspace-dock.md) §6
 
-現状は **読み取り専用** でマージする。編集は以下をまとめて実装する。
+Phase 2 で実装済み。現在の仕様は
+[`docs/07-web-ui-and-pwa.md`](./07-web-ui-and-pwa.md) §3.2 と
+[`docs/03-protocol-and-api.md`](./03-protocol-and-api.md) §3.1 を正とする。
 
-- [ ] 保存 API（`fs/write`）と監査ログ。既存ファイルのみを対象に、一時ファイル + rename で原子的に更新する
-- [ ] 楽観ロック。読み込み時の `content_hash` と一致したときだけ保存し、不一致は `CONFLICT` を返す
-- [ ] 競合 UI（上書き / 再読込）と、外部変更を検知したときのバナー
-- [ ] Monaco エディタ、`Cmd/Ctrl+S`、未保存ドット、閉じる前の確認
-- [ ] 保存後の Changes / Git status / ファイルプレビュー更新
-- [ ] モバイルは閲覧のみとし、編集はデスクトップに限定する
-- [ ] 編集 API も読み取りと同じくハブ経由で中継し、監査ログに記録する
+- [x] 保存 API（`fs/write`）と監査ログ。一時ファイル + rename で原子的に更新し、新規作成も `expected_content_hash: null` で許可する
+- [x] 楽観ロック。読み込み時の `content_hash` と一致したときだけ保存し、不一致は `REVISION_MISMATCH`（HTTP 409）を返す
+- [x] 競合 UI（上書き / 再読込）と、外部変更を検知したときのバナー
+- [x] Monaco エディタ、`Cmd/Ctrl+S`、未保存ドット、閉じる前の確認
+- [x] 保存後の Changes / Git status / ファイルプレビュー更新
+- [x] デスクトップとモバイルで同じ `FileView` を使う（モバイルは全画面シート内で編集する）
+- [x] 編集 API も読み取りと同じくハブ経由で中継し、監査ログに記録する
 
 ## 7. エージェント端末の管理（Phase 1〜3, TODO）
 
@@ -94,3 +96,16 @@ Phase 0（ACP v1 端末のライフサイクル・単体停止・スナップシ
 - [ ] 添付の共有（content-addressed blob とアップロード API、GC）
 - [ ] node ⇔ hub の下書き複製（tombstone の伝播を含む）
 - [ ] tombstone の保持期間 / GC と、下書きの件数・本文サイズ上限
+
+## 9. Project ルートのナビゲーション（Phase 3）
+
+出典: [`docs/proposals/2026-12-04-project-rooted-navigation.md`](./proposals/2026-12-04-project-rooted-navigation.md)
+
+Phase 1（Project ルートの URL、Project Home の骨格、project-first サイドバー）と
+Phase 2（overview API、`ProjectSummary` の集計、Project Home / サイドバーバッジの API 化）は
+実装済み。残タスクは次のとおり。
+
+- [ ] Workstream グルーピングを純関数として共有し、サイドバーと Project Home で
+      同じ `(project_id, branch)` グループを使う
+- [ ] ワークベンチヘッダーに同一 Project のレプリカ切替を追加する
+- [ ] HEAD SHA / ahead-behind をノードから lazy に取得して Workstream 行に表示する

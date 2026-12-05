@@ -5,6 +5,7 @@ use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use fxg_protocol::ProjectId;
 use fxg_protocol::client_api::{
     CreateWorktreeRequest, NodesResponse, ProjectLinkRequest, ProjectPreviewRequest,
     ProjectScanRequest, ProjectUnlinkRequest, ProjectsResponse, PruneWorktreesRequest,
@@ -69,6 +70,23 @@ pub(crate) async fn delete_provisioner(
     match state.hub.remove_provisioner(&provisioner, &client).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => err.into_response(),
+    }
+}
+
+/// `GET /api/v1/projects/:project_id/overview`: Project Home read model.
+pub(crate) async fn project_overview(
+    State(state): State<ApiState>,
+    UrlPath(project_id): UrlPath<String>,
+) -> Response {
+    match state
+        .hub
+        .db()
+        .project_overview(ProjectId::from(project_id.clone()))
+        .await
+    {
+        Ok(Some(overview)) => Json(overview).into_response(),
+        Ok(None) => ApiError::not_found(format!("project not found: {project_id}")).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
     }
 }
 

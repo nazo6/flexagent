@@ -242,6 +242,10 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
         .route("/api/v1/auth/logout", post(handlers::system::auth_logout))
         .route("/api/v1/projects", get(handlers::projects::list_projects))
         .route(
+            "/api/v1/projects/{project_id}/overview",
+            get(handlers::projects::project_overview),
+        )
+        .route(
             "/api/v1/drafts",
             get(handlers::drafts::list_drafts).post(handlers::drafts::create_draft),
         )
@@ -359,6 +363,14 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
         .route(
             "/api/v1/nodes/{node_id}/workspace/fs/file",
             get(handlers::workspace::workspace_fs_file),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/workspace/fs/write",
+            post(handlers::workspace::workspace_fs_write),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/workspace/fs/grep",
+            get(handlers::workspace::workspace_fs_grep),
         )
         .route(
             "/api/v1/nodes/{node_id}/workspace/fs/search",
