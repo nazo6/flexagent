@@ -1,10 +1,14 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { m } from "#lib/paraglide/messages.js";
+  import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
+  import { decodeProjectId } from "#lib/workbench/route.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { WorkbenchSidebarPanelId } from "#lib/workbench/types.ts";
+  import { buildWorkspaceEntries, resolveCurrentProjectId } from "#lib/workbench/workspaces.ts";
   import AppMenu from "./AppMenu.svelte";
+  import ProjectSwitcher from "./ProjectSwitcher.svelte";
   import WorkspaceSwitcher from "./WorkspaceSwitcher.svelte";
   import WorkspacesPanel from "./WorkspacesPanel.svelte";
   import SidebarPanelHost from "#lib/components/workbench/SidebarPanelHost.svelte";
@@ -33,6 +37,16 @@
   const showWorkbenchPanels = $derived(workbenchRoute && current !== null);
   const sidebarPanel: WorkbenchSidebarPanelId = $derived(
     showWorkbenchPanels ? workbench.sidebarPanel : "workspaces",
+  );
+
+  const entries = $derived(buildWorkspaceEntries(sync.projects, sync.sessions));
+  const routeProjectId = $derived(
+    page.route.id === "/projects/[project_key]"
+      ? decodeProjectId(page.params.project_key ?? "")
+      : null,
+  );
+  const currentProjectId = $derived(
+    resolveCurrentProjectId(current, routeProjectId, entries, sync.sessions),
   );
 
   const SIDEBAR_PANELS: {
@@ -93,9 +107,14 @@
     </button>
   </div>
 
-  {#if current !== null}
+  {#if currentProjectId !== null}
     <div class="border-b border-border p-1.5">
-      <WorkspaceSwitcher {current} {onNavigate} />
+      <ProjectSwitcher {currentProjectId} {onNavigate} />
+      {#if current !== null}
+        <div class="mt-1">
+          <WorkspaceSwitcher {current} {onNavigate} />
+        </div>
+      {/if}
     </div>
   {/if}
 

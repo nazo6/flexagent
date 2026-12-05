@@ -7,9 +7,14 @@
  * groups by project but never merges two nodes into one row.
  */
 
-import type { ProjectSummary, SessionSummary } from "#lib/generated/bindings.ts";
+import type {
+  NodeSummary,
+  ProjectSummary,
+  SessionSummary,
+  WorktreeInfo,
+} from "#lib/generated/bindings.ts";
 import { isWaitingSessionStatus } from "#lib/session-status.ts";
-import { workspaceWorkbenchKey } from "./types.ts";
+import { workspaceWorkbenchKey, type WorkbenchContext } from "./types.ts";
 
 export interface WorkspaceEntry {
   key: string;
@@ -90,6 +95,29 @@ function basename(path: string): string {
 /** Label for a workspace row: the branch when known, otherwise the folder. */
 export function workspaceLabel(entry: WorkspaceEntry): string {
   return entry.branch ?? basename(entry.localPath);
+}
+
+/**
+ * Resolves the project for the current route context.
+ *
+ * A workspace resolves from its binding/session; Project Home resolves from
+ * the URL. Machine selection never participates.
+ */
+export function resolveCurrentProjectId(
+  current: WorkbenchContext | null,
+  routeProjectId: string | null,
+  entries: readonly WorkspaceEntry[],
+  sessions: readonly SessionSummary[],
+): string | null {
+  if (current === null) return routeProjectId;
+  const key = workspaceWorkbenchKey(current.nodeId, current.localPath);
+  const entry = entries.find((candidate) => candidate.key === key);
+  if (entry !== undefined) return entry.projectId;
+  return (
+    sessions.find(
+      (session) => session.node_id === current.nodeId && session.local_path === current.localPath,
+    )?.project_id ?? routeProjectId
+  );
 }
 
 /**
@@ -242,4 +270,208 @@ export function groupWorkspaceEntries(
     );
   }
   return [...groups.values()];
+}
+
+/**
+ * Project-level row used by the project switcher and the sidebar overview.
+ *
+ * Machines are counted but never listed as a selectable dimension: the project
+ * row is the navigation unit, and the workspace selector is where a machine is
+ * chosen for execution.
+ */
+export interface ProjectRowModel {
+  projectId: string;
+  projectName: string;
+  isLocal: boolean;
+  machineCount: number;
+  workspaceCount: number;
+  sessionCount: number;
+  runningCount: number;
+  waitingCount: number;
+  errorCount: number;
+  latestUpdatedAt: number;
+  /** Most recently used workspace, offered as a one-click resume action. */
+  lastWorkspace: WorkspaceEntry | null;
+}
+
+export function buildProjectRows(
+  projects: readonly ProjectSummary[],
+  entries: readonly WorkspaceEntry[],
+  counts: ReadonlyMap<string, ProjectSessionCounts> = new Map(),
+): ProjectRowModel[] {
+  const byProject = new Map<string, WorkspaceEntry[]>();
+  for (const entry of entries) {
+    const list = byProject.get(entry.projectId);
+    if (list === undefined) byProject.set(entry.projectId, [entry]);
+    else list.push(entry);
+  }
+
+  const rows = projects.map((project) => {
+    const projectEntries = byProject.get(project.project_id) ?? [];
+    const projectCounts = counts.get(project.project_id);
+    const machines = new Set<string>();
+    for (const binding of project.bindings) machines.add(binding.node_id);
+    for (const entry of projectEntries) machines.add(entry.nodeId);
+
+    let sessionCount = (project.active_session_count ?? 0) + (project.archived_session_count ?? 0);
+    let runningCount = projectCounts?.running ?? 0;
+    let waitingCount = projectCounts?.waiting ?? 0;
+    let errorCount = projectCounts?.error ?? 0;
+    let latestUpdatedAt = project.updated_at;
+    let lastWorkspace: WorkspaceEntry | null = null;
+    if (project.active_session_count === undefined) {
+      sessionCount = 0;
+      for (const entry of projectEntries) sessionCount += entry.sessions.length;
+    }
+    for (const entry of projectEntries) {
+      if (projectCounts === undefined) {
+        runningCount += entry.runningCount;
+        waitingCount += entry.waitingCount;
+        errorCount += entry.errorCount;
+      }
+      if (entry.latestUpdatedAt >= latestUpdatedAt) {
+        latestUpdatedAt = entry.latestUpdatedAt;
+        lastWorkspace = entry;
+      }
+    }
+
+    return {
+      projectId: project.project_id,
+      projectName: project.name,
+      isLocal: project.identity.kind === "local",
+      machineCount: machines.size,
+      workspaceCount: projectEntries.length,
+      sessionCount,
+      runningCount,
+      waitingCount,
+      errorCount,
+      latestUpdatedAt,
+      lastWorkspace,
+    } satisfies ProjectRowModel;
+  });
+
+  return rows.toSorted(
+    (a, b) =>
+      b.latestUpdatedAt - a.latestUpdatedAt ||
+      a.projectName.localeCompare(b.projectName) ||
+      a.projectId.localeCompare(b.projectId),
+  );
+}
+
+/** One workspace row in the `/projects` machine tree. */
+export interface ProjectWorkspaceRow {
+  key: string;
+  nodeId: string;
+  localPath: string;
+  branch: string | null;
+  isWorktree: boolean;
+  isMain: boolean;
+  /** `false` for a worktree that exists on the node but is not a project binding. */
+  bound: boolean;
+  pathExists: boolean | null;
+  lastUsedAt: number;
+  headCommit: string | null;
+  /** Live worktree info, when the worktree list has been loaded. */
+  worktree: WorktreeInfo | null;
+}
+
+/** Machine group in the `/projects` card: project → machine → workspace. */
+export interface ProjectMachineGroup {
+  nodeId: string;
+  name: string;
+  online: boolean;
+  isEphemeral: boolean;
+  lastSeenAt: number;
+  workspaces: ProjectWorkspaceRow[];
+}
+
+/**
+ * Merges a project's bindings with the live worktree list by `(node, path)`.
+ *
+ * A path appears exactly once: a binding wins for `bound` / `path_exists`,
+ * while the worktree list fills in `head_commit` and exposes worktrees that
+ * were never registered as bindings.
+ */
+export function buildProjectWorkspaceTree(
+  project: ProjectSummary,
+  worktrees: readonly WorktreeInfo[],
+  nodes: readonly NodeSummary[],
+): ProjectMachineGroup[] {
+  const nodeById = new Map(nodes.map((node) => [node.node_id, node]));
+  const byKey = new Map<string, ProjectWorkspaceRow>();
+
+  const ensure = (nodeId: string, localPath: string): ProjectWorkspaceRow => {
+    const key = workspaceWorkbenchKey(nodeId, localPath);
+    const existing = byKey.get(key);
+    if (existing !== undefined) return existing;
+    const row: ProjectWorkspaceRow = {
+      key,
+      nodeId,
+      localPath,
+      branch: null,
+      isWorktree: false,
+      isMain: false,
+      bound: false,
+      pathExists: null,
+      lastUsedAt: 0,
+      headCommit: null,
+      worktree: null,
+    };
+    byKey.set(key, row);
+    return row;
+  };
+
+  for (const binding of project.bindings) {
+    const row = ensure(binding.node_id, binding.local_path);
+    row.branch = binding.git_branch;
+    row.isWorktree = binding.is_worktree;
+    row.bound = true;
+    row.pathExists = binding.path_exists;
+    row.lastUsedAt = Math.max(row.lastUsedAt, binding.last_used_at);
+  }
+
+  for (const worktree of worktrees) {
+    const row = ensure(worktree.node_id, worktree.path);
+    row.branch = worktree.branch ?? row.branch;
+    row.isMain = worktree.is_main;
+    row.isWorktree = !worktree.is_main;
+    row.headCommit = worktree.head_commit;
+    row.pathExists = true;
+    row.worktree = worktree;
+  }
+
+  const groups = new Map<string, ProjectMachineGroup>();
+  for (const row of byKey.values()) {
+    const node = nodeById.get(row.nodeId);
+    let group = groups.get(row.nodeId);
+    if (group === undefined) {
+      group = {
+        nodeId: row.nodeId,
+        name: node?.name ?? row.nodeId,
+        online: node?.is_online ?? false,
+        isEphemeral: node?.is_ephemeral ?? false,
+        lastSeenAt: node?.last_seen_at ?? 0,
+        workspaces: [],
+      };
+      groups.set(row.nodeId, group);
+    }
+    group.workspaces.push(row);
+  }
+
+  for (const group of groups.values()) {
+    group.workspaces.sort(
+      (a, b) =>
+        Number(b.isMain) - Number(a.isMain) ||
+        b.lastUsedAt - a.lastUsedAt ||
+        (a.branch ?? "").localeCompare(b.branch ?? "") ||
+        a.localPath.localeCompare(b.localPath),
+    );
+  }
+
+  return [...groups.values()].toSorted(
+    (a, b) =>
+      Number(b.online) - Number(a.online) ||
+      a.name.localeCompare(b.name) ||
+      a.nodeId.localeCompare(b.nodeId),
+  );
 }

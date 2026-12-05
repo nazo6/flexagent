@@ -178,9 +178,10 @@ describe("pickDefaultNode", () => {
     expect(withSession).toBe("n1");
   });
 
-  it("falls back to the first online node without history", () => {
+  it("falls back to the first online node only when the project has no history", () => {
     const nodes = [node("n1", false), node("n2"), node("n3")];
-    expect(pickDefaultNode(nodes, project([binding("/repo", "n1", 100)]), [])).toBe("n2");
+    expect(pickDefaultNode(nodes, project([binding("/repo", "n1", 100)]), [])).toBe("");
+    expect(pickDefaultNode(nodes, project([]), [])).toBe("n2");
     expect(pickDefaultNode([], project([]), [])).toBe("");
   });
 

@@ -2,7 +2,7 @@
   import { page } from "$app/state";
   import * as Popover from "#lib/components/ui/popover/index.ts";
   import * as Select from "#lib/components/ui/select/index.ts";
-  import ProjectWorkspaceGroup from "./ProjectWorkspaceGroup.svelte";
+  import ProjectRow from "./ProjectRow.svelte";
   import SidebarSessionRow from "./SidebarSessionRow.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
@@ -13,12 +13,15 @@
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import { workspaceWorkbenchKey, type WorkbenchContext } from "#lib/workbench/types.ts";
   import {
+    buildProjectRows,
     buildWorkspaceEntries,
-    groupWorkspaceEntries,
     projectSessionCounts,
+    resolveCurrentProjectId,
+    workspaceLabel,
   } from "#lib/workbench/workspaces.ts";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+  import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -34,7 +37,6 @@
 
   let { current, onNavigate }: Props = $props();
 
-  const EXPANDED_PROJECTS_KEY = "fxg:sidebar_expanded_projects";
   const TAB_KEY = "fxg:sidebar_tab";
   const NEST_FORKS_KEY = "fxg:sidebar_nest_forks";
 
@@ -67,31 +69,6 @@
     }
   }
 
-  function loadExpandedProjects(): Record<string, boolean> {
-    if (typeof localStorage === "undefined") return {};
-    try {
-      const stored: unknown = JSON.parse(localStorage.getItem(EXPANDED_PROJECTS_KEY) ?? "[]");
-      if (!Array.isArray(stored)) return {};
-      const expanded: Record<string, boolean> = {};
-      for (const key of stored) {
-        if (typeof key === "string") expanded[key] = true;
-      }
-      return expanded;
-    } catch {
-      return {};
-    }
-  }
-
-  function saveExpandedProjects(): void {
-    if (typeof localStorage === "undefined") return;
-    try {
-      const keys = Object.keys(expandedProjects).filter((key) => expandedProjects[key]);
-      localStorage.setItem(EXPANDED_PROJECTS_KEY, JSON.stringify(keys));
-    } catch {
-      /* ignore quota/storage errors */
-    }
-  }
-
   let searchQuery = $state("");
   let activeTab = $state<SidebarTab>(loadTab());
   let filterOpen = $state(false);
@@ -99,8 +76,8 @@
   let filterAgentId = $state<string | null>(null);
   let filterStatus = $state<string | null>(null);
   let attentionOnly = $state(false);
+  let workspaceOnly = $state(false);
   let nestForks = $state(loadNestForks());
-  let expandedProjects = $state<Record<string, boolean>>(loadExpandedProjects());
 
   const currentKey = $derived(
     current === null ? null : workspaceWorkbenchKey(current.nodeId, current.localPath),
@@ -113,13 +90,7 @@
       : null,
   );
   const currentProjectId = $derived(
-    currentEntry?.projectId ??
-      (current === null
-        ? routeProjectId
-        : (sync.sessions.find(
-            (session) =>
-              session.node_id === current.nodeId && session.local_path === current.localPath,
-          )?.project_id ?? null)),
+    resolveCurrentProjectId(current, routeProjectId, entries, sync.sessions),
   );
 
   // Switching projects starts from a clean panel; moving between machines or
@@ -144,17 +115,14 @@
     filterAgentId = null;
     filterStatus = null;
     attentionOnly = false;
+    workspaceOnly = false;
   });
 
   /** Sessions across the current project (all machines/worktrees), before panel filters. */
   const projectSessions = $derived.by(() => {
-    if (current === null) return [];
+    if (currentProjectId === null) return [];
     return sync.sessions
-      .filter((session) =>
-        currentProjectId !== null
-          ? session.project_id === currentProjectId
-          : session.node_id === current.nodeId && session.local_path === current.localPath,
-      )
+      .filter((session) => session.project_id === currentProjectId)
       .toSorted(compareSessions);
   });
 
@@ -177,10 +145,18 @@
   ]);
   const showSessionNode = $derived(projectNodeIds.length > 1);
   const showSessionBranch = $derived(projectPaths.length > 1);
+  const currentWorkspaceLabel = $derived(
+    currentEntry === null ? (current?.localPath ?? "") : workspaceLabel(currentEntry),
+  );
+  const workspaceFilterAvailable = $derived(current !== null && projectEntries.length > 1);
 
   const attentionSessions = $derived(
-    projectSessions.filter((session) =>
-      sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
+    projectSessions.filter(
+      (session) =>
+        (!workspaceOnly ||
+          current === null ||
+          (session.node_id === current.nodeId && session.local_path === current.localPath)) &&
+        sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
     ),
   );
   const attentionFilterActive = $derived(
@@ -225,6 +201,13 @@
     return projectSessions.filter((session) => {
       if (attentionOnly && attentionSessions.length > 0 && needle === "") {
         return attentionSessions.some((entry) => entry.session_id === session.session_id);
+      }
+      if (
+        workspaceOnly &&
+        current !== null &&
+        (session.node_id !== current.nodeId || session.local_path !== current.localPath)
+      ) {
+        return false;
       }
       if (activeTab === "active" && session.archived_at !== null) return false;
       if (activeTab === "archived" && session.archived_at === null) return false;
@@ -281,35 +264,25 @@
 
   const rows = $derived(buildRows(filteredSessions));
 
-  const overviewEntries = $derived.by(() => {
-    const needle = searchQuery.trim().toLowerCase();
-    if (needle === "") return entries;
-    return entries.filter((entry) => {
-      const nodeName =
-        sync.nodes.find((node) => node.node_id === entry.nodeId)?.name ?? entry.nodeId;
-      return [entry.projectName, entry.branch ?? "", entry.localPath, nodeName].some((value) =>
-        value.toLowerCase().includes(needle),
-      );
-    });
-  });
   const projectCounts = $derived(projectSessionCounts(sync.projects));
-  const overviewGroups = $derived(groupWorkspaceEntries(overviewEntries, projectCounts));
-  const otherProjectGroups = $derived(
+  const projectRows = $derived(buildProjectRows(sync.projects, entries, projectCounts));
+  const filteredProjectRows = $derived.by(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    if (needle === "") return projectRows;
+    return projectRows.filter((row) => row.projectName.toLowerCase().includes(needle));
+  });
+  const otherProjectRows = $derived(
     currentProjectId === null
       ? []
-      : groupWorkspaceEntries(
-          overviewEntries.filter((entry) => entry.projectId !== currentProjectId),
-          projectCounts,
-        ),
+      : projectRows.filter((row) => row.projectId !== currentProjectId),
   );
-  const alignOverviewToggle = $derived(overviewGroups.some((group) => group.entries.length > 1));
-  const alignOtherToggle = $derived(otherProjectGroups.some((group) => group.entries.length > 1));
   const filtering = $derived(
     searchQuery.trim() !== "" ||
       filterNodeId !== null ||
       filterAgentId !== null ||
       filterStatus !== null ||
-      attentionOnly,
+      attentionOnly ||
+      workspaceOnly,
   );
 
   const canLoadOlder = $derived(
@@ -317,16 +290,6 @@
   );
 
   const activeSessionId = $derived(workbench.chatSessionId);
-
-  function toggleGroup(projectId: string): void {
-    expandedProjects[projectId] = !expandedProjects[projectId];
-    saveExpandedProjects();
-  }
-
-  function isGroupExpanded(projectId: string): boolean {
-    if (searchQuery.trim() !== "") return true;
-    return expandedProjects[projectId] ?? projectId === currentProjectId;
-  }
 
   function selectTab(tab: SidebarTab): void {
     if (activeTab === tab) return;
@@ -375,13 +338,13 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <div class="border-b px-2 py-1.5">
-    {#if current === null}
+    {#if currentProjectId === null}
       <div class="flex items-center justify-between px-1 pb-1">
         <span class="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
           {m.shell_projects()}
         </span>
         <span class="text-muted-foreground/70 text-[10px] tabular-nums">
-          {overviewGroups.length}
+          {filteredProjectRows.length}
         </span>
       </div>
     {/if}
@@ -392,11 +355,11 @@
           type="text"
           bind:value={searchQuery}
           oninput={() => (attentionOnly = false)}
-          placeholder={current === null
-            ? m.shell_search_workspaces()
+          placeholder={currentProjectId === null
+            ? m.shell_search_projects()
             : m.shell_search_project_sessions()}
-          aria-label={current === null
-            ? m.shell_search_workspaces()
+          aria-label={currentProjectId === null
+            ? m.shell_search_projects()
             : m.shell_search_project_sessions()}
           class="bg-chip placeholder:text-muted-foreground focus-visible:ring-ring/40 h-7 w-full rounded-md border border-border pr-2 pl-7 text-[12px] outline-none focus-visible:ring-2"
         />
@@ -412,7 +375,7 @@
         <PlusIcon class="size-3.5" />
       </button>
 
-      {#if current !== null}
+      {#if currentProjectId !== null}
         <Popover.Root bind:open={filterOpen}>
           <Popover.Trigger
             class={cn(
@@ -540,7 +503,7 @@
       {/if}
     </div>
 
-    {#if current !== null}
+    {#if currentProjectId !== null}
       <div
         class="mt-1.5 flex items-center gap-0.5"
         role="tablist"
@@ -574,29 +537,23 @@
   <div
     id="sidebar-sessions"
     class="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5"
-    role={current === null ? undefined : "tabpanel"}
-    aria-labelledby={current === null ? undefined : `sidebar-tab-${activeTab}`}
+    role={currentProjectId === null ? undefined : "tabpanel"}
+    aria-labelledby={currentProjectId === null ? undefined : `sidebar-tab-${activeTab}`}
   >
-    {#if current === null}
+    {#if currentProjectId === null}
       {#if entries.length === 0 && sync.projectsLoading}
         <div class="text-muted-foreground flex items-center justify-center gap-2 p-3 text-[12px]">
           <LoaderCircleIcon class="size-3.5 animate-spin" />
           {m.common_loading()}
         </div>
-      {:else if overviewGroups.length === 0}
+      {:else if filteredProjectRows.length === 0}
         <div class="text-muted-foreground p-3 text-center text-[12px]">
-          {searchQuery ? m.shell_no_matching_results() : m.shell_no_workspaces()}
+          {searchQuery ? m.shell_no_matching_results() : m.shell_no_projects_yet()}
         </div>
       {:else}
         <div class="flex flex-col gap-0.5">
-          {#each overviewGroups as group (group.projectId)}
-            <ProjectWorkspaceGroup
-              {group}
-              alignToggle={alignOverviewToggle}
-              expanded={isGroupExpanded(group.projectId)}
-              onToggle={() => toggleGroup(group.projectId)}
-              {onNavigate}
-            />
+          {#each filteredProjectRows as row (row.projectId)}
+            <ProjectRow {row} {onNavigate} />
           {/each}
         </div>
       {/if}
@@ -632,6 +589,28 @@
         </button>
       {/if}
 
+      {#if workspaceFilterAvailable}
+        <button
+          type="button"
+          class={cn(
+            "mb-2 flex h-6 w-full items-center gap-1.5 rounded-md border px-2 text-[10px] font-semibold transition-colors select-none",
+            workspaceOnly
+              ? "border-signal/40 bg-selection text-foreground"
+              : "border-border text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+          )}
+          aria-pressed={workspaceOnly}
+          aria-label={m.shell_workspace_only()}
+          title={m.shell_workspace_only_hint()}
+          onclick={() => (workspaceOnly = !workspaceOnly)}
+        >
+          <FolderGit2Icon class="size-3 shrink-0" />
+          <span class="truncate">{m.shell_workspace_only()}</span>
+          <span class="ml-auto min-w-0 truncate text-[9px] font-normal opacity-80">
+            {currentWorkspaceLabel}
+          </span>
+        </button>
+      {/if}
+
       {#if rows.length === 0}
         {#if sync.sessionsLoading && projectSessions.length === 0}
           <div class="text-muted-foreground flex items-center justify-center gap-2 p-3 text-[12px]">
@@ -641,11 +620,11 @@
         {:else}
           <div class="flex flex-col items-center gap-2 p-3 text-center">
             <p class="text-muted-foreground text-[12px]">
-              {searchQuery || filterCount > 0
+              {searchQuery || filterCount > 0 || workspaceOnly
                 ? m.shell_no_matching_results()
                 : m.workbench_no_sessions()}
             </p>
-            {#if searchQuery === "" && filterCount === 0}
+            {#if searchQuery === "" && filterCount === 0 && !workspaceOnly}
               <div class="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
@@ -696,7 +675,7 @@
         {/if}
       {/if}
 
-      {#if otherProjectGroups.length > 0}
+      {#if otherProjectRows.length > 0}
         <div class="border-border mt-2 border-t pt-2">
           <div
             class="text-muted-foreground px-1 pb-1 text-[10px] font-semibold tracking-wide uppercase"
@@ -704,16 +683,8 @@
             {m.shell_other_projects()}
           </div>
           <div class="flex flex-col gap-0.5">
-            {#each otherProjectGroups as group (group.projectId)}
-              <ProjectWorkspaceGroup
-                {group}
-                {currentKey}
-                {currentProjectId}
-                alignToggle={alignOtherToggle}
-                expanded={isGroupExpanded(group.projectId)}
-                onToggle={() => toggleGroup(group.projectId)}
-                {onNavigate}
-              />
+            {#each otherProjectRows as row (row.projectId)}
+              <ProjectRow {row} {onNavigate} />
             {/each}
           </div>
         </div>

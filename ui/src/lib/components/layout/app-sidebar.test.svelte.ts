@@ -5,9 +5,7 @@ import type { NodeSummary, ProjectSummary, SessionSummary } from "#lib/generated
 import AppSidebar from "./AppSidebar.svelte";
 import { sync } from "#lib/stores/app.svelte.ts";
 import { workbench } from "#lib/workbench/store.svelte.ts";
-import { projectRoute, workspaceRoute } from "#lib/workbench/route.ts";
-
-const EXPANDED_PROJECTS_KEY = "fxg:sidebar_expanded_projects";
+import { encodeProjectId, projectRoute, workspaceRoute } from "#lib/workbench/route.ts";
 
 function node(nodeId: string, name: string, online = true): NodeSummary {
   return {
@@ -86,6 +84,7 @@ function session(
 
 function resetStore(): void {
   localStorage.clear();
+  page.params = {};
   workbench.workspaces = {};
   workbench.setContext(null);
 }
@@ -130,6 +129,23 @@ function seedWorkspace(
   return target;
 }
 
+function seedProjectHome(
+  projectId: string,
+  projects: ProjectSummary[],
+  sessions: SessionSummary[] = [],
+): HTMLElement {
+  resetStore();
+  page.route.id = "/projects/[project_key]";
+  page.params = { project_key: encodeProjectId(projectId) };
+  page.url = new URL(`http://localhost${projectRoute(projectId)}`);
+  sync.projects = projects;
+  sync.nodes = [node("node-1", "laptop"), node("node-2", "desktop")];
+  sync.sessions = sessions;
+  const target = document.createElement("div");
+  document.body.appendChild(target);
+  return target;
+}
+
 /** Renders the sidebar and returns its text after the project groups settle. */
 function render(target: HTMLElement): { component: ReturnType<typeof mount>; text: string } {
   const component = mount(AppSidebar, { target });
@@ -143,8 +159,8 @@ function occurrences(text: string, needle: string): number {
 
 beforeEach(resetStore);
 
-describe("AppSidebar workspace overview", () => {
-  it("groups workspaces by project and keeps nodes visible", () => {
+describe("AppSidebar project overview", () => {
+  it("shows one project row without nesting machines or workspaces", () => {
     const target = seedOverview([
       project("alpha-app", "alpha-app", [
         binding("node-1", "/repo/alpha", "main"),
@@ -154,20 +170,14 @@ describe("AppSidebar workspace overview", () => {
     const { component, text } = render(target);
     try {
       expect(text).toContain("alpha-app");
-      expect(text).toContain("laptop");
-      expect(text).toContain("desktop");
-      // Collapsed to one project row by default; expanding reveals individual workspaces.
+      expect(text).toContain("2 machines · 2 workspaces");
+      expect(text).not.toContain("feat/remote");
+      expect(text).not.toContain("laptop");
+      expect(text).not.toContain("desktop");
       expect(occurrences(text, "alpha-app")).toBe(1);
 
-      const toggle = target.querySelector<HTMLButtonElement>(
-        'button[aria-label="Toggle project workspaces"]',
-      );
-      expect(toggle).not.toBeNull();
-      toggle?.click();
-      flushSync();
-
-      expect(target.textContent).toContain("main");
-      expect(target.textContent).toContain("feat/remote");
+      expect(target.querySelector('button[aria-label="Toggle project workspaces"]')).toBeNull();
+      expect(target.querySelector(`a[href="${projectRoute("alpha-app")}"]`)).not.toBeNull();
     } finally {
       unmount(component);
     }
@@ -188,33 +198,32 @@ describe("AppSidebar workspace overview", () => {
     }
   });
 
-  it("offers a zero-session worktree from bindings", () => {
+  it("keeps workspace links out of the project overview", () => {
     const target = seedOverview([
       project("empty-wt", "empty-wt", [binding("node-1", "/repo-wt-empty", "feat/empty", true)]),
     ]);
-    const { component, text } = render(target);
+    const { component } = render(target);
     try {
-      expect(text).toContain("feat/empty");
-      const link = target.querySelector<HTMLAnchorElement>(
-        `a[href="${workspaceRoute("empty-wt", "node-1", "/repo-wt-empty")}"]`,
-      );
-      expect(link).not.toBeNull();
       expect(
         target.querySelector<HTMLAnchorElement>(`a[href="${projectRoute("empty-wt")}"]`),
       ).not.toBeNull();
+      const workspaceLinks = target.querySelectorAll<HTMLAnchorElement>(
+        `a[href="${workspaceRoute("empty-wt", "node-1", "/repo-wt-empty")}"]`,
+      );
+      expect(workspaceLinks).toHaveLength(1);
+      expect(workspaceLinks[0].getAttribute("aria-label")).toBe("Open last workspace");
     } finally {
       unmount(component);
     }
   });
 
-  it("does not render a duplicate workspace switcher in overview mode", () => {
+  it("does not render a project switcher on the project index", () => {
     const target = seedOverview([
       project("alpha-app", "alpha-app", [binding("node-1", "/repo/alpha", "main")]),
     ]);
     const { component } = render(target);
     try {
-      const switcher = target.querySelector('button[aria-label="Switch project"]');
-      expect(switcher).toBeNull();
+      expect(target.querySelector('button[aria-label="Switch project"]')).toBeNull();
     } finally {
       unmount(component);
     }
@@ -284,10 +293,15 @@ describe("AppSidebar current workspace", () => {
       expect(text).toContain("beta-app");
       expect(text).toContain("Sessions");
 
-      const switcher = target.querySelector('button[aria-label="Switch project"]');
-      expect(switcher).not.toBeNull();
-      expect(switcher?.textContent).toContain("alpha-app");
-      expect(switcher?.textContent).toContain("main");
+      const projectSwitcher = target.querySelector('button[aria-label="Switch project"]');
+      expect(projectSwitcher).not.toBeNull();
+      expect(projectSwitcher?.textContent).toContain("alpha-app");
+      expect(projectSwitcher?.textContent).toContain("2 machines · 3 workspaces");
+
+      const workspaceSwitcher = target.querySelector('button[aria-label="Switch workspace"]');
+      expect(workspaceSwitcher).not.toBeNull();
+      expect(workspaceSwitcher?.textContent).toContain("main");
+      expect(workspaceSwitcher?.textContent).toContain("laptop");
 
       const currentLink = target.querySelector<HTMLAnchorElement>(
         `a[href="${workspaceRoute("alpha-app", "node-1", "/repo/alpha")}?session=current"]`,
@@ -443,29 +457,104 @@ describe("AppSidebar current workspace", () => {
   });
 });
 
-describe("AppSidebar project expansion", () => {
-  it("restores expanded multi-workspace project groups on the next mount", () => {
-    const target = seedOverview([
-      project("alpha-app", "alpha-app", [
-        binding("node-1", "/repo/alpha", "main"),
-        binding("node-2", "/repo/alpha", "feat/remote"),
-      ]),
-    ]);
-    const first = render(target);
-    expect(target.textContent).not.toContain("feat/remote");
-    const toggle = target.querySelector<HTMLButtonElement>(
-      'button[aria-label="Toggle project workspaces"]',
+describe("AppSidebar project home", () => {
+  it("shows project-wide sessions and the project switcher without a workspace switcher", () => {
+    const target = seedProjectHome(
+      "alpha-app",
+      [
+        project("alpha-app", "alpha-app", [
+          binding("node-1", "/repo/alpha", "main"),
+          binding("node-2", "/repo/alpha", "feat/remote"),
+        ]),
+      ],
+      [
+        session({
+          session_id: "laptop",
+          project_id: "alpha-app",
+          title: "Laptop session",
+          status: "idle",
+          node_id: "node-1",
+          local_path: "/repo/alpha",
+          git_branch: "main",
+        }),
+        session({
+          session_id: "desktop",
+          project_id: "alpha-app",
+          title: "Desktop session",
+          status: "idle",
+          node_id: "node-2",
+          local_path: "/repo/alpha",
+          git_branch: "feat/remote",
+        }),
+      ],
     );
-    toggle?.click();
-    flushSync();
-    expect(localStorage.getItem(EXPANDED_PROJECTS_KEY)).toBe('["alpha-app"]');
-    unmount(first.component);
-
-    const second = render(target);
+    const { component, text } = render(target);
     try {
-      expect(target.textContent).toContain("feat/remote");
+      expect(text).toContain("Laptop session");
+      expect(text).toContain("Desktop session");
+      expect(target.querySelector('button[aria-label="Switch project"]')?.textContent).toContain(
+        "alpha-app",
+      );
+      expect(target.querySelector('button[aria-label="Switch workspace"]')).toBeNull();
     } finally {
-      unmount(second.component);
+      unmount(component);
+    }
+  });
+
+  it("keeps the project-wide list and follows the current workspace filter", () => {
+    const target = seedWorkspace(
+      "node-1",
+      "/repo/alpha",
+      [
+        project("alpha-app", "alpha-app", [
+          binding("node-1", "/repo/alpha", "main"),
+          binding("node-2", "/repo/alpha", "main"),
+        ]),
+      ],
+      [
+        session({
+          session_id: "current",
+          project_id: "alpha-app",
+          title: "Current workspace session",
+          status: "idle",
+          node_id: "node-1",
+          local_path: "/repo/alpha",
+          git_branch: "main",
+        }),
+        session({
+          session_id: "remote",
+          project_id: "alpha-app",
+          title: "Remote machine session",
+          status: "idle",
+          node_id: "node-2",
+          local_path: "/repo/alpha",
+          git_branch: "main",
+        }),
+      ],
+    );
+    const { component } = render(target);
+    try {
+      expect(target.textContent).toContain("Current workspace session");
+      expect(target.textContent).toContain("Remote machine session");
+
+      const only = target.querySelector<HTMLButtonElement>(
+        'button[aria-label="This workspace only"]',
+      );
+      expect(only).not.toBeNull();
+      only?.click();
+      flushSync();
+
+      expect(target.textContent).toContain("Current workspace session");
+      expect(target.textContent).not.toContain("Remote machine session");
+
+      workbench.setContext({ nodeId: "node-2", localPath: "/repo/alpha" });
+      flushSync();
+
+      expect(only?.getAttribute("aria-pressed")).toBe("true");
+      expect(target.textContent).toContain("Remote machine session");
+      expect(target.textContent).not.toContain("Current workspace session");
+    } finally {
+      unmount(component);
     }
   });
 });

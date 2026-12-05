@@ -135,7 +135,6 @@ interface PersistedWorkbench {
   root: PersistedNode;
   activePaneId: string;
   maximizedPaneId: string | null;
-  sidebarPanel: WorkbenchSidebarPanelId;
   terminalSeq: number;
   preset: WorkbenchPreset | null;
   updatedAt: number;
@@ -143,6 +142,13 @@ interface PersistedWorkbench {
 
 interface PersistedStore {
   version: number;
+  /**
+   * Sidebar panel selection is device-wide because the panel hosts
+   * project-level lists (sessions) and workspace-level tools (files, changes).
+   * Keeping it out of a workspace layout means switching workspaces does not
+   * replace the project-wide sessions panel.
+   */
+  sidebarPanel: WorkbenchSidebarPanelId;
   workspaces: Record<string, PersistedWorkbench>;
 }
 
@@ -273,7 +279,6 @@ function restoreWorkspace(value: unknown): WorkspaceWorkbench | null {
     root,
     activePaneId,
     maximizedPaneId,
-    sidebarPanel: isWorkbenchSidebarPanelId(value.sidebarPanel) ? value.sidebarPanel : "workspaces",
     terminalSeq: Math.max(positiveInteger(value.terminalSeq, 1), maxTerminalSeq(root) + 1),
     preset: isWorkbenchPreset(value.preset) ? value.preset : null,
     updatedAt:
@@ -347,13 +352,36 @@ function persistNode(node: PaneNode): PersistedNode {
   };
 }
 
-function load(storage: WorkbenchStorage | null): Record<string, WorkspaceWorkbench> {
-  if (storage === null) return {};
+interface LoadedStore {
+  workspaces: Record<string, WorkspaceWorkbench>;
+  sidebarPanel: WorkbenchSidebarPanelId;
+}
+
+/** Reads a pre-global panel selection from the most recently used legacy workspace. */
+function legacySidebarPanel(parsed: Record<string, unknown>): WorkbenchSidebarPanelId {
+  if (isRecord(parsed.workspaces)) {
+    let best: { panel: WorkbenchSidebarPanelId; updatedAt: number } | null = null;
+    for (const value of Object.values(parsed.workspaces)) {
+      if (!isRecord(value) || !isWorkbenchSidebarPanelId(value.sidebarPanel)) continue;
+      const updatedAt = typeof value.updatedAt === "number" ? value.updatedAt : 0;
+      if (best === null || updatedAt > best.updatedAt) {
+        best = { panel: value.sidebarPanel, updatedAt };
+      }
+    }
+    if (best !== null) return best.panel;
+  }
+  return "workspaces";
+}
+
+function load(storage: WorkbenchStorage | null): LoadedStore {
+  if (storage === null) return { workspaces: {}, sidebarPanel: "workspaces" };
   try {
     const raw = storage.getItem(STORAGE_KEY);
-    if (raw === null) return {};
+    if (raw === null) return { workspaces: {}, sidebarPanel: "workspaces" };
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || parsed.version !== STORAGE_VERSION) return {};
+    if (!isRecord(parsed) || parsed.version !== STORAGE_VERSION) {
+      return { workspaces: {}, sidebarPanel: "workspaces" };
+    }
     const workspaces: Record<string, WorkspaceWorkbench> = {};
     if (isRecord(parsed.workspaces)) {
       for (const [key, value] of Object.entries(parsed.workspaces)) {
@@ -361,18 +389,27 @@ function load(storage: WorkbenchStorage | null): Record<string, WorkspaceWorkben
         if (workspace !== null) workspaces[key] = workspace;
       }
     }
-    return pruneToLimit(workspaces, null);
+    return {
+      workspaces: pruneToLimit(workspaces, null),
+      sidebarPanel: isWorkbenchSidebarPanelId(parsed.sidebarPanel)
+        ? parsed.sidebarPanel
+        : legacySidebarPanel(parsed),
+    };
   } catch {
-    return {};
+    return { workspaces: {}, sidebarPanel: "workspaces" };
   }
 }
 
-function serialize(workspaces: Record<string, WorkspaceWorkbench>): string {
+function serialize(
+  workspaces: Record<string, WorkspaceWorkbench>,
+  sidebarPanel: WorkbenchSidebarPanelId,
+): string {
   const entries = Object.entries(workspaces)
     .toSorted((a, b) => b[1].updatedAt - a[1].updatedAt)
     .slice(0, MAX_WORKSPACES);
   const persisted: PersistedStore = {
     version: STORAGE_VERSION,
+    sidebarPanel,
     workspaces: Object.fromEntries(
       entries.map(([key, workspace]) => [
         key,
@@ -380,7 +417,6 @@ function serialize(workspaces: Record<string, WorkspaceWorkbench>): string {
           root: persistNode(workspace.root),
           activePaneId: workspace.activePaneId,
           maximizedPaneId: workspace.maximizedPaneId,
-          sidebarPanel: workspace.sidebarPanel,
           terminalSeq: workspace.terminalSeq,
           preset: workspace.preset,
           updatedAt: workspace.updatedAt,
@@ -435,6 +471,13 @@ export class WorkbenchStore {
   workspaces = $state<Record<string, WorkspaceWorkbench>>({});
   currentKey = $state<string | null>(null);
   context = $state<WorkbenchContext | null>(null);
+  /**
+   * Selected sidebar panel, shared by every workspace.
+   *
+   * The panel hosts project-level lists (sessions) and workspace tools
+   * (files, changes), so the selection must survive a workspace switch.
+   */
+  sidebarPanel = $state<WorkbenchSidebarPanelId>("workspaces");
   /** Increments whenever a tab is opened or re-focused (mobile sheet hint). */
   tabOpenVersion = $state(0);
   /** Increments after a workspace file is saved (Changes panel refresh hint). */
@@ -444,7 +487,9 @@ export class WorkbenchStore {
 
   constructor(storage: WorkbenchStorage | null = defaultStorage()) {
     this.storage = storage;
-    this.workspaces = load(storage);
+    const loaded = load(storage);
+    this.workspaces = loaded.workspaces;
+    this.sidebarPanel = loaded.sidebarPanel;
   }
 
   get workspace(): WorkspaceWorkbench | null {
@@ -485,10 +530,6 @@ export class WorkbenchStore {
     return this.workspace?.maximizedPaneId ?? null;
   }
 
-  get sidebarPanel(): WorkbenchSidebarPanelId {
-    return this.workspace?.sidebarPanel ?? "workspaces";
-  }
-
   get preset(): WorkbenchPreset | null {
     return this.workspace?.preset ?? null;
   }
@@ -516,7 +557,6 @@ export class WorkbenchStore {
             root: createLeaf(DEFAULT_PANE_ID),
             activePaneId: DEFAULT_PANE_ID,
             maximizedPaneId: null,
-            sidebarPanel: "workspaces",
             terminalSeq: 1,
             preset: "agent",
             updatedAt: Date.now(),
@@ -624,9 +664,9 @@ export class WorkbenchStore {
   }
 
   setSidebarPanel(panel: WorkbenchSidebarPanelId): void {
-    const workspace = this.workspace;
-    if (workspace === null || workspace.sidebarPanel === panel) return;
-    this.update((current) => ({ ...current, sidebarPanel: panel }));
+    if (this.sidebarPanel === panel) return;
+    this.sidebarPanel = panel;
+    this.persist();
   }
 
   /** Arranges the open tabs into a built-in perspective. */
@@ -861,7 +901,7 @@ export class WorkbenchStore {
   private persist(): void {
     if (this.storage === null) return;
     try {
-      this.storage.setItem(STORAGE_KEY, serialize(this.workspaces));
+      this.storage.setItem(STORAGE_KEY, serialize(this.workspaces, this.sidebarPanel));
     } catch {
       /* Ignore quota / storage errors. */
     }

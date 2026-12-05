@@ -1,29 +1,29 @@
 <script lang="ts">
   import * as Popover from "#lib/components/ui/popover/index.ts";
-  import { copyText } from "#lib/clipboard.ts";
   import NodeStatusBadge from "#lib/components/NodeStatusBadge.svelte";
-  import ProjectWorkspaceGroup from "./ProjectWorkspaceGroup.svelte";
+  import { copyText } from "#lib/clipboard.ts";
+  import { formatRelativeTimeCompact } from "#lib/format.ts";
+  import { getNodeAvailability } from "#lib/node-status.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
   import { cn } from "#lib/utils.ts";
-  import type { WorkbenchContext } from "#lib/workbench/types.ts";
-  import { workspaceWorkbenchKey } from "#lib/workbench/types.ts";
-  import { projectRoute } from "#lib/workbench/route.ts";
+  import { buildProjectHome } from "#lib/workbench/project-home.ts";
+  import { projectRoute, workspaceRoute } from "#lib/workbench/route.ts";
+  import { workspaceWorkbenchKey, type WorkbenchContext } from "#lib/workbench/types.ts";
   import {
     buildWorkspaceEntries,
-    groupWorkspaceEntries,
-    projectSessionCounts,
+    resolveCurrentProjectId,
     workspaceLabel,
   } from "#lib/workbench/workspaces.ts";
   import { toast } from "svelte-sonner";
+  import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import SettingsIcon from "@lucide/svelte/icons/settings";
 
   interface Props {
     current: WorkbenchContext;
@@ -36,59 +36,41 @@
 
   let open = $state(false);
   let query = $state("");
-  let expandedProjects = $state<Record<string, boolean>>({});
 
   const entries = $derived(buildWorkspaceEntries(sync.projects, sync.sessions));
   const currentKey = $derived(workspaceWorkbenchKey(current.nodeId, current.localPath));
   const currentEntry = $derived(entries.find((entry) => entry.key === currentKey) ?? null);
-  const currentProjectId = $derived(
-    currentEntry?.projectId ??
-      sync.sessions.find(
-        (session) => session.node_id === current.nodeId && session.local_path === current.localPath,
-      )?.project_id ??
-      null,
+  const currentProjectId = $derived(resolveCurrentProjectId(current, null, entries, sync.sessions));
+  const project = $derived(
+    sync.projects.find((candidate) => candidate.project_id === currentProjectId) ?? null,
+  );
+  const data = $derived(
+    project === null ? null : buildProjectHome(project, sync.sessions, sync.nodes),
   );
   const currentNode = $derived(sync.nodes.find((node) => node.node_id === current.nodeId) ?? null);
-  const otherProjectEntries = $derived(
-    currentProjectId === null
-      ? entries.filter((entry) => entry.key !== currentKey)
-      : entries.filter((entry) => entry.projectId !== currentProjectId),
+  const heading = $derived(
+    currentEntry === null ? current.localPath : workspaceLabel(currentEntry),
   );
-  const otherRunningCount = $derived(
-    otherProjectEntries.reduce((total, entry) => total + entry.runningCount, 0),
-  );
-  const otherAttentionCount = $derived(
-    otherProjectEntries.reduce((total, entry) => total + entry.waitingCount + entry.errorCount, 0),
-  );
-  const heading = $derived(currentEntry?.projectName ?? m.workbench_workspace());
-  const subheading = $derived(
-    currentEntry !== null ? workspaceLabel(currentEntry) : current.localPath,
-  );
+  const subheading = $derived(currentNode?.name ?? current.nodeId);
 
-  const filteredEntries = $derived.by(() => {
+  const filteredWorkstreams = $derived.by(() => {
+    if (data === null) return [];
     const needle = query.trim().toLowerCase();
-    if (needle === "") return entries;
-    return entries.filter((entry) => {
-      const nodeName =
-        sync.nodes.find((node) => node.node_id === entry.nodeId)?.name ?? entry.nodeId;
-      return [entry.projectName, entry.branch ?? "", entry.localPath, nodeName].some((value) =>
-        value.toLowerCase().includes(needle),
-      );
-    });
+    if (needle === "") return data.workstreams;
+    return data.workstreams
+      .map((workstream) => ({
+        ...workstream,
+        entries: workstream.entries.filter((entry) =>
+          [
+            workstream.label,
+            entry.node.name,
+            entry.localPath,
+            entry.latestSession?.title ?? "",
+          ].some((value) => value.toLowerCase().includes(needle)),
+        ),
+      }))
+      .filter((workstream) => workstream.entries.length > 0);
   });
-  const groups = $derived(
-    groupWorkspaceEntries(filteredEntries, projectSessionCounts(sync.projects)),
-  );
-  const alignToggle = $derived(groups.some((group) => group.entries.length > 1));
-
-  function isGroupExpanded(projectId: string): boolean {
-    if (query.trim() !== "") return true;
-    return expandedProjects[projectId] ?? projectId === currentProjectId;
-  }
-
-  function toggleGroup(projectId: string): void {
-    expandedProjects[projectId] = !isGroupExpanded(projectId);
-  }
 
   function close(): void {
     open = false;
@@ -97,11 +79,11 @@
 
   function newSession(): void {
     open = false;
-    sessionLauncher.launch({
-      project: currentProjectId ?? undefined,
-      node: current.nodeId,
-      path: current.localPath,
-    });
+    sessionLauncher.launch(
+      currentProjectId === null
+        ? { node: current.nodeId, path: current.localPath }
+        : { project: currentProjectId, node: current.nodeId, path: current.localPath },
+    );
   }
 
   async function copyPath(): Promise<void> {
@@ -122,55 +104,27 @@
         type="button"
         class={cn(
           variant === "compact"
-            ? "hover:bg-accent text-foreground flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded-sm px-1.5 text-left transition-colors"
-            : "border-border bg-chip hover:bg-accent/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors",
+            ? "hover:bg-accent text-foreground flex h-6 min-w-0 max-w-[16rem] items-center gap-1 rounded-sm px-1.5 text-left transition-colors"
+            : "border-border bg-chip/70 hover:bg-accent/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors",
           open && "bg-accent/50",
           className,
         )}
-        title={m.shell_switch_project()}
-        aria-label={m.shell_switch_project()}
+        title={m.shell_switch_workspace()}
+        aria-label={m.shell_switch_workspace()}
       >
-        <FolderGit2Icon class="text-muted-foreground size-3.5 shrink-0" />
+        <GitBranchIcon class="text-muted-foreground size-3 shrink-0" />
         {#if variant === "compact"}
-          <span class="truncate text-[12px] font-medium">{heading}</span>
-          {#if currentEntry?.branch}
-            <span class="text-muted-foreground hidden shrink-0 font-mono text-[11px] sm:inline">
-              / {currentEntry.branch}
-            </span>
-          {/if}
+          <span class="truncate text-[12px] font-medium">
+            {currentEntry?.projectName ?? heading}
+          </span>
+          <span class="text-muted-foreground hidden shrink-0 font-mono text-[11px] sm:inline">
+            / {heading}
+          </span>
         {:else}
-          <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span class="truncate text-[12px] font-semibold">{heading}</span>
-            {#if currentEntry?.projectIsLocal}
-              <span class="text-warn/80 shrink-0 text-[9px] font-semibold tracking-wide uppercase">
-                {m.projects_identity_local()}
-              </span>
-            {/if}
-            <span class="text-muted-foreground min-w-0 truncate text-[10px]">
-              {currentNode === null ? subheading : `${subheading} · ${currentNode.name}`}
-            </span>
-          </span>
+          <span class="truncate text-[11px] font-semibold">{heading}</span>
+          <span class="text-muted-foreground min-w-0 truncate text-[10px]">@ {subheading}</span>
         {/if}
-        {#if otherRunningCount > 0}
-          <span
-            class="text-signal flex shrink-0 items-center gap-0.5 text-[10px] font-medium tabular-nums"
-            title={m.shell_other_projects_running({ count: otherRunningCount })}
-            aria-label={m.shell_other_projects_running({ count: otherRunningCount })}
-          >
-            <span class="bg-signal size-1.5 rounded-full"></span>
-            {otherRunningCount}
-          </span>
-        {/if}
-        {#if otherAttentionCount > 0}
-          <span
-            class="bg-warn/15 text-warn shrink-0 rounded px-1 py-0.5 text-[10px] leading-none font-semibold tabular-nums"
-            title={m.shell_other_projects_attention({ count: otherAttentionCount })}
-            aria-label={m.shell_other_projects_attention({ count: otherAttentionCount })}
-          >
-            {otherAttentionCount}
-          </span>
-        {/if}
-        <ChevronsUpDownIcon class="text-muted-foreground size-3 shrink-0" />
+        <ChevronsUpDownIcon class="text-muted-foreground ml-auto size-3 shrink-0" />
       </button>
     {/snippet}
   </Popover.Trigger>
@@ -185,30 +139,106 @@
         <input
           type="search"
           bind:value={query}
-          placeholder={m.shell_search_workspaces()}
-          aria-label={m.shell_search_workspaces()}
+          placeholder={m.shell_search_project_workspaces()}
+          aria-label={m.shell_search_project_workspaces()}
           class="bg-chip placeholder:text-muted-foreground focus-visible:ring-ring/40 h-7 w-full rounded-md border border-border pr-2 pl-7 text-[12px] outline-none focus-visible:ring-2"
         />
       </div>
     </div>
 
     <div class="scrollbar-thin max-h-[min(60vh,28rem)] overflow-y-auto p-1">
-      {#if groups.length === 0}
+      {#if data === null}
+        <p class="text-muted-foreground px-2 py-3 text-center text-[12px]">
+          {m.shell_workspace_unlinked()}
+        </p>
+      {:else if filteredWorkstreams.length === 0}
         <p class="text-muted-foreground px-2 py-3 text-center text-[12px]">
           {query.trim() === "" ? m.shell_no_workspaces() : m.shell_no_matching_results()}
         </p>
       {:else}
-        <div class="flex flex-col gap-0.5">
-          {#each groups as group (group.projectId)}
-            <ProjectWorkspaceGroup
-              {group}
-              {currentKey}
-              {currentProjectId}
-              {alignToggle}
-              expanded={isGroupExpanded(group.projectId)}
-              onToggle={() => toggleGroup(group.projectId)}
-              onNavigate={close}
-            />
+        <div class="flex flex-col gap-1">
+          {#each filteredWorkstreams as workstream (workstream.key)}
+            <div class="flex flex-col gap-0.5">
+              <div
+                class="text-muted-foreground flex items-center gap-1 px-1.5 pt-1 text-[10px] font-semibold"
+              >
+                <GitBranchIcon class="size-3 shrink-0" />
+                <span class="truncate">{workstream.label}</span>
+                <span class="text-muted-foreground/70 ml-auto tabular-nums">
+                  {workstream.entries.length}
+                </span>
+              </div>
+
+              {#each workstream.entries as entry (entry.key)}
+                {@const availability = getNodeAvailability(
+                  sync.nodes.find((node) => node.node_id === entry.nodeId) ?? null,
+                  sync.wsConnected,
+                  sync.wsReconnecting,
+                )}
+                {@const active = entry.key === currentKey}
+                {@const attentionCount = entry.waitingCount + entry.errorCount}
+                <a
+                  href={workspaceRoute(project?.project_id ?? "", entry.nodeId, entry.localPath)}
+                  onclick={close}
+                  aria-current={active ? "page" : undefined}
+                  title={entry.localPath}
+                  class={cn(
+                    "flex min-w-0 items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition-colors",
+                    active
+                      ? "border-signal/40 bg-selection text-foreground"
+                      : "border-transparent text-foreground/85 hover:bg-accent/50 hover:text-foreground",
+                  )}
+                >
+                  <span class="text-muted-foreground flex w-3 shrink-0 items-center justify-center">
+                    {#if entry.isWorktree}
+                      <GitBranchIcon class="size-3" />
+                    {:else}
+                      <FolderGit2Icon class="size-3" />
+                    {/if}
+                  </span>
+
+                  <span class="flex min-w-0 flex-1 flex-col">
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      {#if !availability.isAvailable}
+                        <span
+                          class={cn("size-1.5 shrink-0 rounded-full", availability.dotColorClass)}
+                        ></span>
+                      {/if}
+                      <span class="truncate text-[11px] font-medium">{entry.node.name}</span>
+                      <span class="text-muted-foreground truncate font-mono text-[10px]">
+                        {entry.localPath}
+                      </span>
+                    </span>
+                  </span>
+
+                  <span
+                    class="text-muted-foreground flex shrink-0 items-center gap-1.5 text-[10px]"
+                  >
+                    {#if entry.runningCount > 0}
+                      <span class="text-signal flex items-center gap-0.5">
+                        <span class="bg-signal size-1.5 rounded-full"></span>
+                        {entry.runningCount}
+                      </span>
+                    {/if}
+                    {#if attentionCount > 0}
+                      <span class="bg-warn/15 text-warn rounded px-1 font-semibold">
+                        {attentionCount}
+                      </span>
+                    {:else if entry.sessionCount > 0}
+                      <span class="tabular-nums">{entry.sessionCount}</span>
+                    {/if}
+                    {#if entry.latestUpdatedAt > 0}
+                      <span class="tabular-nums">
+                        {formatRelativeTimeCompact(entry.latestUpdatedAt)}
+                      </span>
+                    {/if}
+                    {#if active}
+                      <CheckIcon class="text-signal size-3" aria-hidden="true" />
+                    {/if}
+                  </span>
+                </a>
+              {/each}
+            </div>
           {/each}
         </div>
       {/if}
@@ -254,14 +284,6 @@
           {m.project_home_title()}
         </a>
       {/if}
-      <a
-        href="/projects"
-        onclick={close}
-        class="text-muted-foreground hover:bg-accent hover:text-foreground flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors"
-      >
-        <SettingsIcon class="size-3.5" />
-        {m.shell_manage_projects()}
-      </a>
     </div>
   </Popover.Content>
 </Popover.Root>

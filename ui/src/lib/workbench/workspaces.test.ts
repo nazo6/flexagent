@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { ProjectSummary, SessionSummary } from "#lib/generated/bindings.ts";
-import { buildWorkspaceEntries, groupWorkspaceEntries, workspaceLabel } from "./workspaces.ts";
+import type {
+  NodeSummary,
+  ProjectSummary,
+  SessionSummary,
+  WorktreeInfo,
+} from "#lib/generated/bindings.ts";
+import {
+  buildProjectRows,
+  buildProjectWorkspaceTree,
+  buildWorkspaceEntries,
+  groupWorkspaceEntries,
+  workspaceLabel,
+} from "./workspaces.ts";
 
 function project(
   projectId: string,
@@ -268,6 +279,156 @@ describe("groupWorkspaceEntries", () => {
     expect(remote?.entries).toHaveLength(2);
     expect(remote?.isLocal).toBe(false);
     expect(local?.isLocal).toBe(true);
+  });
+});
+
+function node(nodeId: string, name: string, online = true): NodeSummary {
+  return {
+    node_id: nodeId,
+    name,
+    os: "linux",
+    arch: "x86_64",
+    version: "0.0.0",
+    is_ephemeral: false,
+    provisioner: null,
+    lifecycle_status: "ready",
+    is_online: online,
+    last_seen_at: 0,
+    installed_agents: ["opencode"],
+  };
+}
+
+function worktree(
+  nodeId: string,
+  path: string,
+  branch: string | null,
+  isMain = false,
+  head: string | null = "abc12345",
+): WorktreeInfo {
+  return { node_id: nodeId, path, branch, head_commit: head, is_main: isMain };
+}
+
+describe("buildProjectRows", () => {
+  it("summarizes machines, workspaces and project-wide counts", () => {
+    const project: ProjectSummary = {
+      project_id: "p",
+      name: "app",
+      canonical_git_url: null,
+      identity: { kind: "git_remote", key: "github.com/o/app" },
+      created_at: 0,
+      updated_at: 0,
+      has_sessions: true,
+      active_session_count: 1,
+      archived_session_count: 0,
+      bindings: [
+        {
+          node_id: "n1",
+          local_path: "/repo/old",
+          is_worktree: false,
+          path_exists: true,
+          git_branch: "main",
+          last_used_at: 5,
+        },
+        {
+          node_id: "n2",
+          local_path: "/repo/new",
+          is_worktree: false,
+          path_exists: true,
+          git_branch: "main",
+          last_used_at: 10,
+        },
+      ],
+    };
+    const entries = buildWorkspaceEntries(
+      [project],
+      [
+        session({
+          session_id: "s1",
+          project_id: "p",
+          node_id: "n2",
+          local_path: "/repo/new",
+          status: "running",
+          updated_at: 20,
+        }),
+      ],
+    );
+
+    const [row] = buildProjectRows(
+      [project],
+      entries,
+      new Map([["p", { running: 2, waiting: 1, error: 0 }]]),
+    );
+
+    expect(row.machineCount).toBe(2);
+    expect(row.workspaceCount).toBe(2);
+    expect(row.sessionCount).toBe(1);
+    expect(row.runningCount).toBe(2);
+    expect(row.waitingCount).toBe(1);
+    expect(row.lastWorkspace?.localPath).toBe("/repo/new");
+    expect(row.latestUpdatedAt).toBe(20);
+  });
+});
+
+describe("buildProjectWorkspaceTree", () => {
+  it("merges bindings and worktrees by node and path", () => {
+    const project = {
+      project_id: "p",
+      name: "app",
+      canonical_git_url: null,
+      identity: { kind: "git_remote", key: "github.com/o/app" },
+      created_at: 0,
+      updated_at: 0,
+      has_sessions: true,
+      active_session_count: 0,
+      archived_session_count: 0,
+      bindings: [
+        {
+          node_id: "n1",
+          local_path: "/repo",
+          is_worktree: false,
+          path_exists: true,
+          git_branch: "main",
+          last_used_at: 5,
+        },
+        {
+          node_id: "n1",
+          local_path: "/repo-wt",
+          is_worktree: true,
+          path_exists: true,
+          git_branch: "feat/wt",
+          last_used_at: 10,
+        },
+      ],
+    } satisfies ProjectSummary;
+
+    const groups = buildProjectWorkspaceTree(
+      project,
+      [
+        worktree("n1", "/repo", "main", true),
+        worktree("n1", "/repo-wt", "feat/wt"),
+        worktree("n1", "/stale", "feat/stale"),
+      ],
+      [node("n1", "laptop")],
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].workspaces).toHaveLength(3);
+    expect(groups[0].workspaces.map((row) => row.localPath)).toEqual([
+      "/repo",
+      "/repo-wt",
+      "/stale",
+    ]);
+    expect(groups[0].workspaces[0]).toMatchObject({
+      isMain: true,
+      bound: true,
+      isWorktree: false,
+      headCommit: "abc12345",
+    });
+    expect(groups[0].workspaces[2]).toMatchObject({
+      bound: false,
+      isWorktree: true,
+      branch: "feat/stale",
+    });
   });
 });
 

@@ -1,7 +1,7 @@
 # Project をルートにした画面・URL 構成とマシン横断一覧（Project Home）
 
 - **日付**: 2026-12-04
-- **ステータス**: `Partially Implemented`（Phase 1・2 完了 / Phase 3 未着手）
+- **ステータス**: `Implemented`（Phase 1〜3 完了 / Phase 4 は将来）
 - **対象パッケージ**: `ui`, `fxg-hub`, `fxg-protocol`, `fxg-db`（Phase 2 の集計クエリ）
 - **対象スクリプト / 設定**: `mise run fmt` / `mise run check` /
   `mise run types` / `mise run sqlx:prepare`
@@ -14,11 +14,13 @@
   - [`docs/proposals/2026-11-28-session-management-overhaul.md`](./2026-11-28-session-management-overhaul.md)
   - [`docs/proposals/2026-11-09-settings-consolidation-and-project-identity.md`](./2026-11-09-settings-consolidation-and-project-identity.md)
 
-> **実装状況（2026-12-04）**: Phase 1（Project ルートの URL 階層、Project Home の骨格、
-> project-first サイドバー、旧 `/workspaces` / `/sessions/[id]` の撤去）と Phase 2
+> **実装状況（2026-12-05）**: Phase 1（Project ルートの URL 階層、Project Home の骨格、
+> project-first サイドバー、旧 `/workspaces` / `/sessions/[id]` の撤去）、Phase 2
 > （`GET /api/v1/projects/:project_id/overview`、`ProjectSummary` の running / waiting /
-> error 集計、Project Home とサイドバーバッジの API 化）を実装済み。Phase 3
-> （Workstream の共有グルーピングとレプリカ切替）は未着手。
+> error 集計、Project Home とサイドバーバッジの API 化）、Phase 3（Workstream の共有
+> グルーピングとレプリカ切替）を実装済み。あわせて Project セレクタと Workspace セレクタを
+> 分離し、Sessions パネルはプロジェクト横断のまま Workspace 切替でリセットしない。
+> サイドバーのパネル選択は端末全体の状態へ移した。Phase 4（Mission Control）は将来。
 
 ---
 
@@ -268,12 +270,15 @@ Workspace（`node_id + canonical local_path`）は PTY・ファイル・Git 状�
 
 ### 5.1 サイドバーを project-first にする
 
-- Workspace を開いている間も、Project 一覧を第一級で表示する。
-- 現在の Project は `Workstream → ノード → セッション` の順で展開する。
-  Workstream 行には branch、ノード数、running / waiting / error を出す。
-- 他 Project はコンパクトな一覧にし、running / attention バッジを付ける。
-  クリックは Workspace 直行ではなく Project Home へ。
-- Project 見出しのコンテキストメニューに「Open project home」「New session」を置く。
+- Project セレクタはプロジェクトだけを並べ、行クリックは常に Project Home。
+  他 Project の running / attention バッジはトリガーに出す。
+- 現在の Project 内の Workspace 切替は別の Workspace セレクタが担い、
+  `Workstream(branch) → ノード` の2段で並べる。Project セレクタにマシンを混ぜない。
+- Sessions パネルはプロジェクト横断のまま。Workspace 切替ではリセットせず、
+  複数 Workspace を持つ Project では `This workspace only` フィルタで絞れる。
+- サイドバーのパネル選択（Sessions / Files / …）は端末全体の状態として保存し、
+  Workspace 切替でパネル自体が入れ替わらないようにする。
+- 他 Project は Project 行だけのコンパクトな一覧にし、行クリックは Project Home へ。
 - Session 行のリンクは `workspaceRoute(projectId, nodeId, localPath)?session=<id>`。
 
 ### 5.2 ワークベンチヘッダーのレプリカ切替

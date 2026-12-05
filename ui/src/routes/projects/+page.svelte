@@ -114,10 +114,10 @@
         <ProjectCard
           {project}
           worktreeState={worktrees.entry(project.project_id)}
-          {nodeName}
+          nodes={sync.nodes}
           onRefreshWorktrees={(projectId) => void worktrees.load(projectId)}
-          onCreateWorktree={(projectId) => worktreeDialog.openCreate(projectId)}
-          onPrune={(projectId) => worktreeDialog.openPrune(projectId)}
+          onCreateWorktree={(projectId, nodeId) => worktreeDialog.openCreate(projectId, nodeId)}
+          onPrune={(projectId, nodeId) => worktreeDialog.openPrune(projectId, nodeId)}
           onNewSession={openNewSession}
           onRemoveWorktree={(projectId, worktree) => worktreeDialog.openRemove(projectId, worktree)}
           onUnlinkBinding={(projectId, nodeId, path) => void unlinkBinding(projectId, nodeId, path)}
@@ -131,7 +131,10 @@
   bind:this={worktreeDialog}
   nodes={sync.nodes}
   {nodeName}
-  onChanged={(projectId) => void worktrees.load(projectId)}
+  onChanged={(projectId) => {
+    void worktrees.load(projectId);
+    void sync.refreshProjects();
+  }}
 />
 <AddProjectDialog bind:this={addDialog} />
 <ProjectScanDialog bind:this={scanDialog} nodes={sync.nodes} />

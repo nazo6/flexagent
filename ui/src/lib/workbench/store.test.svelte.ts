@@ -324,6 +324,43 @@ describe("WorkbenchStore", () => {
     expect(restored.preset).toBe("review");
   });
 
+  it("keeps the sidebar panel across workspace switches", () => {
+    const { store } = newStore();
+    store.setContext(context("node-1", "/repo"));
+    store.setSidebarPanel("changes");
+
+    store.setContext(context("node-1", "/worktree"));
+
+    expect(store.sidebarPanel).toBe("changes");
+  });
+
+  it("migrates a legacy per-workspace sidebar panel", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        workspaces: {
+          [workspaceWorkbenchKey("node-1", "/repo")]: {
+            root: {
+              type: "leaf",
+              id: "pane-1",
+              tabs: [{ kind: "welcome" }],
+              activeKey: "welcome",
+            },
+            activePaneId: "pane-1",
+            sidebarPanel: "files",
+            updatedAt: 1,
+          },
+        },
+      }),
+    );
+    const store = new WorkbenchStore(storage);
+    store.setContext(context("node-1", "/repo"));
+
+    expect(store.sidebarPanel).toBe("files");
+  });
+
   it("drops a tab onto an edge and prunes the empty source", () => {
     const { store } = newStore();
     store.setContext(context());

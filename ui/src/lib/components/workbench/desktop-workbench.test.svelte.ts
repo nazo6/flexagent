@@ -89,7 +89,7 @@ describe("DesktopWorkbench top chrome integration", () => {
       expect(target.querySelector("header")).toBeNull();
       // Sidebar is expanded: top-left pane hides reopen + compact switcher.
       expect(target.querySelector(`button[aria-label="${m.shell_show_sidebar()}"]`)).toBeNull();
-      expect(target.querySelector(`button[aria-label="${m.shell_switch_project()}"]`)).toBeNull();
+      expect(target.querySelector(`button[aria-label="${m.shell_switch_workspace()}"]`)).toBeNull();
       // Top-right workbench controls sit in the tab bar.
       expect(target.querySelectorAll(`button[aria-label="${m.workbench_presets()}"]`)).toHaveLength(
         1,
@@ -106,7 +106,7 @@ describe("DesktopWorkbench top chrome integration", () => {
       expect(
         target.querySelectorAll(`button[aria-label="${m.shell_show_sidebar()}"]`),
       ).toHaveLength(1);
-      const switcher = target.querySelector(`button[aria-label="${m.shell_switch_project()}"]`);
+      const switcher = target.querySelector(`button[aria-label="${m.shell_switch_workspace()}"]`);
       expect(switcher).not.toBeNull();
       expect(switcher?.textContent).toContain("alpha-app");
     } finally {
@@ -132,7 +132,7 @@ describe("DesktopWorkbench top chrome integration", () => {
         target.querySelectorAll(`button[aria-label="${m.shell_show_sidebar()}"]`),
       ).toHaveLength(1);
       expect(
-        target.querySelectorAll(`button[aria-label="${m.shell_switch_project()}"]`),
+        target.querySelectorAll(`button[aria-label="${m.shell_switch_workspace()}"]`),
       ).toHaveLength(1);
       expect(target.querySelectorAll(`button[aria-label="${m.workbench_presets()}"]`)).toHaveLength(
         1,

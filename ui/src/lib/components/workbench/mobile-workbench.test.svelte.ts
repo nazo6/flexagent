@@ -86,7 +86,7 @@ describe("MobileWorkbench welcome header", () => {
       expect(header?.textContent).not.toContain("/repo/alpha");
       expect(header?.querySelector(`button[aria-label="${m.shell_open_menu()}"]`)).not.toBeNull();
       expect(
-        header?.querySelector(`button[aria-label="${m.shell_switch_project()}"]`),
+        header?.querySelector(`button[aria-label="${m.shell_switch_workspace()}"]`),
       ).not.toBeNull();
       expect(
         header?.querySelector(`button[aria-label="${m.workbench_command_palette()}"]`),

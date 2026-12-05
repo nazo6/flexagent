@@ -108,8 +108,6 @@ export interface WorkspaceWorkbench {
   activePaneId: string;
   /** A pane that temporarily fills the workbench, or `null` for the full tree. */
   maximizedPaneId: string | null;
-  /** Selected left sidebar panel. */
-  sidebarPanel: WorkbenchSidebarPanelId;
   /** Next terminal ordinal, kept stable when a tab closes. */
   terminalSeq: number;
   /** Last applied perspective, or `null` after manual restructuring. */
