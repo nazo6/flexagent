@@ -146,7 +146,8 @@
   }
 
   function openPalette(mode: "commands" | "files"): void {
-    paletteMode = mode;
+    // Pressing the same shortcut again closes the palette.
+    paletteMode = paletteMode === mode ? null : mode;
   }
 
   /**
@@ -179,6 +180,7 @@
    * quick open are the exception: they also work while an editor has focus.
    */
   function handleKeydown(event: KeyboardEvent): void {
+    if (event.isComposing) return;
     if (uiTraits.overlayPanels) return;
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
     const key = event.key.toLowerCase();

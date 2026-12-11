@@ -208,6 +208,24 @@
   </div>
 
   <section class="bg-card border-line-strong flex flex-col gap-3 rounded-lg border p-4">
+    {#if overviewEntry.error !== null}
+      <div
+        class="bg-warn/10 text-warn flex flex-wrap items-center gap-2 rounded-md px-2 py-1.5 text-[11px]"
+        role="alert"
+      >
+        <TriangleAlertIcon class="size-3.5 shrink-0" />
+        <span class="min-w-0 flex-1">
+          {m.project_home_overview_failed({ message: overviewEntry.error })}
+        </span>
+        <button
+          type="button"
+          class="hover:bg-accent rounded-sm border px-2 py-0.5 font-medium"
+          onclick={() => void overviews.load(project.project_id)}
+        >
+          {m.common_retry()}
+        </button>
+      </div>
+    {/if}
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2">
         <FolderGit2Icon class="text-muted-foreground size-4" />

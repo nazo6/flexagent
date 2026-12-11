@@ -64,6 +64,41 @@
     onNavigate?.();
   }
 
+  let panelTabs: HTMLDivElement | null = $state(null);
+  const activePanelLabel = $derived(
+    SIDEBAR_PANELS.find((panel) => panel.id === sidebarPanel)?.label() ?? "",
+  );
+
+  /** Activates a panel and moves focus with it (ARIA tabs pattern). */
+  function selectPanel(index: number): void {
+    const panel = SIDEBAR_PANELS[index];
+    if (panel === undefined) return;
+    workbench.setSidebarPanel(panel.id);
+    panelTabs?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
+  }
+
+  function handlePanelKeydown(event: KeyboardEvent): void {
+    const activeIndex = SIDEBAR_PANELS.findIndex((panel) => panel.id === sidebarPanel);
+    switch (event.key) {
+      case "ArrowRight":
+        event.preventDefault();
+        selectPanel((activeIndex + 1) % SIDEBAR_PANELS.length);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        selectPanel((activeIndex - 1 + SIDEBAR_PANELS.length) % SIDEBAR_PANELS.length);
+        break;
+      case "Home":
+        event.preventDefault();
+        selectPanel(0);
+        break;
+      case "End":
+        event.preventDefault();
+        selectPanel(SIDEBAR_PANELS.length - 1);
+        break;
+    }
+  }
+
   /**
    * Replay the brand reveal on a plain primary click. Modifier clicks open the
    * link elsewhere, so they leave the logo as a static mark.
@@ -120,13 +155,22 @@
 
   {#if showWorkbenchPanels}
     <div class="border-b border-border p-1">
-      <div class="flex items-stretch gap-0.5" role="tablist" aria-label={m.workbench_panels()}>
+      <div
+        bind:this={panelTabs}
+        class="flex items-stretch gap-0.5"
+        role="tablist"
+        aria-label={m.workbench_panels()}
+        tabindex="-1"
+        onkeydown={handlePanelKeydown}
+      >
         {#each SIDEBAR_PANELS as panel (panel.id)}
           {@const Icon = panel.icon}
           <button
             type="button"
             role="tab"
             aria-selected={sidebarPanel === panel.id}
+            aria-controls="sidebar-panel"
+            tabindex={sidebarPanel === panel.id ? 0 : -1}
             class={cn(
               "flex min-w-0 flex-1 flex-col items-center gap-0 rounded-md px-0.5 py-0.5 text-[10px] font-semibold leading-tight transition-colors select-none",
               sidebarPanel === panel.id
@@ -145,9 +189,23 @@
   {/if}
 
   {#if sidebarPanel === "workspaces"}
-    <WorkspacesPanel {current} {onNavigate} />
+    <div
+      id="sidebar-panel"
+      role="tabpanel"
+      tabindex="0"
+      aria-label={activePanelLabel}
+      class="flex min-h-0 flex-1 flex-col"
+    >
+      <WorkspacesPanel {current} {onNavigate} />
+    </div>
   {:else}
-    <div class="min-h-0 flex-1 overflow-hidden">
+    <div
+      id="sidebar-panel"
+      role="tabpanel"
+      tabindex="0"
+      aria-label={activePanelLabel}
+      class="min-h-0 flex-1 overflow-hidden"
+    >
       <SidebarPanelHost panel={sidebarPanel} {onNavigate} />
     </div>
   {/if}

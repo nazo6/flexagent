@@ -95,184 +95,179 @@
 </script>
 
 <Tooltip.Provider delayDuration={400}>
-  <Tooltip.Root>
-    <Tooltip.Trigger>
-      {#snippet child({ props })}
-        <a
-          {...props}
-          {href}
-          onclick={onNavigate}
-          aria-current={active ? "page" : undefined}
-          class={cn(
-            "session-row group flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[12px] leading-snug transition-colors",
-            active
-              ? "bg-selection text-foreground font-semibold ring-1 ring-signal/40 ring-inset"
-              : isWaiting
-                ? "text-foreground font-semibold hover:bg-warn-soft/50"
-                : isAttention
-                  ? "text-foreground font-semibold hover:bg-danger-soft/50"
-                  : "text-foreground/80 hover:bg-accent/40 hover:text-foreground",
-            isArchived && !isWaiting && "opacity-70",
-          )}
-        >
-          {#if !nodeAvail.isAvailable}
-            <span class={cn("size-1.5 shrink-0 rounded-full", nodeAvail.dotColorClass)}></span>
-          {/if}
-
-          {#if isUnread}
-            <span
-              class="bg-signal size-1.5 shrink-0 rounded-full"
-              role="img"
-              title={m.shell_unread()}
-              aria-label={m.shell_unread()}
-            ></span>
-          {/if}
-
-          {#if session.status === "running"}
-            <span
-              class="text-signal shrink-0"
-              role="img"
-              title={m.status_running()}
-              aria-label={m.status_running()}
-            >
-              <LoaderCircleIcon class="size-3.5 animate-spin" aria-hidden="true" />
-            </span>
-          {/if}
-
-          {#if isWaiting}
-            <TriangleAlertIcon class="text-warn size-3.5 shrink-0" aria-hidden="true" />
-          {:else if isError}
-            <AlertCircleIcon
-              class={cn("size-3.5 shrink-0", isAttention ? "text-danger" : "text-danger/60")}
-              aria-hidden="true"
-            />
-          {/if}
-
-          {#if forked}
-            <span
-              class="text-muted-foreground shrink-0"
-              title={m.session_details_forked_from()}
-              aria-label={m.session_details_forked_from()}
-            >
-              <GitForkIcon class="size-3" />
-            </span>
-          {/if}
-          <span class="flex min-w-0 flex-1 flex-col">
-            <span class="truncate">{session.title}</span>
-            {#if sublineParts.length > 0}
-              <span class="text-muted-foreground truncate text-[10px] leading-tight font-normal">
-                {sublineParts.join(" · ")}
-              </span>
-            {/if}
-          </span>
-
-          {#if attentionLabel}
-            <span
-              class={cn(
-                "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none",
-                isWaiting
-                  ? "bg-warn/15 text-warn"
-                  : isAttention
-                    ? "bg-danger/15 text-danger"
-                    : "bg-danger-soft/50 text-danger/70",
-              )}
-            >
-              {attentionLabel}
-            </span>
-          {/if}
-
-          <div class="flex shrink-0 items-center text-muted-foreground text-[11px]">
-            <span class="session-row-meta flex items-center gap-1.5">
-              {#if isPinned}
-                <PinIcon
-                  class="text-signal size-3 shrink-0"
-                  fill="currentColor"
-                  aria-hidden="true"
-                />
-              {/if}
-              <span class="tabular-nums">
-                {formatRelativeTimeCompact(session.updated_at)}
-              </span>
-            </span>
-
-            <div
-              class="session-row-actions flex shrink-0 items-center gap-1 overflow-hidden transition-opacity"
-            >
-              <button
-                type="button"
-                class="hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors"
-                title={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
-                aria-label={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
-                onclick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  void toggleArchive(isArchived);
-                }}
-              >
-                {#if isArchived}
-                  <ArchiveRestoreIcon class="size-3" />
-                {:else}
-                  <ArchiveIcon class="size-3" />
-                {/if}
-              </button>
-
-              <SessionActionsMenu {session} align="end" iconClass="size-3.5" />
-
-              {#if !isArchived}
-                <button
-                  type="button"
-                  class={cn(
-                    "hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors",
-                    isPinned && "text-signal",
-                  )}
-                  title={isPinned ? m.shell_unpin() : m.shell_pin()}
-                  aria-label={isPinned ? m.shell_unpin() : m.shell_pin()}
-                  onclick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    void sync.pinSession(session.session_id, !isPinned);
-                  }}
-                >
-                  <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
-                </button>
-              {/if}
-            </div>
-          </div>
-        </a>
-      {/snippet}
-    </Tooltip.Trigger>
-    <Tooltip.Content
-      side="right"
-      align="start"
-      class="max-w-[300px] flex-col items-stretch gap-1.5 px-2.5 py-2 text-left leading-snug"
-    >
-      <span class="font-medium break-words">
-        {`${session.title}${isArchived ? ` (${m.shell_archived()})` : ""}`}
-      </span>
-      <span class="text-background/70 flex items-center gap-1.5">
-        <FolderGit2Icon class="size-3 shrink-0" />
-        <span class="truncate">{session.project_id}</span>
-      </span>
-      {#if session.git_branch}
+  <div
+    class={cn(
+      "session-row group relative flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[12px] leading-snug transition-colors",
+      active
+        ? "bg-selection text-foreground font-semibold ring-1 ring-signal/40 ring-inset"
+        : isWaiting
+          ? "text-foreground font-semibold hover:bg-warn-soft/50"
+          : isAttention
+            ? "text-foreground font-semibold hover:bg-danger-soft/50"
+            : "text-foreground/80 hover:bg-accent/40 hover:text-foreground",
+      isArchived && !isWaiting && "opacity-70",
+    )}
+  >
+    <!-- The link covers the row so the whole row navigates, while the actions
+         stay as siblings instead of nested interactive content. -->
+    <Tooltip.Root>
+      <Tooltip.Trigger>
+        {#snippet child({ props })}
+          <a
+            {...props}
+            {href}
+            onclick={onNavigate}
+            aria-current={active ? "page" : undefined}
+            aria-label={session.title}
+            class="absolute inset-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2"
+          ></a>
+        {/snippet}
+      </Tooltip.Trigger>
+      <Tooltip.Content
+        side="right"
+        align="start"
+        class="max-w-[300px] flex-col items-stretch gap-1.5 px-2.5 py-2 text-left leading-snug"
+      >
+        <span class="font-medium break-words">
+          {`${session.title}${isArchived ? ` (${m.shell_archived()})` : ""}`}
+        </span>
         <span class="text-background/70 flex items-center gap-1.5">
-          <GitBranchIcon class="size-3 shrink-0" />
-          <span class="truncate font-mono">{session.git_branch}</span>
+          <FolderGit2Icon class="size-3 shrink-0" />
+          <span class="truncate">{session.project_id}</span>
+        </span>
+        {#if session.git_branch}
+          <span class="text-background/70 flex items-center gap-1.5">
+            <GitBranchIcon class="size-3 shrink-0" />
+            <span class="truncate font-mono">{session.git_branch}</span>
+          </span>
+        {/if}
+        <span class="text-background/70 flex items-start gap-1.5">
+          <FolderIcon class="mt-0.5 size-3 shrink-0" />
+          <span class="font-mono text-[11px] break-all">{session.local_path}</span>
+        </span>
+        <span class="text-background/70 flex items-center gap-1.5">
+          <span class={cn("size-1.5 shrink-0 rounded-full", nodeAvail.dotColorClass)}></span>
+          <span class="truncate">
+            {sessionStatusLabel(session.status)} · {session.agent_id} ·
+            {m.shell_node_status({
+              node: node?.name ?? session.node_id,
+              status: nodeAvail.statusText,
+            })}
+          </span>
+        </span>
+      </Tooltip.Content>
+    </Tooltip.Root>
+
+    {#if !nodeAvail.isAvailable}
+      <span class={cn("size-1.5 shrink-0 rounded-full", nodeAvail.dotColorClass)}></span>
+    {/if}
+
+    {#if isUnread}
+      <span
+        class="bg-signal size-1.5 shrink-0 rounded-full"
+        role="img"
+        title={m.shell_unread()}
+        aria-label={m.shell_unread()}
+      ></span>
+    {/if}
+
+    {#if session.status === "running"}
+      <span
+        class="text-signal shrink-0"
+        role="img"
+        title={m.status_running()}
+        aria-label={m.status_running()}
+      >
+        <LoaderCircleIcon class="size-3.5 animate-spin" aria-hidden="true" />
+      </span>
+    {/if}
+
+    {#if isWaiting}
+      <TriangleAlertIcon class="text-warn size-3.5 shrink-0" aria-hidden="true" />
+    {:else if isError}
+      <AlertCircleIcon
+        class={cn("size-3.5 shrink-0", isAttention ? "text-danger" : "text-danger/60")}
+        aria-hidden="true"
+      />
+    {/if}
+
+    {#if forked}
+      <span
+        class="text-muted-foreground shrink-0"
+        title={m.session_details_forked_from()}
+        aria-label={m.session_details_forked_from()}
+      >
+        <GitForkIcon class="size-3" />
+      </span>
+    {/if}
+    <span class="flex min-w-0 flex-1 flex-col">
+      <span class="truncate">{session.title}</span>
+      {#if sublineParts.length > 0}
+        <span class="text-muted-foreground truncate text-[10px] leading-tight font-normal">
+          {sublineParts.join(" · ")}
         </span>
       {/if}
-      <span class="text-background/70 flex items-start gap-1.5">
-        <FolderIcon class="mt-0.5 size-3 shrink-0" />
-        <span class="font-mono text-[11px] break-all">{session.local_path}</span>
+    </span>
+
+    {#if attentionLabel}
+      <span
+        class={cn(
+          "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+          isWaiting
+            ? "bg-warn/15 text-warn"
+            : isAttention
+              ? "bg-danger/15 text-danger"
+              : "bg-danger-soft/50 text-danger/70",
+        )}
+      >
+        {attentionLabel}
       </span>
-      <span class="text-background/70 flex items-center gap-1.5">
-        <span class={cn("size-1.5 shrink-0 rounded-full", nodeAvail.dotColorClass)}></span>
-        <span class="truncate">
-          {sessionStatusLabel(session.status)} · {session.agent_id} ·
-          {m.shell_node_status({
-            node: node?.name ?? session.node_id,
-            status: nodeAvail.statusText,
-          })}
+    {/if}
+
+    <div class="text-muted-foreground relative z-10 flex shrink-0 items-center text-[11px]">
+      <span class="session-row-meta flex items-center gap-1.5">
+        {#if isPinned}
+          <PinIcon class="text-signal size-3 shrink-0" fill="currentColor" aria-hidden="true" />
+        {/if}
+        <span class="tabular-nums">
+          {formatRelativeTimeCompact(session.updated_at)}
         </span>
       </span>
-    </Tooltip.Content>
-  </Tooltip.Root>
+
+      <div
+        class="session-row-actions flex shrink-0 items-center gap-1 overflow-hidden transition-opacity"
+      >
+        <button
+          type="button"
+          class="hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors"
+          title={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
+          aria-label={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
+          onclick={() => void toggleArchive(isArchived)}
+        >
+          {#if isArchived}
+            <ArchiveRestoreIcon class="size-3" />
+          {:else}
+            <ArchiveIcon class="size-3" />
+          {/if}
+        </button>
+
+        <SessionActionsMenu {session} align="end" iconClass="size-3.5" />
+
+        {#if !isArchived}
+          <button
+            type="button"
+            class={cn(
+              "hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors",
+              isPinned && "text-signal",
+            )}
+            title={isPinned ? m.shell_unpin() : m.shell_pin()}
+            aria-label={isPinned ? m.shell_unpin() : m.shell_pin()}
+            onclick={() => void sync.pinSession(session.session_id, !isPinned)}
+          >
+            <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
+          </button>
+        {/if}
+      </div>
+    </div>
+  </div>
 </Tooltip.Provider>

@@ -5,6 +5,7 @@
   import { clampRatio, isTopRowLeaf } from "#lib/workbench/tree.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { PaneNode } from "#lib/workbench/types.ts";
+  import { m } from "#lib/paraglide/messages.js";
   import { cn } from "#lib/utils.ts";
 
   interface Props {
@@ -105,7 +106,7 @@
 
     <button
       type="button"
-      aria-label="Resize pane"
+      aria-label={m.workbench_resize_pane()}
       class={cn(
         "group relative z-10 flex shrink-0 touch-none items-center justify-center border-border bg-transparent p-0 outline-none transition-colors",
         horizontal ? "w-1.5 cursor-col-resize border-x" : "h-1.5 cursor-row-resize border-y",

@@ -122,7 +122,7 @@
     active && "z-[1]",
   )}
   role="group"
-  aria-label="Workbench pane"
+  aria-label={m.workbench_pane()}
   onpointerdown={() => workbench.activatePane(leaf.id)}
 >
   <WorkspaceTabBar
@@ -152,7 +152,7 @@
   <div
     bind:this={content}
     role="group"
-    aria-label="Pane content"
+    aria-label={m.workbench_pane_content()}
     class="relative flex min-h-0 flex-1 flex-col overflow-hidden"
     ondragover={handleDragOver}
     ondragleave={(event) => {

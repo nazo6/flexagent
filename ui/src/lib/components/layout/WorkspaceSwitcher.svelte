@@ -37,6 +37,11 @@
   let open = $state(false);
   let query = $state("");
 
+  // A filter should not silently persist into the next open.
+  $effect(() => {
+    if (!open) query = "";
+  });
+
   const entries = $derived(buildWorkspaceEntries(sync.projects, sync.sessions));
   const currentKey = $derived(workspaceWorkbenchKey(current.nodeId, current.localPath));
   const currentEntry = $derived(entries.find((entry) => entry.key === currentKey) ?? null);

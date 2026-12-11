@@ -22,6 +22,9 @@
   let query = $state("");
   let selected = $state(0);
   let input = $state<HTMLInputElement | null>(null);
+  let list = $state<HTMLDivElement | null>(null);
+  /** Unique ids for the combobox / listbox relationship. */
+  const id = $props.id();
 
   let files = $state<WorkspaceFsMatch[]>([]);
   let searching = $state(false);
@@ -45,6 +48,15 @@
   $effect(() => {
     selected = 0;
     void resultCount;
+  });
+
+  // Keep the highlighted row visible while arrowing through a long list.
+  $effect(() => {
+    const index = selected;
+    const element = list;
+    if (element === null) return;
+    const item = element.querySelector<HTMLElement>(`[data-palette-index="${index}"]`);
+    item?.scrollIntoView?.({ block: "nearest" });
   });
 
   $effect(() => {
@@ -105,6 +117,8 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
+    // An IME composition owns Enter/Escape until it commits or cancels.
+    if (event.isComposing) return;
     switch (event.key) {
       case "Escape":
         event.preventDefault();
@@ -148,6 +162,11 @@
         bind:this={input}
         bind:value={query}
         type="text"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls={`${id}-listbox`}
+        aria-autocomplete="list"
+        aria-activedescendant={resultCount > 0 ? `${id}-item-${selected}` : undefined}
         class="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
         placeholder={mode === "commands"
           ? m.workbench_command_placeholder()
@@ -165,7 +184,13 @@
       {/if}
     </div>
 
-    <div class="app-scroll min-h-0 flex-1 overflow-y-auto p-1">
+    <div
+      bind:this={list}
+      id={`${id}-listbox`}
+      role="listbox"
+      aria-label={mode === "commands" ? m.workbench_command_palette() : m.workbench_quick_open()}
+      class="app-scroll min-h-0 flex-1 overflow-y-auto p-1"
+    >
       {#if mode === "commands"}
         {#if filteredCommands.length === 0}
           <p class="text-muted-foreground p-3 text-center text-[12px]">
@@ -175,6 +200,10 @@
           {#each filteredCommands as command, index (command.id)}
             <button
               type="button"
+              role="option"
+              id={`${id}-item-${index}`}
+              aria-selected={index === selected}
+              data-palette-index={index}
               class={cn(
                 "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[12px]",
                 index === selected ? "bg-accent text-foreground" : "hover:bg-accent/60",
@@ -209,6 +238,10 @@
           {#each files as file, index (file.path)}
             <button
               type="button"
+              role="option"
+              id={`${id}-item-${index}`}
+              aria-selected={index === selected}
+              data-palette-index={index}
               class={cn(
                 "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[12px]",
                 index === selected ? "bg-accent text-foreground" : "hover:bg-accent/60",

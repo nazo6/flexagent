@@ -33,6 +33,11 @@
   let open = $state(false);
   let query = $state("");
 
+  // A filter should not silently persist into the next open.
+  $effect(() => {
+    if (!open) query = "";
+  });
+
   const entries = $derived(buildWorkspaceEntries(sync.projects, sync.sessions));
   const rows = $derived(
     buildProjectRows(sync.projects, entries, projectSessionCounts(sync.projects)),
