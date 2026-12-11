@@ -115,6 +115,8 @@ crate::open_string_enum! {
         WorkspaceGitPull => "workspace_git_pull",
         /// Workspace Git push
         WorkspaceGitPush => "workspace_git_push",
+        /// Workspace file written from the Web UI
+        WorkspaceFileWrite => "workspace_file_write",
         /// Project binding changed
         ProjectLink => "project_link",
         /// Agent managed

@@ -7,7 +7,7 @@
 
   $effect(() => {
     if (defaultNodeId !== null) {
-      void goto(nodeSettingsPath("general", defaultNodeId), { replaceState: true });
+      void goto(nodeSettingsPath("general", defaultNodeId), { replace: true });
     }
   });
 </script>

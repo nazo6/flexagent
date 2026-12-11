@@ -11,6 +11,10 @@
  * Throws when neither path is available or the copy is rejected; callers show
  * a localized failure toast.
  */
+
+import { toast } from "svelte-sonner";
+import { m } from "./paraglide/messages.js";
+
 export async function copyText(text: string): Promise<void> {
   const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
   if (typeof clipboard?.writeText === "function") {
@@ -25,6 +29,20 @@ export async function copyText(text: string): Promise<void> {
 
   if (!copyWithExecCommand(text)) {
     throw new Error("clipboard is unavailable");
+  }
+}
+
+/**
+ * Copies a path and reports the outcome as a toast.
+ *
+ * Shared by the project and workspace rows so both copy actions stay in step.
+ */
+export async function copyPathWithToast(path: string): Promise<void> {
+  try {
+    await copyText(path);
+    toast.success(m.session_working_dir_copied());
+  } catch {
+    toast.error(m.settings_copy_failed());
   }
 }
 

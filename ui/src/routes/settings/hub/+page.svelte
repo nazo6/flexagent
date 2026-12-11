@@ -3,6 +3,6 @@
   import { hubSettingsPath } from "#lib/settings-routes.ts";
 
   $effect(() => {
-    void goto(hubSettingsPath("general"), { replaceState: true });
+    void goto(hubSettingsPath("general"), { replace: true });
   });
 </script>

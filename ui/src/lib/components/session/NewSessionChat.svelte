@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import AgentIcon from "#lib/components/agent/AgentIcon.svelte";
   import BrandIcon from "#lib/components/BrandIcon.svelte";
@@ -41,6 +40,7 @@
     buildPathCandidates,
     pickDefaultCandidate,
     pickDefaultNode,
+    projectRecency,
     type PathCandidate,
   } from "#lib/new-session.ts";
   import {
@@ -52,6 +52,8 @@
     type SessionModePreference,
   } from "#lib/session-prefs.ts";
   import { composerDrafts, NEW_SESSION_SCOPE } from "#lib/stores/composer-drafts.ts";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
+  import type { NewSessionLaunchParams } from "#lib/stores/session-launcher.svelte.ts";
   import { onDocumentHidden } from "#lib/visibility.ts";
   import { prefs } from "#lib/stores/prefs.svelte.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
@@ -76,13 +78,36 @@
   type PathMode = "existing" | "new_worktree";
   type RunTarget = "node" | "provisioner";
 
-  /**
-   * Deep-link parameters, read once when the screen is created.
-   *
-   * The URL is an entry point, not a reactive input: applying it again while
-   * the user edits the form would overwrite their selections.
-   */
+  interface Props {
+    /**
+     * Context supplied by the launcher. Deep links fall back to the URL, which
+     * is read once: applying it again while the user edits the form would
+     * overwrite their selections.
+     */
+    initialParams?: NewSessionLaunchParams | null;
+    /** Called after the session was created and the route moved to it. */
+    onCreated?: () => void;
+  }
+
+  let { initialParams = null, onCreated }: Props = $props();
+
   const initialUrl = untrack(() => {
+    if (initialParams !== null) {
+      return {
+        project: initialParams.project ?? "",
+        node: initialParams.node ?? "",
+        path: initialParams.path ?? "",
+        forkSession: initialParams.forkSession ?? "",
+        forkUpTo:
+          initialParams.forkUpTo !== null &&
+          initialParams.forkUpTo !== undefined &&
+          Number.isSafeInteger(initialParams.forkUpTo) &&
+          initialParams.forkUpTo >= 0
+            ? initialParams.forkUpTo
+            : null,
+        agent: initialParams.agent ?? "",
+      };
+    }
     const params = page.url.searchParams;
     const forkUptoRaw = params.get("fork_upto");
     const forkUpto = forkUptoRaw === null ? Number.NaN : Number(forkUptoRaw);
@@ -248,6 +273,25 @@
   const isProvisionerMode = $derived(runTarget === "provisioner");
   const nodes = $derived(sync.nodes);
   const onlineNodes = $derived(nodes.filter((node) => node.is_online));
+  const hasProjectHistory = $derived(
+    selectedProject !== null &&
+      (selectedProject.bindings.length > 0 ||
+        sync.sessions.some((session) => session.project_id === selectedProject.project_id)),
+  );
+  const projectNodes = $derived.by(() => {
+    const project = selectedProject;
+    if (project === null) return nodes;
+    return nodes.filter((node) => projectRecency(project, node.node_id, sync.sessions) > 0);
+  });
+  const projectNodeIds = $derived(new Set(projectNodes.map((node) => node.node_id)));
+  const pickerProjectNodes = $derived(
+    (hasProjectHistory ? projectNodes : nodes).toSorted(
+      (a, b) => Number(b.is_online) - Number(a.is_online) || a.name.localeCompare(b.name),
+    ),
+  );
+  const pickerOtherNodes = $derived(
+    hasProjectHistory ? nodes.filter((node) => !projectNodeIds.has(node.node_id)) : [],
+  );
   /** Deep-link node, only once it exists in the current node list. */
   const deepLinkNodeId = $derived(
     deepLinkNodeActive &&
@@ -676,6 +720,7 @@
     if (!isProvisionerMode) {
       if (nodes.length === 0) return m.new_session_no_nodes();
       if (onlineNodes.length === 0) return m.new_session_no_online_nodes();
+      if (hasProjectHistory && nodeId === "") return m.new_session_no_online_project_node();
       if (selectedNode !== null && !nodeAvailability.isAvailable) {
         return m.new_session_node_unavailable({
           node: selectedNode.name,
@@ -824,7 +869,8 @@
       composerDrafts.clearScope(draftScope);
       // Replace the consumed new-session screen so Back returns to where the
       // user came from instead of the submitted form.
-      await goto(`/sessions/${response.session_id}`, { replaceState: true });
+      await openSessionById(response.session_id, undefined, { replace: true });
+      onCreated?.();
     } catch (error) {
       // The form state (including the prompt) is intentionally kept so the
       // user can retry without retyping.
@@ -1246,12 +1292,12 @@
               >
                 {m.new_session_node_section()}
               </div>
-              {#if onlineNodes.length === 0}
+              {#if nodes.length === 0}
                 <p class="text-muted-foreground px-2 py-1.5 text-[13px]">
-                  {nodes.length === 0 ? m.new_session_no_nodes() : m.new_session_no_online_nodes()}
+                  {m.new_session_no_nodes()}
                 </p>
               {:else}
-                {#each nodes as node (node.node_id)}
+                {#each pickerProjectNodes as node (node.node_id)}
                   {@const availability = getNodeAvailability(
                     node,
                     sync.wsConnected,
@@ -1272,6 +1318,37 @@
                     </span>
                   </PickerItem>
                 {/each}
+
+                {#if pickerOtherNodes.length > 0}
+                  <div class="border-t p-1 pt-2">
+                    <div
+                      class="text-muted-foreground px-2 py-1 text-[11px] font-medium tracking-wide uppercase"
+                    >
+                      {m.new_session_other_machines()}
+                    </div>
+                    {#each pickerOtherNodes as node (node.node_id)}
+                      {@const availability = getNodeAvailability(
+                        node,
+                        sync.wsConnected,
+                        sync.wsReconnecting,
+                      )}
+                      <PickerItem
+                        selected={!isProvisionerMode && node.node_id === nodeId}
+                        disabled={!availability.isAvailable}
+                        onselect={() => selectNode(node.node_id)}
+                      >
+                        <span class="flex items-center gap-1.5">
+                          <span class="size-1.5 shrink-0 rounded-full {availability.dotColorClass}"
+                          ></span>
+                          <span class="truncate">{node.name}</span>
+                        </span>
+                        <span class="text-muted-foreground block truncate text-[11px]">
+                          {availability.statusText} · {m.new_session_not_registered()}
+                        </span>
+                      </PickerItem>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
 
               <div class="border-t p-1 pt-2">

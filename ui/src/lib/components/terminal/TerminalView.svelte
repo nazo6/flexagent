@@ -19,7 +19,7 @@
     active = true,
     onregister,
   }: {
-    sessionId: string;
+    sessionId: string | null;
     nodeId: string;
     path: string;
     /** Stable tab identity inside the workspace; identifies this shell on the node. */
@@ -300,6 +300,7 @@
 
   <div
     bind:this={container}
+    data-terminal=""
     class={fill
       ? "min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border bg-[#17140f] p-1.5"
       : "h-[50svh] min-h-48 w-full overflow-hidden rounded-lg border border-border bg-[#17140f] p-1.5"}

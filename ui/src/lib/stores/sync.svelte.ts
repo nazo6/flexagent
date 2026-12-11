@@ -272,6 +272,8 @@ export class SyncStore {
   #pendingCommands = new Map<string, PendingCommand>();
   #sessionsRefreshQueued = false;
   #projectsRefreshQueued = false;
+  /** Shared first/refresh round trip so concurrent callers do not race. */
+  #refreshAllInFlight: Promise<void> | null = null;
   /**
    * Read watermark per session. A `SvelteMap` because attention derived from it
    * (see `hasUnseenActivity`) must react when opening or dismissing a session
@@ -534,7 +536,42 @@ export class SyncStore {
   // ------------------------------------------------------------------
 
   async refreshAll(): Promise<void> {
-    await Promise.all([this.refreshSessions(), this.refreshNodes(), this.refreshProjects()]);
+    // Several entry points (sync start, route guards) ask for the first refresh
+    // at once; share one round trip instead of racing three of them.
+    const run =
+      this.#refreshAllInFlight ??
+      (this.#refreshAllInFlight = Promise.all([
+        this.refreshSessions(),
+        this.refreshNodes(),
+        this.refreshProjects(),
+      ]).then(() => undefined));
+    try {
+      await run;
+    } finally {
+      if (this.#refreshAllInFlight === run) this.#refreshAllInFlight = null;
+    }
+  }
+
+  /**
+   * Merges one session aggregate fetched outside the paged list.
+   *
+   * Deep links and persisted chat tabs can point at a session older than the
+   * loaded pages; this keeps the header, sidebar and workspace tab list in
+   * sync without refetching the whole first page.
+   */
+  rememberSession(session: SessionSummary): void {
+    const index = this.sessions.findIndex((entry) => entry.session_id === session.session_id);
+    if (index === -1) {
+      this.sessions = sortSessions([...this.sessions, session]);
+      return;
+    }
+    const existing = this.sessions[index];
+    // A WebSocket projection may already be newer than the fetched aggregate.
+    if (session.last_node_seq < existing.last_node_seq) return;
+    if (session.updated_at < existing.updated_at) return;
+    const next = [...this.sessions];
+    next[index] = session;
+    this.sessions = sortSessions(next);
   }
 
   async refreshSessions(): Promise<void> {
@@ -1446,6 +1483,9 @@ export class SyncStore {
             status: event.payload.data.status,
           });
           sessionsDirty = true;
+          // The sidebar's project badges use ProjectSummary counts (running /
+          // waiting / error), so refresh the project projection as well.
+          projectsDirty = true;
           break;
         case "capabilities_updated":
           sessionsDirty = true;

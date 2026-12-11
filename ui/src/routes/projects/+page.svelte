@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import AddProjectDialog from "#lib/components/projects/AddProjectDialog.svelte";
   import ProjectCard from "#lib/components/projects/ProjectCard.svelte";
   import ProjectScanDialog from "#lib/components/projects/ProjectScanDialog.svelte";
@@ -11,6 +10,7 @@
   import { shortId } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { problems } from "#lib/stores/problems.svelte.ts";
+  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
   import { toast } from "svelte-sonner";
   import { createKeyedResource } from "#lib/stores/resource.svelte.ts";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
@@ -44,12 +44,9 @@
     return sync.nodes.find((node) => node.node_id === nodeId)?.name ?? shortId(nodeId);
   }
 
-  /** Open the new session screen for this project (optionally scoped to a node and path). */
+  /** Open the new session dialog for this project (optionally scoped to a node and path). */
   function openNewSession(projectId: string, bindingNodeId?: string, path?: string) {
-    const params = new URLSearchParams({ project: projectId });
-    if (bindingNodeId) params.set("node", bindingNodeId);
-    if (path) params.set("path", path);
-    void goto(`/?${params.toString()}`);
+    sessionLauncher.launch({ project: projectId, node: bindingNodeId, path });
   }
 </script>
 
@@ -117,10 +114,10 @@
         <ProjectCard
           {project}
           worktreeState={worktrees.entry(project.project_id)}
-          {nodeName}
+          nodes={sync.nodes}
           onRefreshWorktrees={(projectId) => void worktrees.load(projectId)}
-          onCreateWorktree={(projectId) => worktreeDialog.openCreate(projectId)}
-          onPrune={(projectId) => worktreeDialog.openPrune(projectId)}
+          onCreateWorktree={(projectId, nodeId) => worktreeDialog.openCreate(projectId, nodeId)}
+          onPrune={(projectId, nodeId) => worktreeDialog.openPrune(projectId, nodeId)}
           onNewSession={openNewSession}
           onRemoveWorktree={(projectId, worktree) => worktreeDialog.openRemove(projectId, worktree)}
           onUnlinkBinding={(projectId, nodeId, path) => void unlinkBinding(projectId, nodeId, path)}
@@ -134,7 +131,10 @@
   bind:this={worktreeDialog}
   nodes={sync.nodes}
   {nodeName}
-  onChanged={(projectId) => void worktrees.load(projectId)}
+  onChanged={(projectId) => {
+    void worktrees.load(projectId);
+    void sync.refreshProjects();
+  }}
 />
 <AddProjectDialog bind:this={addDialog} />
 <ProjectScanDialog bind:this={scanDialog} nodes={sync.nodes} />

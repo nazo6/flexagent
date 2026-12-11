@@ -58,6 +58,8 @@ pub mod actions {
     pub const WORKSPACE_GIT_PULL: AuditAction = AuditAction::WorkspaceGitPull;
     /// Workspace Git push
     pub const WORKSPACE_GIT_PUSH: AuditAction = AuditAction::WorkspaceGitPush;
+    /// Workspace file written from the Web UI
+    pub const WORKSPACE_FILE_WRITE: AuditAction = AuditAction::WorkspaceFileWrite;
     /// Project binding (manual Link / bulk Scan)
     pub const PROJECT_LINK: AuditAction = AuditAction::ProjectLink;
     /// Agent management (install / update / delete)
