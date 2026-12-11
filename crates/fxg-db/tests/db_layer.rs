@@ -190,6 +190,59 @@ async fn available_modes(db: &Db, session_id: &str) -> Vec<ModeInfo> {
 }
 
 #[tokio::test]
+async fn project_overview_keeps_the_node_for_each_session_only_workspace() {
+    let fixture = Fixture::new(Role::Hub).await;
+    // A binding can be removed while multiple paths of the same node still have
+    // sessions; each workspace must keep its node projection.
+    fixture
+        .db
+        .delete_project_binding(NODE_ID, LOCAL_PATH)
+        .await
+        .expect("unlink binding");
+
+    for (index, local_path) in ["/home/nazo/src/one", "/home/nazo/src/two"]
+        .into_iter()
+        .enumerate()
+    {
+        let session_id = SessionId::from(uuid_v7());
+        let created = SessionEventEnvelope {
+            event_id: uuid_v7().into(),
+            session_id,
+            node_seq: 1,
+            created_at: now_ms(),
+            payload: UnifiedEventPayload::SessionCreated {
+                node_id: NODE_ID.into(),
+                project_id: PROJECT_ID.into(),
+                project_name: "flexagent".to_owned(),
+                local_path: local_path.to_owned(),
+                git_branch: Some(format!("branch-{index}")),
+                is_worktree: false,
+                agent_id: "opencode2".to_owned(),
+                parent_session_id: None,
+                title: "New Session".to_owned(),
+            },
+        };
+        fixture.db.append_events(&[created]).await.expect("append");
+    }
+
+    let overview = fixture
+        .db
+        .project_overview(PROJECT_ID.into())
+        .await
+        .expect("overview")
+        .expect("project exists");
+
+    assert_eq!(overview.workspaces.len(), 2);
+    assert!(
+        overview
+            .workspaces
+            .iter()
+            .all(|workspace| workspace.node.is_some()),
+        "every session-only workspace keeps its node"
+    );
+}
+
+#[tokio::test]
 async fn migrations_create_single_schema_with_fts_and_triggers() {
     let db = Db::open_in_memory(Role::Node).await.expect("migrate");
 

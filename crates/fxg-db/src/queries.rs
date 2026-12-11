@@ -1045,21 +1045,32 @@ pub async fn project_overview(
         return Ok(None);
     };
 
-    let mut count_builder = QueryBuilder::<Sqlite>::new(
-        "SELECT s.node_id, s.local_path, \
-                COUNT(*) AS total, \
-                COALESCE(SUM(CASE WHEN s.status = 'provisioning' THEN 1 ELSE 0 END), 0) AS provisioning, \
-                COALESCE(SUM(CASE WHEN s.status = 'idle' THEN 1 ELSE 0 END), 0) AS idle, \
-                COALESCE(SUM(CASE WHEN s.status = 'running' THEN 1 ELSE 0 END), 0) AS running, \
-                COALESCE(SUM(CASE WHEN s.status = 'waiting_permission' THEN 1 ELSE 0 END), 0) AS waiting_permission, \
-                COALESCE(SUM(CASE WHEN s.status = 'waiting_input' THEN 1 ELSE 0 END), 0) AS waiting_input, \
-                COALESCE(SUM(CASE WHEN s.status = 'stopped' THEN 1 ELSE 0 END), 0) AS stopped, \
-                COALESCE(SUM(CASE WHEN s.status = 'error' AND o.archived_at IS NULL THEN 1 ELSE 0 END), 0) AS error, \
-                COALESCE(SUM(CASE WHEN o.archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived, \
-                COALESCE(MAX(s.updated_at), 0) AS last_activity_at \
-           FROM sessions s \
-           LEFT JOIN session_organization o ON o.session_id = s.session_id \
-          WHERE s.project_id = ",
+    let mut count_builder =
+        QueryBuilder::<Sqlite>::new("SELECT s.node_id, s.local_path, COUNT(*) AS total");
+    // Status columns come from the enum so a renamed variant cannot silently
+    // count zero. Error excludes archived sessions; totals include them.
+    for status in [
+        SessionStatus::Provisioning,
+        SessionStatus::Idle,
+        SessionStatus::Running,
+        SessionStatus::WaitingPermission,
+        SessionStatus::WaitingInput,
+        SessionStatus::Stopped,
+    ] {
+        count_builder.push(", COALESCE(SUM(CASE WHEN s.status = ");
+        count_builder.push_bind(status.as_str());
+        count_builder.push(" THEN 1 ELSE 0 END), 0) AS ");
+        count_builder.push(status.as_str());
+    }
+    count_builder.push(", COALESCE(SUM(CASE WHEN s.status = ");
+    count_builder.push_bind(SessionStatus::Error.as_str());
+    count_builder.push(" AND o.archived_at IS NULL THEN 1 ELSE 0 END), 0) AS error");
+    count_builder.push(
+        ", COALESCE(SUM(CASE WHEN o.archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived, \
+         COALESCE(MAX(s.updated_at), 0) AS last_activity_at \
+         FROM sessions s \
+         LEFT JOIN session_organization o ON o.session_id = s.session_id \
+         WHERE s.project_id = ",
     );
     count_builder.push_bind(project_id.as_str());
     count_builder.push(" AND s.deleted_at IS NULL GROUP BY s.node_id, s.local_path");
@@ -1104,10 +1115,14 @@ pub async fn project_overview(
          WHERE s.project_id = ",
     );
     attention_builder.push_bind(project_id.as_str());
+    attention_builder.push(" AND s.deleted_at IS NULL AND (s.status IN (");
+    attention_builder.push_bind(SessionStatus::WaitingPermission.as_str());
+    attention_builder.push(", ");
+    attention_builder.push_bind(SessionStatus::WaitingInput.as_str());
+    attention_builder.push(") OR (s.status = ");
+    attention_builder.push_bind(SessionStatus::Error.as_str());
     attention_builder.push(
-        " AND s.deleted_at IS NULL \
-          AND (s.status IN ('waiting_permission', 'waiting_input') \
-               OR (s.status = 'error' AND o.archived_at IS NULL)) \
+        " AND o.archived_at IS NULL)) \
           ORDER BY s.updated_at DESC, s.session_id ASC LIMIT 50",
     );
     let attention_sessions = attention_builder
@@ -1118,7 +1133,7 @@ pub async fn project_overview(
         .map(SessionRow::into_summary)
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut node_map: HashMap<String, NodeSummary> = list_nodes(pool)
+    let node_map: HashMap<String, NodeSummary> = list_nodes(pool)
         .await?
         .into_iter()
         .map(|node| (node.node_id.as_str().to_owned(), node))
@@ -1170,7 +1185,9 @@ pub async fn project_overview(
                 .is_some_and(|session| session.is_worktree),
             path_exists: None,
             last_used_at: last_activity_at,
-            node: node_map.remove(row.node_id.as_str()),
+            // Multiple session-only workspaces can share a node; do not consume
+            // the entry, or every one after the first loses its node.
+            node: node_map.get(row.node_id.as_str()).cloned(),
             session_counts: row.to_counts(),
             latest_session,
         });
