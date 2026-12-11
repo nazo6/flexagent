@@ -337,6 +337,24 @@ describe("WorkbenchStore", () => {
     ).toEqual(before);
   });
 
+  it("clears maximize when focus moves to another pane", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openChat("s1");
+    const pane = store.activePane;
+    if (pane === null) throw new Error("missing pane");
+    const other = store.splitPane("horizontal");
+    if (other === null) throw new Error("missing split");
+    store.openChat("s2");
+    expect(store.activePane?.id).toBe(other);
+
+    store.toggleMaximize(pane.id);
+    expect(store.maximizedPaneId).toBe(pane.id);
+
+    expect(store.focusTab(chatTabKey("s2"))).toBe(true);
+    expect(store.maximizedPaneId).toBeNull();
+  });
+
   it("persists maximize, preset and sidebar panel choices", () => {
     const { store, storage } = newStore();
     store.setContext(context());

@@ -272,6 +272,8 @@ export class SyncStore {
   #pendingCommands = new Map<string, PendingCommand>();
   #sessionsRefreshQueued = false;
   #projectsRefreshQueued = false;
+  /** Shared first/refresh round trip so concurrent callers do not race. */
+  #refreshAllInFlight: Promise<void> | null = null;
   /**
    * Read watermark per session. A `SvelteMap` because attention derived from it
    * (see `hasUnseenActivity`) must react when opening or dismissing a session
@@ -534,7 +536,20 @@ export class SyncStore {
   // ------------------------------------------------------------------
 
   async refreshAll(): Promise<void> {
-    await Promise.all([this.refreshSessions(), this.refreshNodes(), this.refreshProjects()]);
+    // Several entry points (sync start, route guards) ask for the first refresh
+    // at once; share one round trip instead of racing three of them.
+    const run =
+      this.#refreshAllInFlight ??
+      (this.#refreshAllInFlight = Promise.all([
+        this.refreshSessions(),
+        this.refreshNodes(),
+        this.refreshProjects(),
+      ]).then(() => undefined));
+    try {
+      await run;
+    } finally {
+      if (this.#refreshAllInFlight === run) this.#refreshAllInFlight = null;
+    }
   }
 
   /**

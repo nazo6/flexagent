@@ -15,6 +15,9 @@
     workspaceRoute,
   } from "#lib/workbench/route.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
+  import { findTab } from "#lib/workbench/tree.ts";
+  import { chatTabKey } from "#lib/workbench/types.ts";
+  import { createFirstRefresh } from "#lib/stores/first-refresh.svelte.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
 
@@ -87,19 +90,8 @@
    * after authentication so an existing workspace is not reported as missing
    * on a cold load.
    */
-  let ready = $state(false);
-  let refreshStarted = false;
-  $effect(() => {
-    if (refreshStarted) return;
-    if (!connection.authenticated) {
-      if (connection.ready) ready = true;
-      return;
-    }
-    refreshStarted = true;
-    void sync.refreshAll().finally(() => {
-      ready = true;
-    });
-  });
+  const firstRefresh = createFirstRefresh();
+  const ready = $derived(firstRefresh.ready);
   const loading = $derived(
     localPath !== null &&
       urlProjectId !== null &&
@@ -227,6 +219,21 @@
     if (!workspaceSessions.some((session) => session.session_id === id)) return;
     appliedSessionParam = id;
     untrack(() => workbench.openChat(id));
+  });
+
+  /**
+   * A closed chat tab leaves `?session=` behind, which made the same link a
+   * no-op. Drop the parameter once its tab is gone so the link opens it again.
+   */
+  $effect(() => {
+    const id = sessionParam;
+    if (id === null || id === "" || appliedSessionParam !== id) return;
+    const root = workbench.root;
+    if (root === null || findTab(root, chatTabKey(id)) !== null) return;
+    const params = new URLSearchParams(page.url.search);
+    params.delete("session");
+    params.delete("seq");
+    untrack(() => replaceWorkspaceUrl(params));
   });
 
   /** Updates the workspace URL without a navigation (no unsaved-buffer prompt). */

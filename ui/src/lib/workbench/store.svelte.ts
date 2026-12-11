@@ -766,6 +766,9 @@ export class WorkbenchStore {
       ...current,
       root: result.root,
       activePaneId: result.activePaneId,
+      // A focused pane outside the maximized one must become visible.
+      maximizedPaneId:
+        current.maximizedPaneId === result.activePaneId ? current.maximizedPaneId : null,
     }));
     return true;
   }

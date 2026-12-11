@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import AppSidebar from "./AppSidebar.svelte";
   import CompactTopBar from "./CompactTopBar.svelte";
   import MobileDrawer from "./MobileDrawer.svelte";
@@ -35,7 +35,7 @@
   // Leaving a workspace-bearing route drops the workbench context so file
   // links on other screens do not target a hidden workbench.
   $effect(() => {
-    if (!isSelfChromeRoute) workbench.setContext(null);
+    if (!isSelfChromeRoute) untrack(() => workbench.setContext(null));
   });
 
   // The drawer is only meaningful in the overlay shell. Drop the flag when the

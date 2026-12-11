@@ -3,7 +3,8 @@
   import ProjectHome from "#lib/components/projects/ProjectHome.svelte";
   import { Button } from "#lib/components/ui/button/index.ts";
   import { m } from "#lib/paraglide/messages.js";
-  import { connection, sync } from "#lib/stores/app.svelte.ts";
+  import { sync } from "#lib/stores/app.svelte.ts";
+  import { createFirstRefresh } from "#lib/stores/first-refresh.svelte.ts";
   import { decodeProjectId } from "#lib/workbench/route.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -19,19 +20,8 @@
    * A cold deep link can arrive before the first project refresh finishes.
    * Refresh once after authentication before treating the project as missing.
    */
-  let ready = $state(false);
-  let refreshStarted = false;
-  $effect(() => {
-    if (refreshStarted) return;
-    if (!connection.authenticated) {
-      if (connection.ready) ready = true;
-      return;
-    }
-    refreshStarted = true;
-    void sync.refreshAll().finally(() => {
-      ready = true;
-    });
-  });
+  const firstRefresh = createFirstRefresh();
+  const ready = $derived(firstRefresh.ready);
 
   const loading = $derived(projectId !== null && !ready && sync.projects.length === 0);
   const notFound = $derived(projectId === null || (ready && !loading && project === null));
