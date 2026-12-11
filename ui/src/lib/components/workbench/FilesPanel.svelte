@@ -125,6 +125,7 @@
   let statusError = $state<string | null>(null);
   let refreshToken = $state(0);
   let generation = 0;
+  let statusGeneration = 0;
 
   const statusByPath = $derived(
     new Map<string, WorkspaceGitFileStatus>(
@@ -220,18 +221,20 @@
     }
   }
 
-  async function loadStatus(token: number): Promise<void> {
+  async function loadStatus(treeToken: number): Promise<void> {
     const current = ctx;
     if (current === null) return;
+    // Status loads can overlap (file save while reloading); keep the newest.
+    const token = ++statusGeneration;
     try {
       const result = await sync.connection.client.workspaceGitStatus(
         current.nodeId,
         current.localPath,
       );
-      if (token !== generation) return;
+      if (token !== statusGeneration || treeToken !== generation) return;
       status = result;
     } catch (cause) {
-      if (token !== generation) return;
+      if (token !== statusGeneration || treeToken !== generation) return;
       statusError = errorMessage(cause);
     }
   }

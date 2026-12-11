@@ -189,7 +189,7 @@
 <!-- Worktree removal confirmation -->
 <AlertDialog.Root
   open={removeTarget !== null}
-  onOpenChange={(open) => !open && (removeTarget = null)}
+  onOpenChange={(open) => !open && !removeBusy && (removeTarget = null)}
 >
   <AlertDialog.Content>
     <AlertDialog.Header>
@@ -224,7 +224,7 @@
 <!-- Worktree cleanup (prune) confirmation -->
 <AlertDialog.Root
   open={pruneProjectId !== null}
-  onOpenChange={(open) => !open && (pruneProjectId = null)}
+  onOpenChange={(open) => !open && !pruneBusy && (pruneProjectId = null)}
 >
   <AlertDialog.Content>
     <AlertDialog.Header>
