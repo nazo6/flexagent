@@ -74,6 +74,17 @@ export interface OpenDiffOptions extends OpenTabOptions {
   sessionId?: string | null;
 }
 
+/**
+ * Live editor buffer kept outside the tab so moving a tab between panes (which
+ * remounts its view) does not discard unsaved text. Only in-memory: a draft is
+ * never written to storage and disappears with the tab or the page.
+ */
+export interface FileDraft {
+  text: string;
+  baselineText: string;
+  baselineHash: string | null;
+}
+
 const STORAGE_KEY = "fxg:workbench";
 const STORAGE_VERSION = 1;
 /** Keep the most recently used workspaces; each one carries a whole tree. */
@@ -484,6 +495,8 @@ export class WorkbenchStore {
   fileChangeVersion = $state(0);
 
   private storage: WorkbenchStorage | null;
+  /** Unsaved editor buffers, keyed by workspace then tab key. Never persisted. */
+  private drafts = $state<Record<string, Record<string, FileDraft>>>({});
 
   constructor(storage: WorkbenchStorage | null = defaultStorage()) {
     this.storage = storage;
@@ -568,6 +581,33 @@ export class WorkbenchStore {
     }
   }
 
+  /** The unsaved buffer for a tab in the current workspace, if any. */
+  getDraft(tabKey: string): FileDraft | null {
+    const key = this.currentKey;
+    return key === null ? null : (this.drafts[key]?.[tabKey] ?? null);
+  }
+
+  /** Mirrors an editor buffer so a remount (pane move, preset) can restore it. */
+  setDraft(tabKey: string, draft: FileDraft): void {
+    const key = this.currentKey;
+    if (key === null) return;
+    (this.drafts[key] ??= {})[tabKey] = draft;
+  }
+
+  /** Drops the buffer after it is saved, discarded, or the tab is closed. */
+  clearDraft(tabKey: string): void {
+    const key = this.currentKey;
+    if (key === null) return;
+    const drafts = this.drafts[key];
+    if (drafts !== undefined) delete drafts[tabKey];
+  }
+
+  /** Whether the tab holds text that differs from what was last read. */
+  private isDirtyDraft(tabKey: string): boolean {
+    const draft = this.getDraft(tabKey);
+    return draft !== null && draft.text !== draft.baselineText;
+  }
+
   openChat(sessionId: string, options: OpenTabOptions = {}): void {
     this.openTab({ kind: "chat", key: chatTabKey(sessionId), sessionId }, options);
   }
@@ -618,6 +658,7 @@ export class WorkbenchStore {
   closeTab(paneId: string, key: string): void {
     const workspace = this.workspace;
     if (workspace === null) return;
+    this.clearDraft(key);
     const root = removeTab(workspace.root, paneId, key);
     const activePaneId = findLeaf(root, workspace.activePaneId)?.id ?? firstLeaf(root).id;
     const maximizedPaneId =
@@ -854,7 +895,15 @@ export class WorkbenchStore {
     }
     if (!changed) return;
     this.workspaces = next;
+    this.pruneDrafts();
     this.persist();
+  }
+
+  /** Forgets buffers whose workspace layout was pruned. */
+  private pruneDrafts(): void {
+    for (const key of Object.keys(this.drafts)) {
+      if (this.workspaces[key] === undefined) delete this.drafts[key];
+    }
   }
 
   private openTab(tab: WorkbenchTab, options: OpenTabOptions): void {
@@ -879,7 +928,9 @@ export class WorkbenchStore {
       findLeaf(workspace.root, options.paneId ?? "") ??
       findLeaf(workspace.root, workspace.activePaneId) ??
       firstLeaf(workspace.root);
-    const root = addTab(workspace.root, target.id, tab);
+    const root = addTab(workspace.root, target.id, tab, {
+      keepPreview: (key) => this.isDirtyDraft(key),
+    });
     this.update((current) => ({
       ...current,
       root,
@@ -895,6 +946,7 @@ export class WorkbenchStore {
     if (current === undefined) return;
     const next = { ...change(current), updatedAt: Date.now() };
     this.workspaces = pruneToLimit({ ...this.workspaces, [key]: next }, key);
+    this.pruneDrafts();
     this.persist();
   }
 

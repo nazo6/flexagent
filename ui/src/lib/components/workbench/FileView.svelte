@@ -71,22 +71,48 @@
   let statusGeneration = 0;
 
   /** Editing state. `baseline` mirrors the bytes last read from the node. */
-  let editing = $state(false);
-  let draft = $state("");
-  let baselineText = $state("");
-  let baselineHash = $state<string | null>(null);
+  const restored = initialDraft();
+  let editing = $state(restored !== null);
+  let draft = $state(restored?.text ?? "");
+  let baselineText = $state(restored?.baselineText ?? "");
+  let baselineHash = $state<string | null>(restored?.baselineHash ?? null);
   let saving = $state(false);
   let saveError = $state<string | null>(null);
   let conflict = $state(false);
   /** Bumped when the buffer must be replaced (discard / reload). */
   let resetVersion = $state(0);
+  /**
+   * A remount (pane move, preset) reuses the stored buffer instead of the text
+   * just read, until the first load reconciles it with the disk revision.
+   */
+  let resumingDraft = restored !== null;
+  const resumedBaselineHash = restored?.baselineHash ?? null;
+  /** Whether this view completed its first load (later loads are refreshes). */
+  let loadedOnce = false;
+
+  /** The stored buffer for this tab at mount time (a remount restores it). */
+  function initialDraft() {
+    return workbench.getDraft(tab.key);
+  }
 
   const isText = $derived(view?.content.kind === "text");
-  const dirty = $derived(isText && draft !== baselineText);
+  // A restored draft has a baseline hash before the view loads, so dirty does
+  // not depend on `view` being ready.
+  const dirty = $derived(baselineHash !== null && draft !== baselineText);
 
   let editorRef = $state<MonacoEditor | null>(null);
 
   const selectedDiff = $derived(diff?.files.at(0) ?? null);
+
+  // Keep the stored buffer in step with the editor so moving the tab to another
+  // pane (which remounts this component) can restore it.
+  $effect(() => {
+    if (editing) {
+      workbench.setDraft(tab.key, { text: draft, baselineText, baselineHash });
+    } else {
+      workbench.clearDraft(tab.key);
+    }
+  });
 
   $effect(() => {
     const currentPath = path;
@@ -147,6 +173,9 @@
   }
 
   async function loadView(filePath: string): Promise<void> {
+    // A manual refresh must never replace a dirty buffer; the first load still
+    // runs so a restored draft can reconcile its baseline.
+    if (loadedOnce && editing && draft !== baselineText) return;
     const token = ++viewGeneration;
     viewLoading = true;
     viewError = null;
@@ -154,6 +183,7 @@
       const result = await sync.connection.client.workspaceFsFile(ctx.nodeId, filePath);
       if (token !== viewGeneration) return;
       applyView(result);
+      loadedOnce = true;
     } catch (cause) {
       if (token !== viewGeneration) return;
       view = null;
@@ -165,12 +195,21 @@
 
   function applyView(result: WorkspaceFileView): void {
     view = result;
-    if (result.content.kind === "text") {
-      baselineText = result.content.text;
-      baselineHash = result.content.content_hash;
-      draft = result.content.text;
-      resetVersion += 1;
+    if (result.content.kind !== "text") return;
+    const nextBaseline = result.content.text;
+    const nextHash = result.content.content_hash;
+    if (editing && resumingDraft) {
+      // Keep the restored draft visible; adopt the disk revision as baseline.
+      resumingDraft = false;
+      baselineText = nextBaseline;
+      baselineHash = nextHash;
+      conflict = nextHash !== resumedBaselineHash;
+      return;
     }
+    baselineText = nextBaseline;
+    baselineHash = nextHash;
+    draft = nextBaseline;
+    resetVersion += 1;
   }
 
   async function loadDiff(
@@ -238,16 +277,19 @@
 
   async function save(): Promise<void> {
     if (!isText || baselineHash === null || saving || !dirty) return;
+    // Send a snapshot: text typed while the request is in flight stays dirty
+    // instead of being reverted to the saved revision.
+    const snapshot = draft;
     saving = true;
     saveError = null;
     try {
       const result = await sync.connection.client.workspaceFsWrite(ctx.nodeId, {
         path,
-        text: draft,
+        text: snapshot,
         expected_content_hash: baselineHash,
       });
       baselineHash = result.content_hash;
-      baselineText = draft;
+      baselineText = snapshot;
       conflict = false;
       const current = view;
       if (current !== null && current.content.kind === "text") {
@@ -255,7 +297,7 @@
           ...current,
           size: result.size,
           modified_at: result.modified_at,
-          content: { ...current.content, text: draft, content_hash: result.content_hash },
+          content: { ...current.content, text: snapshot, content_hash: result.content_hash },
         };
       }
       workbench.notifyFileChanged();
@@ -295,15 +337,16 @@
         saveError = m.dock_file_binary();
         return;
       }
-      // Adopt the on-disk revision as the baseline, then write the draft.
+      // Adopt the on-disk revision as the baseline, then write the current draft.
+      const snapshot = draft;
       baselineHash = latest.content.content_hash;
       const result = await sync.connection.client.workspaceFsWrite(ctx.nodeId, {
         path,
-        text: draft,
+        text: snapshot,
         expected_content_hash: baselineHash,
       });
       baselineHash = result.content_hash;
-      baselineText = draft;
+      baselineText = snapshot;
       conflict = false;
       const current = view;
       if (current !== null && current.content.kind === "text") {
@@ -311,7 +354,7 @@
           ...current,
           size: result.size,
           modified_at: result.modified_at,
-          content: { ...current.content, text: draft, content_hash: result.content_hash },
+          content: { ...current.content, text: snapshot, content_hash: result.content_hash },
         };
       }
       workbench.notifyFileChanged();
@@ -502,6 +545,7 @@
       bind:this={editorRef}
       {path}
       text={baselineText}
+      initialValue={editing ? draft : baselineText}
       {resetVersion}
       onchange={(text) => (draft = text)}
       onsave={() => void save()}

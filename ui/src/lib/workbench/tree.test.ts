@@ -99,6 +99,22 @@ describe("workbench tree", () => {
     ]);
   });
 
+  it("pins a preview with unsaved text instead of replacing it", () => {
+    const root = addTab(
+      addTab(createLeaf("pane-1"), "pane-1", file("/repo/a.ts", true)),
+      "pane-1",
+      file("/repo/b.ts", true),
+      { keepPreview: (key) => key === fileTabKey("/repo/a.ts") },
+    );
+    if (root.type !== "leaf") throw new Error("expected leaf");
+    expect(root.tabs.map((tab) => tab.kind === "file" && tab.path)).toEqual([
+      "/repo/a.ts",
+      "/repo/b.ts",
+    ]);
+    expect(root.tabs[0]).toMatchObject({ preview: false });
+    expect(root.tabs[1]).toMatchObject({ preview: true });
+  });
+
   it("focuses an existing tab across panes", () => {
     const root = addTab(createLeaf("pane-1"), "pane-1", chat("s1"));
     const split = splitLeaf(root, "pane-1", "horizontal", "pane-2").root;

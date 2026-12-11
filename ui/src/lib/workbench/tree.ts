@@ -142,8 +142,22 @@ function mapLeaf(node: PaneNode, paneId: string, change: (leaf: PaneLeaf) => Pan
   return { ...node, first, second };
 }
 
+export interface AddTabOptions {
+  /**
+   * Pins the pane's current preview tab instead of replacing it when this
+   * returns `true` for its key. The store uses it to keep a preview tab that
+   * holds an unsaved edit, so opening another file cannot discard the draft.
+   */
+  keepPreview?: (key: string) => boolean;
+}
+
 /** Adds a tab to a leaf, or updates the existing tab with the same key. */
-export function addTab(root: PaneNode, paneId: string, tab: WorkbenchTab): PaneNode {
+export function addTab(
+  root: PaneNode,
+  paneId: string,
+  tab: WorkbenchTab,
+  options: AddTabOptions = {},
+): PaneNode {
   return mapLeaf(root, paneId, (leaf) => {
     const existing = leaf.tabs.findIndex((candidate) => candidate.key === tab.key);
     if (existing !== -1) {
@@ -153,17 +167,29 @@ export function addTab(root: PaneNode, paneId: string, tab: WorkbenchTab): PaneN
       return { ...leaf, tabs, activeKey: tab.key };
     }
 
-    const previewIndex =
+    let tabs = leaf.tabs;
+    let previewIndex =
       isPreviewable(tab) && tab.preview
         ? leaf.tabs.findIndex((candidate) => isPreviewable(candidate) && candidate.preview)
         : -1;
     if (previewIndex !== -1) {
-      const tabs = leaf.tabs.map((candidate, index) => (index === previewIndex ? tab : candidate));
-      return { ...leaf, tabs, activeKey: tab.key };
+      const current = leaf.tabs[previewIndex];
+      if (current !== undefined && options.keepPreview?.(current.key) === true) {
+        tabs = leaf.tabs.map((candidate, index) =>
+          index === previewIndex && isPreviewable(candidate)
+            ? { ...candidate, preview: false }
+            : candidate,
+        );
+        previewIndex = -1;
+      }
+    }
+    if (previewIndex !== -1) {
+      const replaced = tabs.map((candidate, index) => (index === previewIndex ? tab : candidate));
+      return { ...leaf, tabs: replaced, activeKey: tab.key };
     }
 
-    const tabs = withoutWelcome([...leaf.tabs, tab]);
-    return { ...leaf, tabs, activeKey: tab.key };
+    const added = withoutWelcome([...tabs, tab]);
+    return { ...leaf, tabs: added, activeKey: tab.key };
   });
 }
 

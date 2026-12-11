@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { languageForPath } from "#lib/code-languages.ts";
   import { prefersDarkMode } from "#lib/highlight.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -8,6 +9,8 @@
     path: string;
     /** Last text loaded from the server (not the live draft). */
     text: string;
+    /** Text the model starts from when it is created (defaults to `text`). */
+    initialValue?: string;
     readOnly?: boolean;
     /** Bumping this discards the buffer and restores `text`. */
     resetVersion?: number;
@@ -15,7 +18,15 @@
     onsave?: () => void;
   }
 
-  let { path, text, readOnly = false, resetVersion = 0, onchange, onsave }: Props = $props();
+  let {
+    path,
+    text,
+    initialValue,
+    readOnly = false,
+    resetVersion = 0,
+    onchange,
+    onsave,
+  }: Props = $props();
 
   let container = $state<HTMLDivElement | null>(null);
   let loading = $state(true);
@@ -28,9 +39,11 @@
 
   $effect(() => {
     const element = container;
-    // Read the props before awaiting so a path change recreates the editor.
+    // Read the content props untracked so a baseline or draft update never
+    // recreates the editor (and loses the live buffer). Only the path and the
+    // read-only flag decide whether the editor is rebuilt.
     const filePath = path;
-    const initialText = text;
+    const initialText = untrack(() => initialValue ?? text);
     const isReadOnly = readOnly;
     if (element === null) return;
     disposed = false;
@@ -85,12 +98,13 @@
     };
   });
 
-  // Reloading from disk replaces the buffer; typing never writes back into
-  // `text`, so this cannot fight the user's edits.
+  // Replacing the buffer happens only on an explicit reset (`resetVersion`),
+  // never because the baseline moved (save, external refresh). Typing writes
+  // back through `onchange`, so this cannot fight the user's edits.
   $effect(() => {
-    const next = text;
     const version = resetVersion;
     void version;
+    const next = untrack(() => text);
     const current = model;
     if (current === null) return;
     if (current.getValue() === next) return;

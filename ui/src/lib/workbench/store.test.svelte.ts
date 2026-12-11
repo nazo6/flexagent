@@ -122,6 +122,42 @@ describe("WorkbenchStore", () => {
     ]);
   });
 
+  it("keeps a dirty preview open instead of replacing it", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openFile("/repo/a.ts");
+    store.setDraft(fileTabKey("/repo/a.ts"), {
+      text: "changed",
+      baselineText: "original",
+      baselineHash: "hash-a",
+    });
+
+    store.openFile("/repo/b.ts");
+
+    expect(store.activePane?.tabs.map((tab) => tab.kind === "file" && tab.path)).toEqual([
+      "/repo/a.ts",
+      "/repo/b.ts",
+    ]);
+    expect(store.getDraft(fileTabKey("/repo/a.ts"))?.text).toBe("changed");
+  });
+
+  it("scopes drafts to the workspace and drops them on close", () => {
+    const { store } = newStore();
+    store.setContext(context("node-1", "/repo"));
+    store.openFile("/repo/a.ts");
+    const key = fileTabKey("/repo/a.ts");
+    store.setDraft(key, { text: "draft", baselineText: "", baselineHash: "h" });
+
+    store.setContext(context("node-1", "/other"));
+    expect(store.getDraft(key)).toBeNull();
+
+    store.setContext(context("node-1", "/repo"));
+    expect(store.getDraft(key)?.text).toBe("draft");
+
+    store.closeTab("pane-1", key);
+    expect(store.getDraft(key)).toBeNull();
+  });
+
   it("reopens the same file without adding a tab", () => {
     const { store } = newStore();
     store.setContext(context());
