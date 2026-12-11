@@ -212,6 +212,13 @@ function buildData(
       a.nodeId.localeCompare(b.nodeId),
   );
 
+  const latestByWorkstream = new Map<string, number>();
+  for (const workstream of workstreams.values()) {
+    latestByWorkstream.set(
+      workstream.key,
+      workstream.entries.reduce((latest, entry) => Math.max(latest, entry.latestUpdatedAt), 0),
+    );
+  }
   const sortedWorkstreams = [...workstreams.values()]
     .map((workstream) => ({
       ...workstream,
@@ -224,8 +231,7 @@ function buildData(
     }))
     .toSorted(
       (a, b) =>
-        Math.max(...b.entries.map((entry) => entry.latestUpdatedAt)) -
-          Math.max(...a.entries.map((entry) => entry.latestUpdatedAt)) ||
+        (latestByWorkstream.get(b.key) ?? 0) - (latestByWorkstream.get(a.key) ?? 0) ||
         a.label.localeCompare(b.label),
     );
 

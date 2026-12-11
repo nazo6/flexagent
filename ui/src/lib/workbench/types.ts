@@ -6,6 +6,8 @@
  * tree operations can be unit tested as pure functions.
  */
 
+import { paneView, sidebarPanels } from "./registry.ts";
+
 /** File preview mode inside a file tab. */
 export type FileMode = "view" | "diff";
 
@@ -77,9 +79,7 @@ export function isWorkbenchPreset(value: unknown): value is WorkbenchPreset {
 }
 
 export function isWorkbenchSidebarPanelId(value: unknown): value is WorkbenchSidebarPanelId {
-  return (
-    value === "workspaces" || value === "files" || value === "changes" || value === "code-search"
-  );
+  return typeof value === "string" && sidebarPanels("left").some((panel) => panel.id === value);
 }
 
 /** A leaf pane with its tab strip. */
@@ -155,5 +155,6 @@ export function tabKey(tab: WorkbenchTab): string {
 
 /** Whether a tab can be a temporary preview tab. */
 export function isPreviewable(tab: WorkbenchTab): tab is FileTab | DiffTab {
-  return tab.kind === "file" || tab.kind === "diff";
+  if (tab.kind !== "file" && tab.kind !== "diff") return false;
+  return paneView(tab.kind).previewable;
 }

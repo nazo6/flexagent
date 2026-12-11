@@ -17,7 +17,7 @@
   /**
    * Routes that fill the viewport and scroll inside themselves. `<main>` never
    * scrolls on these routes, so reserving a scrollbar gutter for it would only
-   * leave dead space on the right.
+   * leave dead space on the right. Entries must match `page.route.id` exactly.
    */
   const SELF_SCROLLING_ROUTES = new Set([
     "/",

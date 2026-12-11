@@ -3,7 +3,7 @@
   import { Badge } from "#lib/components/ui/badge/index.ts";
   import { Button } from "#lib/components/ui/button/index.ts";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.ts";
-  import { copyText } from "#lib/clipboard.ts";
+  import { copyPathWithToast } from "#lib/clipboard.ts";
   import { formatRelativeTimeCompact } from "#lib/format.ts";
   import type { NodeSummary, ProjectSummary, WorktreeInfo } from "#lib/generated/bindings.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
@@ -17,7 +17,6 @@
     type ProjectWorkspaceRow,
   } from "#lib/workbench/workspaces.ts";
   import { cn } from "#lib/utils.ts";
-  import { toast } from "svelte-sonner";
   import AlertTriangleIcon from "@lucide/svelte/icons/alert-triangle";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import EraserIcon from "@lucide/svelte/icons/eraser";
@@ -107,15 +106,6 @@
 
   function removeWorktree(row: ProjectWorkspaceRow): void {
     if (row.worktree !== null) onRemoveWorktree(project.project_id, row.worktree);
-  }
-
-  async function copyPath(path: string): Promise<void> {
-    try {
-      await copyText(path);
-      toast.success(m.session_working_dir_copied());
-    } catch {
-      toast.error(m.settings_copy_failed());
-    }
   }
 </script>
 
@@ -346,7 +336,7 @@
                       <PlayIcon />
                       {m.projects_new_session_here()}
                     </DropdownMenu.Item>
-                    <DropdownMenu.Item onSelect={() => void copyPath(row.localPath)}>
+                    <DropdownMenu.Item onSelect={() => void copyPathWithToast(row.localPath)}>
                       <CopyIcon />
                       {m.settings_copy()}
                     </DropdownMenu.Item>

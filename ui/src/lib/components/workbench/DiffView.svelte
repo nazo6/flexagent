@@ -4,7 +4,7 @@
   import { errorMessage } from "#lib/api/error-messages.ts";
   import { joinPath } from "#lib/dock/paths.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { buildTimelineItems } from "#lib/sync/reducer.ts";
+  import { timelineItemsFor } from "#lib/sync/timeline-items.ts";
   import type {
     FileDiff,
     WorkspaceDiffResponse,
@@ -23,23 +23,7 @@
 
   let { ctx, tab }: Props = $props();
 
-  const timeline = $derived(tab.sessionId === null ? null : sync.timelineFor(tab.sessionId));
-  const items = $derived.by(() => {
-    if (tab.sessionId === null || timeline === null) return [];
-    return buildTimelineItems({
-      sessionId: tab.sessionId,
-      events: timeline.events,
-      messageDeltas: timeline.messageDeltas,
-      thoughtDeltas: timeline.thoughtDeltas,
-      subagentByMessage: timeline.subagentByMessage,
-      subagentByThought: timeline.subagentByThought,
-      toolProgress: timeline.toolProgress,
-      terminalDeltas: timeline.terminalDeltas,
-      thoughtTimes: timeline.thoughtTimes,
-      streamKeys: timeline.streamKeys,
-      pendingPrompts: sync.pendingPrompts,
-    });
-  });
+  const items = $derived.by(() => (tab.sessionId === null ? [] : timelineItemsFor(tab.sessionId)));
 
   $effect(() => {
     const id = tab.sessionId;

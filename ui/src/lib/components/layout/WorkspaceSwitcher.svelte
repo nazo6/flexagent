@@ -1,7 +1,7 @@
 <script lang="ts">
   import * as Popover from "#lib/components/ui/popover/index.ts";
   import NodeStatusBadge from "#lib/components/NodeStatusBadge.svelte";
-  import { copyText } from "#lib/clipboard.ts";
+  import { copyPathWithToast } from "#lib/clipboard.ts";
   import { formatRelativeTimeCompact } from "#lib/format.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -16,7 +16,6 @@
     resolveCurrentProjectId,
     workspaceLabel,
   } from "#lib/workbench/workspaces.ts";
-  import { toast } from "svelte-sonner";
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import CopyIcon from "@lucide/svelte/icons/copy";
@@ -89,15 +88,6 @@
         ? { node: current.nodeId, path: current.localPath }
         : { project: currentProjectId, node: current.nodeId, path: current.localPath },
     );
-  }
-
-  async function copyPath(): Promise<void> {
-    try {
-      await copyText(current.localPath);
-      toast.success(m.session_working_dir_copied());
-    } catch {
-      toast.error(m.settings_copy_failed());
-    }
   }
 </script>
 
@@ -263,7 +253,7 @@
         type="button"
         class="text-muted-foreground hover:text-foreground flex min-w-0 items-center gap-1 text-left font-mono text-[11px] transition-colors"
         title={m.session_working_dir_copy_title({ path: current.localPath })}
-        onclick={() => void copyPath()}
+        onclick={() => void copyPathWithToast(current.localPath)}
       >
         <span class="truncate">{current.localPath}</span>
         <CopyIcon class="size-3 shrink-0" />

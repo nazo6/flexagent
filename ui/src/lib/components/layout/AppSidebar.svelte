@@ -49,7 +49,7 @@
     resolveCurrentProjectId(current, routeProjectId, entries, sync.sessions),
   );
 
-  const SIDEBAR_PANELS: {
+  const PANEL_BUTTONS: {
     id: WorkbenchSidebarPanelId;
     label: () => string;
     icon: typeof MessageSquareIcon;
@@ -66,27 +66,27 @@
 
   let panelTabs: HTMLDivElement | null = $state(null);
   const activePanelLabel = $derived(
-    SIDEBAR_PANELS.find((panel) => panel.id === sidebarPanel)?.label() ?? "",
+    PANEL_BUTTONS.find((panel) => panel.id === sidebarPanel)?.label() ?? "",
   );
 
   /** Activates a panel and moves focus with it (ARIA tabs pattern). */
   function selectPanel(index: number): void {
-    const panel = SIDEBAR_PANELS[index];
+    const panel = PANEL_BUTTONS[index];
     if (panel === undefined) return;
     workbench.setSidebarPanel(panel.id);
     panelTabs?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
   }
 
   function handlePanelKeydown(event: KeyboardEvent): void {
-    const activeIndex = SIDEBAR_PANELS.findIndex((panel) => panel.id === sidebarPanel);
+    const activeIndex = PANEL_BUTTONS.findIndex((panel) => panel.id === sidebarPanel);
     switch (event.key) {
       case "ArrowRight":
         event.preventDefault();
-        selectPanel((activeIndex + 1) % SIDEBAR_PANELS.length);
+        selectPanel((activeIndex + 1) % PANEL_BUTTONS.length);
         break;
       case "ArrowLeft":
         event.preventDefault();
-        selectPanel((activeIndex - 1 + SIDEBAR_PANELS.length) % SIDEBAR_PANELS.length);
+        selectPanel((activeIndex - 1 + PANEL_BUTTONS.length) % PANEL_BUTTONS.length);
         break;
       case "Home":
         event.preventDefault();
@@ -94,7 +94,7 @@
         break;
       case "End":
         event.preventDefault();
-        selectPanel(SIDEBAR_PANELS.length - 1);
+        selectPanel(PANEL_BUTTONS.length - 1);
         break;
     }
   }
@@ -163,7 +163,7 @@
         tabindex="-1"
         onkeydown={handlePanelKeydown}
       >
-        {#each SIDEBAR_PANELS as panel (panel.id)}
+        {#each PANEL_BUTTONS as panel (panel.id)}
           {@const Icon = panel.icon}
           <button
             type="button"

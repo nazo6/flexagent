@@ -102,11 +102,8 @@ Phase 0（ACP v1 端末のライフサイクル・単体停止・スナップシ
 
 出典: [`docs/proposals/2026-12-04-project-rooted-navigation.md`](./proposals/2026-12-04-project-rooted-navigation.md)
 
-Phase 1（Project ルートの URL、Project Home の骨格、project-first サイドバー）と
-Phase 2（overview API、`ProjectSummary` の集計、Project Home / サイドバーバッジの API 化）は
-実装済み。残タスクは次のとおり。
+Phase 1（Project ルートの URL、Project Home の骨格、project-first サイドバー）、
+Phase 2（overview API、`ProjectSummary` の集計、Project Home / サイドバーバッジの API 化）、
+Phase 3（Workstream グルーピングの共有とレプリカ切替）は実装済み。残タスクは次のとおり。
 
-- [ ] Workstream グルーピングを純関数として共有し、サイドバーと Project Home で
-      同じ `(project_id, branch)` グループを使う
-- [ ] ワークベンチヘッダーに同一 Project のレプリカ切替を追加する
 - [ ] HEAD SHA / ahead-behind をノードから lazy に取得して Workstream 行に表示する

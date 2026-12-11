@@ -3,7 +3,7 @@
   import type { SessionSummary } from "#lib/generated/bindings.ts";
   import type { DockLauncherId } from "#lib/dock/registry.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { buildTimelineItems } from "#lib/sync/reducer.ts";
+  import { timelineItemsFor } from "#lib/sync/timeline-items.ts";
 
   interface Props {
     sessionId: string;
@@ -47,21 +47,7 @@
   );
 
   const timeline = $derived(sync.timelineFor(sessionId));
-  const items = $derived(
-    buildTimelineItems({
-      sessionId,
-      events: timeline.events,
-      messageDeltas: timeline.messageDeltas,
-      thoughtDeltas: timeline.thoughtDeltas,
-      subagentByMessage: timeline.subagentByMessage,
-      subagentByThought: timeline.subagentByThought,
-      toolProgress: timeline.toolProgress,
-      terminalDeltas: timeline.terminalDeltas,
-      thoughtTimes: timeline.thoughtTimes,
-      streamKeys: timeline.streamKeys,
-      pendingPrompts: sync.pendingPrompts,
-    }),
-  );
+  const items = $derived.by(() => timelineItemsFor(sessionId));
 
   $effect(() => {
     const id = sessionId;

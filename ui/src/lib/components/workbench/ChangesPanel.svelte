@@ -4,7 +4,7 @@
   import { ApiError } from "#lib/api/errors.ts";
   import { joinPath } from "#lib/dock/paths.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { buildTimelineItems } from "#lib/sync/reducer.ts";
+  import { timelineItemsFor } from "#lib/sync/timeline-items.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type {
     FileDiff,
@@ -33,23 +33,7 @@
 
   const ctx = $derived(workbench.context);
   const sessionId = $derived(workbench.chatSessionId);
-  const timeline = $derived(sessionId === null ? null : sync.timelineFor(sessionId));
-  const items = $derived.by(() => {
-    if (sessionId === null || timeline === null) return [];
-    return buildTimelineItems({
-      sessionId,
-      events: timeline.events,
-      messageDeltas: timeline.messageDeltas,
-      thoughtDeltas: timeline.thoughtDeltas,
-      subagentByMessage: timeline.subagentByMessage,
-      subagentByThought: timeline.subagentByThought,
-      toolProgress: timeline.toolProgress,
-      terminalDeltas: timeline.terminalDeltas,
-      thoughtTimes: timeline.thoughtTimes,
-      streamKeys: timeline.streamKeys,
-      pendingPrompts: sync.pendingPrompts,
-    });
-  });
+  const items = $derived.by(() => (sessionId === null ? [] : timelineItemsFor(sessionId)));
 
   let scope = $state<Scope>("session");
   let status = $state<WorkspaceGitStatusResponse | null>(null);

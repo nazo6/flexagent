@@ -236,6 +236,16 @@ export function buildWorkspaceEntries(
     );
 }
 
+/** Adds an entry's counts to a project total when no aggregate is available. */
+function addEntryCounts(
+  totals: { runningCount: number; waitingCount: number; errorCount: number },
+  entry: WorkspaceEntry,
+): void {
+  totals.runningCount += entry.runningCount;
+  totals.waitingCount += entry.waitingCount;
+  totals.errorCount += entry.errorCount;
+}
+
 /** Groups entries by logical project, preserving the overview order. */
 export function groupWorkspaceEntries(
   entries: WorkspaceEntry[],
@@ -258,9 +268,7 @@ export function groupWorkspaceEntries(
       groups.set(entry.projectId, group);
     }
     if (projectCounts === undefined) {
-      group.runningCount += entry.runningCount;
-      group.waitingCount += entry.waitingCount;
-      group.errorCount += entry.errorCount;
+      addEntryCounts(group, entry);
     }
     group.entries.push(entry);
   }
@@ -314,9 +322,11 @@ export function buildProjectRows(
     for (const entry of projectEntries) machines.add(entry.nodeId);
 
     let sessionCount = (project.active_session_count ?? 0) + (project.archived_session_count ?? 0);
-    let runningCount = projectCounts?.running ?? 0;
-    let waitingCount = projectCounts?.waiting ?? 0;
-    let errorCount = projectCounts?.error ?? 0;
+    const totals = {
+      runningCount: projectCounts?.running ?? 0,
+      waitingCount: projectCounts?.waiting ?? 0,
+      errorCount: projectCounts?.error ?? 0,
+    };
     let latestUpdatedAt = project.updated_at;
     let lastWorkspace: WorkspaceEntry | null = null;
     if (project.active_session_count === undefined) {
@@ -324,11 +334,7 @@ export function buildProjectRows(
       for (const entry of projectEntries) sessionCount += entry.sessions.length;
     }
     for (const entry of projectEntries) {
-      if (projectCounts === undefined) {
-        runningCount += entry.runningCount;
-        waitingCount += entry.waitingCount;
-        errorCount += entry.errorCount;
-      }
+      if (projectCounts === undefined) addEntryCounts(totals, entry);
       if (entry.latestUpdatedAt >= latestUpdatedAt) {
         latestUpdatedAt = entry.latestUpdatedAt;
         lastWorkspace = entry;
@@ -342,9 +348,9 @@ export function buildProjectRows(
       machineCount: machines.size,
       workspaceCount: projectEntries.length,
       sessionCount,
-      runningCount,
-      waitingCount,
-      errorCount,
+      runningCount: totals.runningCount,
+      waitingCount: totals.waitingCount,
+      errorCount: totals.errorCount,
       latestUpdatedAt,
       lastWorkspace,
     } satisfies ProjectRowModel;
