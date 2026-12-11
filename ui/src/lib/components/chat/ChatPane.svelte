@@ -763,24 +763,27 @@
         {/if}
       </div>
 
-      <!-- Chat input (Composer) -->
-      <div class="border-border shrink-0 border-t px-3 py-1.5 md:px-8">
-        <div class="mx-auto max-w-[760px]">
-          {#key sessionId}
-            <Composer
-              bind:this={composerRef}
-              {sessionId}
-              {capabilities}
-              {node}
-              status={currentStatus}
-              permissionPolicy={session?.permission_policy ?? null}
-              projectId={session?.project_id ?? ""}
-              agentId={session?.agent_id ?? ""}
-              bind:resumeRequired
-            />
-          {/key}
+      <!-- Chat input (Composer). Without a session there is nothing to send to,
+           so a dangling draft cannot be submitted. -->
+      {#if session !== null}
+        <div class="border-border shrink-0 border-t px-3 py-1.5 md:px-8">
+          <div class="mx-auto max-w-[760px]">
+            {#key sessionId}
+              <Composer
+                bind:this={composerRef}
+                {sessionId}
+                {capabilities}
+                {node}
+                status={currentStatus}
+                permissionPolicy={session.permission_policy}
+                projectId={session.project_id}
+                agentId={session.agent_id}
+                bind:resumeRequired
+              />
+            {/key}
+          </div>
         </div>
-      </div>
+      {/if}
     </div>
   </div>
 </div>

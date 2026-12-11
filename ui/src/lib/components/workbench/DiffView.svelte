@@ -55,6 +55,8 @@
   let error = $state<string | null>(null);
   let selectedPath = $state<string | null>(null);
   let initializedFor = $state<string | null>(null);
+  /** Drops responses from a superseded refresh or scope change. */
+  let generation = 0;
 
   const sessionFiles = $derived.by(() => {
     const byPath = new Map<string, FileDiff>();
@@ -83,6 +85,7 @@
 
   async function load(): Promise<void> {
     if (tab.scope === "session") return;
+    const token = ++generation;
     loading = true;
     error = null;
     try {
@@ -92,17 +95,19 @@
         }),
         sync.connection.client.workspaceGitStatus(ctx.nodeId, ctx.localPath),
       ]);
+      if (token !== generation) return;
       worktreeDiff = diff;
       status = gitStatus;
       if (selectedPath !== null && !diff.files.some((file) => file.path === selectedPath)) {
         selectedPath = null;
       }
     } catch (cause) {
+      if (token !== generation) return;
       worktreeDiff = null;
       status = null;
       error = errorMessage(cause);
     } finally {
-      loading = false;
+      if (token === generation) loading = false;
     }
   }
 
