@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // DOMPurify needs a real DOM (see markdown.test.ts).
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MarkdownText from "./MarkdownText.svelte";
 import { workbench } from "#lib/workbench/store.svelte.ts";
 import type { FileTab } from "#lib/workbench/types.ts";
@@ -46,6 +46,37 @@ afterEach(() => {
 });
 
 describe("MarkdownText file links", () => {
+  it("repaints at the throttle interval while streaming text keeps arriving", () => {
+    vi.useFakeTimers();
+    const target = document.createElement("div");
+    document.body.append(target);
+    const props = $state({ text: "start", streaming: true });
+    const streamingComponent = mount(MarkdownText, { target, props });
+    try {
+      flushSync();
+      expect(target.textContent).toContain("start");
+
+      vi.advanceTimersByTime(10);
+      props.text = "start one";
+      flushSync();
+      expect(target.textContent).toContain("start one");
+
+      vi.advanceTimersByTime(10);
+      props.text = "start one two";
+      flushSync();
+      // Still inside the interval: the intermediate delta is coalesced.
+      expect(target.textContent).not.toContain("start one two");
+
+      vi.advanceTimersByTime(70);
+      flushSync();
+      expect(target.textContent).toContain("start one two");
+    } finally {
+      unmount(streamingComponent);
+      target.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it("opens a relative file link in the workbench", () => {
     const target = render("[main](src/main.ts#L12)");
     const anchor = target.querySelector("a");

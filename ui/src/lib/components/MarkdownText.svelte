@@ -11,7 +11,7 @@
    *   would otherwise reparse the whole message dozens of times per second.
    *   The finalized text is rendered immediately.
    */
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { resolveFileHref } from "#lib/dock/file-links.ts";
   import { enhanceCodeBlocks } from "#lib/highlight.ts";
   import { renderMarkdown } from "#lib/markdown.ts";
@@ -41,14 +41,20 @@
 
   /** Text currently converted to HTML (deliberately trails `text` while streaming). */
   let renderedText = $state(untrack(() => text));
+  /** Latest prop value, rendered when the throttle timer fires. */
+  let pendingText = untrack(() => text);
   let lastRenderAt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  function render(next: string): void {
+  function clearTimer(): void {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
+  }
+
+  function render(next: string): void {
+    clearTimer();
     if (next === renderedText) return;
     renderedText = next;
     lastRenderAt = Date.now();
@@ -56,24 +62,24 @@
 
   $effect(() => {
     const next = text;
+    pendingText = next;
     if (!streaming) {
       render(next);
       return;
     }
-    if (timer !== null) return;
-    // Leading edge stayed from the previous render, so only the remainder waits.
-    const wait = Math.max(0, STREAM_RENDER_INTERVAL_MS - (Date.now() - lastRenderAt));
-    timer = setTimeout(() => {
+    const elapsed = Date.now() - lastRenderAt;
+    if (elapsed >= STREAM_RENDER_INTERVAL_MS) {
+      render(next);
+      return;
+    }
+    // Coalesce intermediate deltas into one trailing render at the interval.
+    timer ??= setTimeout(() => {
       timer = null;
-      render(text);
-    }, wait);
-    return () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
+      render(pendingText);
+    }, STREAM_RENDER_INTERVAL_MS - elapsed);
   });
+
+  onDestroy(clearTimer);
 
   const html = $derived(renderMarkdown(renderedText));
   // A one- or two-line message would lose most of its body under the fade;
