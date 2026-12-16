@@ -12,6 +12,7 @@
   import ModePicker from "#lib/components/composer/ModePicker.svelte";
   import FolderBrowserDialog from "#lib/components/fs/FolderBrowserDialog.svelte";
   import { createComposerAttachments } from "#lib/composer-attachments.svelte.ts";
+  import { createComposerDraftBinding } from "#lib/composer-draft-binding.svelte.ts";
   import { orderedConfigOptions } from "#lib/config-options.ts";
   import { saveSessionConfigOption, shouldSubmitOnEnter } from "#lib/session-prefs.ts";
   import { composerDrafts, draftScope } from "#lib/stores/composer-drafts.ts";
@@ -64,24 +65,25 @@
     resumeRequired?: boolean;
   } = $props();
 
-  // Drafts are loaded from the connected endpoint and cached per scope. The
-  // editor stays local until the first edit creates a draft (migrating the old
-  // localStorage text on the first load).
   const scope = $derived(draftScope(sessionId));
-  const activeDraft = $derived(composerDrafts.activeDraft(scope));
-  let text = $state("");
-  let editingDraftId = $state<string | null>(null);
-  let loadedRevision = $state(0);
-
-  /** Replace the composer text and mirror it into the active draft. */
-  function setText(value: string): void {
-    text = value;
-    composerDrafts.setText(scope, editingDraftId, value);
-  }
+  const composer = createComposerAttachments({
+    onchange: (next) => {
+      const draftId = draftBinding.draftId;
+      if (draftId !== null) composerDrafts.setAttachments(scope, draftId, next);
+    },
+  });
+  const draftBinding = createComposerDraftBinding({
+    scope: () => scope,
+    sessionId: () => sessionId,
+    api: () => sync.connection.client,
+    projectId: () => projectId,
+    onAttachmentsRestored: (next) => composer.replace(next, false),
+    onError: (error) => problems.report("load drafts", error),
+  });
 
   /** Replace the composer text (e.g. restoring a reverted user turn). */
   export function restoreText(value: string): void {
-    setText(value);
+    draftBinding.setText(value);
   }
   let sending = $state(false);
   let controlBusy = $state(false);
@@ -100,63 +102,20 @@
       : permissionPolicy === "auto_allow_all",
   );
 
-  const composer = createComposerAttachments({
-    onchange: (next) => {
-      if (editingDraftId !== null) composerDrafts.setAttachments(scope, editingDraftId, next);
-    },
-  });
   const attachments = $derived(composer.attachments);
 
-  $effect(() => {
-    void composerDrafts
-      .ensure(scope, sessionId, sync.connection.client, { projectId })
-      .catch((error) => problems.report("load drafts", error));
+  const saveStatus = $derived.by(() => {
+    const draftId = draftBinding.draftId;
+    return draftId === null ? null : composerDrafts.saveStatus(draftId);
   });
-
-  // Load the selected draft into the textarea. Switching drafts (or a conflict
-  // copy) replaces the editor contents; typing does not. A revision bump for
-  // the same draft is a remote update (the store skips it while edits are
-  // pending).
-  $effect(() => {
-    const draft = activeDraft;
-    if (draft === null) {
-      // The active draft was deleted elsewhere: keep the text, but let the
-      // next edit create a fresh draft instead of writing into a ghost.
-      if (editingDraftId !== null) {
-        editingDraftId = null;
-        loadedRevision = 0;
-      }
-      return;
-    }
-    if (draft.draft_id !== editingDraftId) {
-      editingDraftId = draft.draft_id;
-      loadedRevision = draft.revision;
-      text = draft.body;
-      // Restoring a draft is not a user edit; do not mirror it back.
-      composer.replace(draft.attachments ?? [], false);
-      return;
-    }
-    if (draft.revision !== loadedRevision) {
-      loadedRevision = draft.revision;
-      text = draft.body;
-    }
-  });
-
-  const saveStatus = $derived(
-    editingDraftId === null ? null : composerDrafts.saveStatus(editingDraftId),
-  );
 
   function flushDraft(): void {
-    composerDrafts.setText(scope, editingDraftId, text);
-    if (editingDraftId !== null) void composerDrafts.flush(scope, editingDraftId);
+    draftBinding.flush();
   }
 
   /** Leaves the current draft and starts a blank editor. */
   function startNewDraft(): void {
-    composerDrafts.clearActive(scope);
-    editingDraftId = null;
-    loadedRevision = 0;
-    text = "";
+    draftBinding.startNew();
     composer.clear(false);
   }
 
@@ -167,7 +126,8 @@
   onDestroy(flushDraft);
 
   async function retrySave(): Promise<void> {
-    if (editingDraftId !== null) await composerDrafts.retry(scope, editingDraftId);
+    const draftId = draftBinding.draftId;
+    if (draftId !== null) await composerDrafts.retry(scope, draftId);
   }
 
   async function toggleAutoApprove() {
@@ -195,7 +155,9 @@
    * session is stopped it becomes the explicit Resume action instead. Typing
    * switches it back to Send (and sending resumes the session anyway).
    */
-  const showResumeAction = $derived(isStopped && text.trim() === "" && attachments.length === 0);
+  const showResumeAction = $derived(
+    isStopped && draftBinding.text.trim() === "" && attachments.length === 0,
+  );
 
   // Close the resume suggestion once the session becomes active. This clears a
   // transient send failure; a derived value would show it again the next time
@@ -217,7 +179,9 @@
   const configOptions = $derived(orderedConfigOptions(capabilities?.configOptions ?? []));
 
   const slashQuery = $derived(
-    text.startsWith("/") && !text.includes(" ") ? text.slice(1).toLowerCase() : null,
+    draftBinding.text.startsWith("/") && !draftBinding.text.includes(" ")
+      ? draftBinding.text.slice(1).toLowerCase()
+      : null,
   );
 
   const commandMatches = $derived(
@@ -237,7 +201,7 @@
   const hasMoreActions = $derived(node !== null || (canCompact && !isStopped));
 
   function applyCommand(name: string) {
-    setText(`/${name} `);
+    draftBinding.setText(`/${name} `);
   }
 
   const placeholderText = $derived.by(() => {
@@ -252,10 +216,10 @@
   });
 
   async function send() {
-    const value = text.trim();
+    const value = draftBinding.text.trim();
     if ((value === "" && attachments.length === 0) || sending) return;
     // Capture before the request: the draft may be created by this send's text.
-    const draftId = editingDraftId ?? composerDrafts.activeDraft(scope)?.draft_id ?? null;
+    const draftId = draftBinding.draftId ?? composerDrafts.activeDraft(scope)?.draft_id ?? null;
     sending = true;
     try {
       const result = await sync.sendPrompt(sessionId, {
@@ -274,7 +238,7 @@
         }
         return;
       }
-      text = "";
+      draftBinding.text = "";
       // The draft is consumed below, so there is nothing to mirror.
       composer.clear(false);
       // A first draft may have finished saving while the prompt was in flight.
@@ -366,7 +330,7 @@
 
   /** Resume a stopped session without native restore via history replay, then send the input. */
   async function resumeAndSend() {
-    if (sending || (text.trim() === "" && attachments.length === 0)) return;
+    if (sending || (draftBinding.text.trim() === "" && attachments.length === 0)) return;
     if (!(await resumeSession())) return;
     resumeRequired = false;
     await send();
@@ -559,7 +523,7 @@
     {:else}
       <ComposerSendButton
         busy={sending}
-        disabled={sending || (text.trim() === "" && attachments.length === 0)}
+        disabled={sending || (draftBinding.text.trim() === "" && attachments.length === 0)}
         title={sending ? m.chat_sending() : isRunning ? m.chat_queue() : m.chat_send()}
         onclick={() => void send()}
       />
@@ -567,8 +531,8 @@
   {/snippet}
 
   <ComposerTextarea
-    bind:value={text}
-    onvaluechange={(value) => composerDrafts.setText(scope, editingDraftId, value)}
+    bind:value={draftBinding.text}
+    onvaluechange={(value) => draftBinding.setText(value)}
     onkeydown={onKeydown}
     onpaste={composer.onPaste}
     ondrop={composer.onDrop}
