@@ -12,6 +12,7 @@
     SecretSummary,
     HubSettingsSnapshot,
   } from "#lib/generated/bindings.ts";
+  import { LatestRequest } from "#lib/latest-request.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { toast } from "svelte-sonner";
@@ -25,8 +26,8 @@
   let secrets = $state<SecretSummary[]>([]);
   let loading = $state(false);
   let error = $state<string | null>(null);
-  /** Target whose snapshot / form is currently loaded (null = none). */
-  let loadedTarget = $state<string | null>(null);
+  /** Section and target whose snapshots are currently loaded (null = none). */
+  let loadedKey = $state<string | null>(null);
 
   // Node settings form
   let nodeForm = $state({
@@ -47,59 +48,66 @@
 
   const targetNode = $derived(nodeId);
   const showSecrets = $derived(section === "machine" || section === "hub");
+  const currentLoadKey = $derived(`${section}:${targetNode}`);
+  const isLoaded = $derived(loadedKey === currentLoadKey);
+  const loadRequests = new LatestRequest();
 
   $effect(() => {
-    // Track only the keys; `load` itself must not become an effect dependency
-    // (otherwise setting `loading` would retrigger it).
-    const key = `${section}:${targetNode}`;
-    void key;
-    untrack(() => void load());
+    const currentSection = section;
+    const node = targetNode;
+    void currentSection;
+    void node;
+    untrack(() => void load(currentSection, node));
+    return () => loadRequests.cancel();
   });
 
-  async function load(): Promise<void> {
-    if (loading) return;
-    // Capture the target: it can change while the requests are in flight.
-    const node = targetNode;
-    if (loadedTarget !== node) {
-      // Never keep the previous node's snapshot / form around: a failed load
-      // must not let Save or Delete act on the new node with stale values.
+  async function load(currentSection: Section = section, node: string = targetNode): Promise<void> {
+    const key = `${currentSection}:${node}`;
+    const token = loadRequests.begin();
+    if (loadedKey !== key) {
+      // Never keep a previous section / node's snapshot around: a failed load
+      // must not let Save or Delete act on stale values.
       nodeSnapshot = null;
       hubSnapshot = null;
       secrets = [];
-      loadedTarget = null;
+      loadedKey = null;
     }
     loading = true;
     error = null;
     try {
-      if (section === "bootstrap" || section === "machine") {
+      if (currentSection === "bootstrap" || currentSection === "machine") {
         const snapshot = node !== "" ? await sync.connection.client.nodeSettings(node) : null;
-        if (targetNode !== node) return;
+        if (!token.isCurrent()) return;
         nodeSnapshot = snapshot;
         syncNodeForm();
       }
-      if (section === "bootstrap" || section === "machine" || section === "hub") {
+      if (
+        currentSection === "bootstrap" ||
+        currentSection === "machine" ||
+        currentSection === "hub"
+      ) {
         const snapshot = await sync.connection.client.hubSettings();
-        if (targetNode !== node) return;
+        if (!token.isCurrent()) return;
         hubSnapshot = snapshot;
         syncHubForm();
       }
-      if (section === "machine") {
+      if (currentSection === "machine") {
         const response =
           node !== "" ? await sync.connection.client.nodeSecrets(node) : { secrets: [] };
-        if (targetNode !== node) return;
+        if (!token.isCurrent()) return;
         secrets = response.secrets;
-      } else if (section === "hub") {
+      } else if (currentSection === "hub") {
         const response = await sync.connection.client.hubSecrets();
-        if (targetNode !== node) return;
+        if (!token.isCurrent()) return;
         secrets = response.secrets;
       }
-      loadedTarget = node;
+      if (!token.isCurrent()) return;
+      loadedKey = key;
     } catch (cause) {
+      if (!token.isCurrent()) return;
       error = errorMessage(cause);
     } finally {
-      loading = false;
-      // The target changed while loading; retry now that the guard is released.
-      if (targetNode !== node) void load();
+      if (token.isCurrent()) loading = false;
     }
   }
 
@@ -121,10 +129,12 @@
   }
 
   async function saveNode(): Promise<void> {
-    if (targetNode === "" || loadedTarget !== targetNode || nodeSnapshot === null) {
+    if (targetNode === "" || !isLoaded || nodeSnapshot === null) {
       toast.error(m.settings_node_not_loaded());
       return;
     }
+    const node = targetNode;
+    const key = currentLoadKey;
     const request = {
       name: nodeForm.name.trim(),
       project_scan_dirs: nodeForm.project_scan_dirs
@@ -134,7 +144,9 @@
       expected_revision: nodeForm.revision,
     };
     try {
-      nodeSnapshot = await sync.connection.client.updateNodeSettings(targetNode, request);
+      const updated = await sync.connection.client.updateNodeSettings(node, request);
+      if (targetNode !== node || currentLoadKey !== key) return;
+      nodeSnapshot = updated;
       syncNodeForm();
       toast.success("Saved node settings.");
     } catch (cause) {
@@ -143,15 +155,18 @@
   }
 
   async function saveHub(): Promise<void> {
-    if (hubSnapshot === null || loadedTarget !== targetNode) {
+    if (hubSnapshot === null || !isLoaded) {
       toast.error(m.settings_hub_not_loaded());
       return;
     }
+    const key = currentLoadKey;
     try {
-      hubSnapshot = await sync.connection.client.updateHubSettings({
+      const updated = await sync.connection.client.updateHubSettings({
         vapid_subject: hubForm.vapid_subject.trim() === "" ? null : hubForm.vapid_subject.trim(),
         expected_revision: hubForm.revision,
       });
+      if (currentLoadKey !== key) return;
+      hubSnapshot = updated;
       syncHubForm();
       toast.success("Saved hub settings.");
     } catch (cause) {
@@ -163,22 +178,26 @@
     event.preventDefault();
     const key = secretForm.key.trim();
     if (secretForm.value === "" || key === "") return;
-    if (loadedTarget !== targetNode) {
+    if (!isLoaded) {
       toast.error(m.settings_node_not_loaded());
       return;
     }
+    const currentSection = section;
+    const node = targetNode;
+    const loadKey = currentLoadKey;
     try {
       const request = {
         description: secretForm.description.trim() === "" ? null : secretForm.description.trim(),
         value: secretForm.value,
       };
-      if (section !== "hub" && targetNode === "") {
+      if (currentSection !== "hub" && node === "") {
         throw new Error(m.settings_node_not_loaded());
       }
       const response =
-        section === "hub"
+        currentSection === "hub"
           ? await sync.connection.client.upsertHubSecret(key, request)
-          : await sync.connection.client.upsertNodeSecret(targetNode, key, request);
+          : await sync.connection.client.upsertNodeSecret(node, key, request);
+      if (currentLoadKey !== loadKey) return;
       secrets = response.secrets;
       secretForm = { key: "", description: "", value: "" };
       toast.success("Secret saved (the value is write-only and never returned).");
@@ -188,19 +207,23 @@
   }
 
   async function deleteSecret(secret: SecretSummary): Promise<void> {
-    if (loadedTarget !== targetNode) {
+    if (!isLoaded) {
       toast.error(m.settings_node_not_loaded());
       return;
     }
     if (!confirm(`Delete secret "${secret.id}"?`)) return;
+    const currentSection = section;
+    const node = targetNode;
+    const loadKey = currentLoadKey;
     try {
-      if (section !== "hub" && targetNode === "") {
+      if (currentSection !== "hub" && node === "") {
         throw new Error(m.settings_node_not_loaded());
       }
       const response =
-        section === "hub"
+        currentSection === "hub"
           ? await sync.connection.client.deleteHubSecret(secret.id)
-          : await sync.connection.client.deleteNodeSecret(targetNode, secret.id);
+          : await sync.connection.client.deleteNodeSecret(node, secret.id);
+      if (currentLoadKey !== loadKey) return;
       secrets = response.secrets;
       toast.success(`Deleted secret "${secret.id}".`);
     } catch (cause) {
@@ -415,7 +438,7 @@
         <div class="flex items-center gap-2">
           <Button
             size="sm"
-            disabled={targetNode === "" || loadedTarget !== targetNode}
+            disabled={targetNode === "" || !isLoaded}
             onclick={() => void saveNode()}
           >
             Save

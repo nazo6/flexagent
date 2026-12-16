@@ -5,6 +5,7 @@
   import { cn } from "#lib/utils.ts";
   import type { FileDiff, WorkspaceDiffResponse } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
+  import { LatestRequest } from "#lib/latest-request.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import type { TimelineItem } from "#lib/sync/reducer.ts";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -34,26 +35,37 @@
   const selected = $derived(
     files.find((file) => file.path === selectedPath) ?? files.at(0) ?? null,
   );
+  const diffRequests = new LatestRequest();
 
   async function loadWorktreeDiff(): Promise<void> {
-    if (scope === "session") return;
+    const currentScope = scope;
+    if (currentScope === "session") return;
+    const token = diffRequests.begin();
     loading = true;
     error = null;
     try {
-      worktreeDiff = await sync.connection.client.sessionDiff(sessionId, scope);
+      const next = await sync.connection.client.sessionDiff(sessionId, currentScope);
+      if (!token.isCurrent()) return;
+      worktreeDiff = next;
       selectedPath = null;
     } catch (err) {
+      if (!token.isCurrent()) return;
       worktreeDiff = null;
       error = err instanceof Error ? err.message : String(err);
     } finally {
-      loading = false;
+      if (token.isCurrent()) loading = false;
     }
   }
 
   $effect(() => {
     const current = scope;
-    if (current === "session") return;
+    if (current === "session") {
+      diffRequests.cancel();
+      loading = false;
+      return;
+    }
     void loadWorktreeDiff();
+    return () => diffRequests.cancel();
   });
 
   const scopeOptions: { value: Scope; label: string }[] = [

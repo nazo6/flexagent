@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { untrack } from "svelte";
   import { page } from "$app/state";
   import { errorMessage } from "#lib/api/error-messages.ts";
   import AgentIcon from "#lib/components/agent/AgentIcon.svelte";
@@ -24,6 +24,7 @@
     RegistryAgentSummary,
   } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
+  import { LatestRequest } from "#lib/latest-request.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { toast } from "svelte-sonner";
   import LogInIcon from "@lucide/svelte/icons/log-in";
@@ -95,18 +96,16 @@
     return [...byId].map(([id, name]) => ({ id, name }));
   });
 
-  onMount(() => {
-    void loadAgents();
-  });
+  const catalogRequests = new LatestRequest();
 
   // Reload the catalog when the target node changes (the server no longer
-  // returns a representative node's catalog). `loadAgents` reads `loading` and
-  // `nodeId`, so run it untracked; otherwise the loading flag retriggers this
-  // effect and a failing node loops forever.
+  // returns a representative node's catalog). Only the newest request may
+  // publish; run it untracked so the loading flag does not retrigger this.
   $effect(() => {
     const target = nodeId;
     if (target === "") return;
     untrack(() => void loadAgents());
+    return () => catalogRequests.cancel();
   });
 
   function extensionLabel(value: string): string {
@@ -128,12 +127,13 @@
   }
 
   async function loadAgents(): Promise<void> {
-    if (loading || nodeId === "") return;
-    // Capture the target: it can change while the request is in flight.
+    if (nodeId === "") return;
     const target = nodeId;
+    const token = catalogRequests.begin();
     loading = true;
     try {
       const catalog = await sync.connection.client.nodeAgentCatalog(target);
+      if (!token.isCurrent()) return;
       agents = catalog.agents;
       registryAgents = catalog.registry;
       if (!loginQueryHandled) {
@@ -143,10 +143,10 @@
         if (agent !== undefined) openLogin(agent);
       }
     } catch (error) {
+      if (!token.isCurrent()) return;
       toast.error(errorMessage(error));
     } finally {
-      loading = false;
-      if (nodeId !== target) void loadAgents();
+      if (token.isCurrent()) loading = false;
     }
   }
 
