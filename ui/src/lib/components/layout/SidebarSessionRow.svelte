@@ -290,7 +290,7 @@
     </span>
 
     <div
-      class="session-row-actions bg-background/90 border-border text-muted-foreground relative z-10 flex shrink-0 items-center gap-0.5 rounded-md border px-1 py-0.5 text-[11px] shadow-sm backdrop-blur-sm"
+      class="session-row-actions bg-background/90 border-border text-muted-foreground z-10 flex shrink-0 items-center gap-0.5 rounded-md border px-1 py-0.5 text-[11px] shadow-sm backdrop-blur-sm"
     >
       <button
         type="button"
