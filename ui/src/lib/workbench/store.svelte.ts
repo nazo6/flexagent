@@ -501,6 +501,14 @@ export class WorkbenchStore {
   tabOpenVersion = $state(0);
   /** Increments after a workspace file is saved (Changes panel refresh hint). */
   fileChangeVersion = $state(0);
+  /**
+   * Increments when the context moves directly from one workspace to another.
+   * Initial entry, same-workspace updates, and leaving the workbench do not
+   * count, so views can highlight only real workspace switches.
+   */
+  switchVersion = $state(0);
+  /** Wall-clock time of the latest direct switch for remount-safe highlights. */
+  lastSwitchAt = 0;
 
   private storage: WorkbenchStorage | null;
   /** Unsaved editor buffers, keyed by workspace then tab key. Never persisted. */
@@ -561,6 +569,7 @@ export class WorkbenchStore {
       if (this.context === null && this.currentKey === null) return;
       this.context = null;
       this.currentKey = null;
+      this.lastSwitchAt = 0;
       return;
     }
     const key = workspaceWorkbenchKey(context.nodeId, context.localPath);
@@ -568,6 +577,12 @@ export class WorkbenchStore {
     // every call would re-run effects that watch `context` (notably the URL
     // synchronizer) even though nothing changed.
     if (key === this.currentKey) return;
+    if (this.currentKey !== null) {
+      this.switchVersion += 1;
+      this.lastSwitchAt = Date.now();
+    } else {
+      this.lastSwitchAt = 0;
+    }
     this.context = context;
     this.currentKey = key;
     if (this.workspaces[key] === undefined) {

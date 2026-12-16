@@ -15,6 +15,7 @@
   import { cn } from "#lib/utils.ts";
   import type { DockLauncherId } from "#lib/dock/registry.ts";
   import type { NewSessionLaunchParams } from "#lib/workbench/new-session-draft.ts";
+  import { createWorkspaceSwitchFlash } from "#lib/workbench/switch-flash.svelte.ts";
   import { collectTabs, findTab, firstChatTab } from "#lib/workbench/tree.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { WorkbenchSidebarPanelId } from "#lib/workbench/types.ts";
@@ -45,6 +46,7 @@
   const attentionCount = $derived(
     countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),
   );
+  const contentSwitch = createWorkspaceSwitchFlash(220);
   const root = $derived(workbench.root);
   const activeTab = $derived(workbench.activeTab);
   const chatTab = $derived(
@@ -255,6 +257,14 @@
       class="relative flex min-h-0 flex-1 flex-col overflow-hidden"
       inert={sheetOpen || newSessionOpen}
     >
+      {#key contentSwitch.token}
+        {#if contentSwitch.active}
+          <div
+            aria-hidden="true"
+            class="workspace-content-switch pointer-events-none absolute inset-0 z-20"
+          ></div>
+        {/if}
+      {/key}
       {#if chatSessionId !== null}
         <ChatPaneView
           sessionId={chatSessionId}

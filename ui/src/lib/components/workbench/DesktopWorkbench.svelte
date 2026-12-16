@@ -9,6 +9,7 @@
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
   import type { NewSessionLaunchParams } from "#lib/workbench/new-session-draft.ts";
+  import { createWorkspaceSwitchFlash } from "#lib/workbench/switch-flash.svelte.ts";
   import { collectLeaves, findLeaf, topLeftLeafId, topRightLeafId } from "#lib/workbench/tree.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import MessageSquarePlusIcon from "@lucide/svelte/icons/message-square-plus";
@@ -44,6 +45,7 @@
   const attentionCount = $derived(
     countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),
   );
+  const contentSwitch = createWorkspaceSwitchFlash(220);
 </script>
 
 <div class="bg-background relative flex h-full min-h-0 w-full flex-col overflow-hidden">
@@ -62,6 +64,14 @@
         {onOpenPalette}
       />
     {/if}
+    {#key contentSwitch.token}
+      {#if contentSwitch.active}
+        <div
+          aria-hidden="true"
+          class="workspace-content-switch pointer-events-none absolute inset-0 z-20"
+        ></div>
+      {/if}
+    {/key}
   </div>
 
   {#if newSessionOpen}

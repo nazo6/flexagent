@@ -153,27 +153,32 @@
   role="tablist"
   aria-label={m.workbench_workspace()}
 >
-  {#if topLeft && layoutState.sidebarCollapsed}
-    <div class="border-border flex shrink-0 items-center gap-1 border-r px-1.5">
-      <button
-        type="button"
-        class="hover:bg-accent text-muted-foreground hover:text-foreground relative flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors"
-        onclick={() => layoutState.toggleSidebar()}
-        title={m.shell_show_sidebar()}
-        aria-label={m.shell_show_sidebar()}
-      >
-        <PanelLeftOpenIcon class="size-3.5" />
-        {#if attentionCount > 0}
-          <span
-            class="bg-destructive text-destructive-foreground absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-bold"
-          >
-            {attentionCount > 99 ? "99+" : attentionCount}
-          </span>
-        {/if}
-      </button>
+  {#if topLeft}
+    <!-- Keep the workspace identity visible even while the sidebar is open;
+         hiding it left the restored layout without an obvious cause. -->
+    <div class="border-border flex min-w-0 shrink-0 items-center gap-1 border-r px-1.5">
+      {#if layoutState.sidebarCollapsed}
+        <button
+          type="button"
+          class="hover:bg-accent text-muted-foreground hover:text-foreground relative flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors"
+          onclick={() => layoutState.toggleSidebar()}
+          title={m.shell_show_sidebar()}
+          aria-label={m.shell_show_sidebar()}
+        >
+          <PanelLeftOpenIcon class="size-3.5" />
+          {#if attentionCount > 0}
+            <span
+              class="bg-destructive text-destructive-foreground absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-bold"
+            >
+              {attentionCount > 99 ? "99+" : attentionCount}
+            </span>
+          {/if}
+        </button>
+      {/if}
       <WorkspaceSwitcher
         current={{ nodeId: workspace.nodeId, localPath: workspace.localPath }}
         variant="compact"
+        class="max-w-[9rem] xl:max-w-[12rem]"
       />
     </div>
   {/if}

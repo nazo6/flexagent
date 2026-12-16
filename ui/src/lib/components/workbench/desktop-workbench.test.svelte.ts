@@ -76,7 +76,7 @@ function reset(): void {
 beforeEach(reset);
 
 describe("DesktopWorkbench top chrome integration", () => {
-  it("omits the standalone workspace bar and shows sidebar controls only when collapsed", () => {
+  it("omits the standalone workspace bar and keeps the workspace chip visible with the sidebar open", () => {
     const target = document.createElement("div");
     document.body.appendChild(target);
     const component = mount(DesktopWorkbench, {
@@ -87,9 +87,16 @@ describe("DesktopWorkbench top chrome integration", () => {
       flushSync();
       // No standalone <header> WorkspaceBar above the pane tree.
       expect(target.querySelector("header")).toBeNull();
-      // Sidebar is expanded: top-left pane hides reopen + compact switcher.
+      // Sidebar is expanded: the top-left pane shows the workspace chip but
+      // not the sidebar reopen control.
       expect(target.querySelector(`button[aria-label="${m.shell_show_sidebar()}"]`)).toBeNull();
-      expect(target.querySelector(`button[aria-label="${m.shell_switch_workspace()}"]`)).toBeNull();
+      const expandedSwitcher = target.querySelector(
+        `button[aria-label="${m.shell_switch_workspace()}"]`,
+      );
+      expect(expandedSwitcher).not.toBeNull();
+      expect(expandedSwitcher?.textContent).toContain("main");
+      expect(expandedSwitcher?.textContent).toContain("laptop");
+      expect(expandedSwitcher?.getAttribute("title")).toContain("alpha-app");
       // Top-right workbench controls sit in the tab bar.
       expect(target.querySelectorAll(`button[aria-label="${m.workbench_presets()}"]`)).toHaveLength(
         1,
@@ -108,7 +115,43 @@ describe("DesktopWorkbench top chrome integration", () => {
       ).toHaveLength(1);
       const switcher = target.querySelector(`button[aria-label="${m.shell_switch_workspace()}"]`);
       expect(switcher).not.toBeNull();
-      expect(switcher?.textContent).toContain("alpha-app");
+      expect(switcher?.textContent).toContain("main");
+      expect(switcher?.textContent).toContain("laptop");
+    } finally {
+      unmount(component);
+      target.remove();
+    }
+  });
+
+  it("restarts the workspace flash on each switch, even before the previous one ends", () => {
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    const component = mount(DesktopWorkbench, {
+      target,
+      props: { workspace: makeWorkspace(), onOpenPalette: vi.fn() },
+    });
+    try {
+      flushSync();
+      const switcher = target.querySelector(`button[aria-label="${m.shell_switch_workspace()}"]`);
+      expect(switcher).not.toBeNull();
+      expect(switcher?.querySelector(".workspace-switch-flash")).toBeNull();
+      expect(target.querySelector(".workspace-content-switch")).toBeNull();
+
+      workbench.setContext({ nodeId: "node-1", localPath: "/repo/worktree" });
+      flushSync();
+      const firstChipFlash = switcher?.querySelector(".workspace-switch-flash");
+      const firstContentFlash = target.querySelector(".workspace-content-switch");
+      expect(firstChipFlash).not.toBeNull();
+      expect(firstContentFlash).not.toBeNull();
+
+      workbench.setContext({ nodeId: "node-1", localPath: "/repo/other" });
+      flushSync();
+      const secondChipFlash = switcher?.querySelector(".workspace-switch-flash");
+      const secondContentFlash = target.querySelector(".workspace-content-switch");
+      expect(secondChipFlash).not.toBeNull();
+      expect(secondContentFlash).not.toBeNull();
+      expect(secondChipFlash).not.toBe(firstChipFlash);
+      expect(secondContentFlash).not.toBe(firstContentFlash);
     } finally {
       unmount(component);
       target.remove();

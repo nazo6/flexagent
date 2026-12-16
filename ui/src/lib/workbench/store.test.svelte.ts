@@ -78,6 +78,29 @@ describe("WorkbenchStore", () => {
     expect(store.activePane?.tabs[0]?.kind).toBe("chat");
   });
 
+  it("counts only direct workspace switches and clears the flash timestamp on exit", () => {
+    const { store } = newStore();
+    expect(store.switchVersion).toBe(0);
+    expect(store.lastSwitchAt).toBe(0);
+
+    store.setContext(context("node-1", "/repo"));
+    expect(store.switchVersion).toBe(0);
+    expect(store.lastSwitchAt).toBe(0);
+
+    store.setContext(context("node-1", "/repo"));
+    expect(store.switchVersion).toBe(0);
+
+    store.setContext(context("node-1", "/worktree"));
+    expect(store.switchVersion).toBe(1);
+    expect(store.lastSwitchAt).toBeGreaterThan(0);
+
+    store.setContext(null);
+    expect(store.lastSwitchAt).toBe(0);
+    store.setContext(context("node-2", "/repo"));
+    expect(store.switchVersion).toBe(1);
+    expect(store.lastSwitchAt).toBe(0);
+  });
+
   it("deduplicates a chat tab across panes and focuses the existing pane", () => {
     const { store } = newStore();
     store.setContext(context());

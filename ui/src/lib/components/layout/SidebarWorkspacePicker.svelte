@@ -1,10 +1,12 @@
 <script lang="ts">
   import * as Popover from "#lib/components/ui/popover/index.ts";
+  import WorkspaceSwitchFlash from "#lib/components/workbench/WorkspaceSwitchFlash.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { sessionCountLabel } from "#lib/workbench/labels.ts";
   import { workspaceRoute } from "#lib/workbench/route.ts";
+  import { createWorkspaceSwitchFlash } from "#lib/workbench/switch-flash.svelte.ts";
   import {
     formatWorkspaceLabel,
     workspaceLabel,
@@ -28,6 +30,7 @@
   let { projectId, projectName, entries, current, onNavigate }: Props = $props();
 
   let open = $state(false);
+  const switchFlash = createWorkspaceSwitchFlash();
 
   const currentKey = $derived(
     current === null ? null : workspaceWorkbenchKey(current.nodeId, current.localPath),
@@ -88,12 +91,13 @@
         type="button"
         disabled={projectId === null}
         class={cn(
-          "border-border bg-chip/70 hover:bg-accent/50 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border px-2 text-left transition-colors disabled:cursor-default disabled:opacity-50",
+          "relative isolate border-border bg-chip/70 hover:bg-accent/50 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border px-2 text-left transition-colors disabled:cursor-default disabled:opacity-50",
           open && "bg-accent/50",
         )}
         title={`${m.shell_switch_workspace()} — ${currentEntry?.localPath ?? projectName ?? ""}`}
         aria-label={m.shell_switch_workspace()}
       >
+        <WorkspaceSwitchFlash flash={switchFlash} />
         <GitBranchIcon class="text-muted-foreground size-3 shrink-0" />
         <span
           class={cn(
