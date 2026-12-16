@@ -196,6 +196,65 @@ describe("ComposerDraftStore", () => {
     expect(store.activeDraft("session:session-a")?.revision).toBe(2);
   });
 
+  it("keeps edits typed while an autosave is in flight", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const api = fakeApi();
+    const active = await firstDraft(store, api);
+    const scope = "session:session-a";
+
+    const update = api.updateDraft.bind(api);
+    let calls = 0;
+    let releaseFirst = () => {};
+    let markStarted = () => {};
+    const firstStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    api.updateDraft = async (draftId, request) => {
+      calls += 1;
+      if (calls === 1) {
+        markStarted();
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return update(draftId, request);
+    };
+
+    store.setText(scope, active.draft_id, "first");
+    const flushing = store.flush(scope, active.draft_id);
+    await firstStarted;
+    store.setText(scope, active.draft_id, "second");
+    releaseFirst();
+    await flushing;
+
+    expect(calls).toBe(2);
+    expect(store.activeDraft(scope)?.body).toBe("second");
+    expect(store.list(scope)).toHaveLength(1);
+    expect(store.saveStatus(active.draft_id)).toBe("saved");
+    expect((await api.draft(active.draft_id)).body).toBe("second");
+  });
+
+  it("keeps local attachments while an autosave completes", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const api = fakeApi();
+    const active = await firstDraft(store, api);
+    const scope = "session:session-a";
+    const attachment: AttachmentMeta = {
+      file_name: "note.txt",
+      mime_type: "text/plain",
+      size_bytes: 4,
+      local_path: "/tmp/note.txt",
+      data_b64: null,
+    };
+
+    store.setText(scope, active.draft_id, "with attachment");
+    store.setAttachments(scope, active.draft_id, [attachment]);
+    await store.flush(scope, active.draft_id);
+
+    expect(store.activeDraft(scope)?.attachments).toEqual([attachment]);
+    expect(store.saveStatus(active.draft_id)).toBe("saved");
+  });
+
   it("renames a draft and reports the save status", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const api = fakeApi();
@@ -326,13 +385,22 @@ describe("ComposerDraftStore", () => {
       origin_device_id: "other-device",
     });
 
+    const attachment: AttachmentMeta = {
+      file_name: "note.txt",
+      mime_type: "text/plain",
+      size_bytes: 4,
+      local_path: "/tmp/note.txt",
+      data_b64: null,
+    };
     store.setText("session:session-a", "draft-1", "local edit");
+    store.setAttachments("session:session-a", "draft-1", [attachment]);
     await store.flush("session:session-a", "draft-1");
 
     expect(store.list("session:session-a")).toHaveLength(2);
     const activeAfter = store.activeDraft("session:session-a");
     expect(activeAfter?.body).toBe("local edit");
     expect(activeAfter?.draft_id).not.toBe("draft-1");
+    expect(activeAfter?.attachments).toEqual([attachment]);
   });
 
   it("applies a remote update when the local copy is clean", async () => {
