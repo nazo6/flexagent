@@ -8,6 +8,8 @@ import type {
   ProjectSummary,
 } from "#lib/generated/bindings.ts";
 import NewSessionChat from "./NewSessionChat.svelte";
+import { m } from "#lib/paraglide/messages.js";
+import { problems } from "#lib/stores/problems.svelte.ts";
 import { sync } from "#lib/stores/app.svelte.ts";
 import { composerDrafts } from "#lib/stores/composer-drafts.ts";
 
@@ -19,6 +21,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  sync.wsConnected = false;
+  sync.wsReconnecting = false;
+  problems.clear();
 });
 
 function agent(id: string, name: string): AgentSummary {
@@ -107,6 +112,44 @@ describe("NewSessionChat defaults", () => {
       expect(text).toContain("main");
     } finally {
       unmount(component);
+    }
+  });
+
+  it("keeps the prompt and unlocks the form when navigation fails after creating", async () => {
+    seed("http://localhost/");
+    sync.wsConnected = true;
+    sync.wsReconnecting = false;
+    vi.spyOn(composerDrafts, "setText").mockImplementation(() => {});
+    const createSession = vi
+      .spyOn(sync.connection.client, "createSession")
+      .mockResolvedValue({ session_id: "created-1", command_id: "cmd-1" });
+    vi.spyOn(sync, "refreshSessions").mockResolvedValue(undefined);
+    vi.spyOn(sync.connection.client, "sessionDetail").mockRejectedValue(new Error("offline"));
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    const component = mount(NewSessionChat, { target });
+    try {
+      flushSync();
+      await vi.waitFor(() => expect(target.textContent ?? "").toContain("Second Agent"));
+      const send = target.querySelector<HTMLButtonElement>(
+        `button[aria-label="${m.new_session_start()}"]`,
+      );
+      if (send === null) throw new Error("send button missing");
+      expect(send.disabled).toBe(false);
+      const textarea = target.querySelector<HTMLTextAreaElement>("textarea");
+      if (textarea === null) throw new Error("textarea missing");
+      textarea.value = "keep me";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+
+      send.click();
+      await vi.waitFor(() => expect(createSession).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(send.disabled).toBe(false));
+      expect(textarea.value).toBe("keep me");
+    } finally {
+      unmount(component);
+      target.remove();
+      problems.clear();
     }
   });
 

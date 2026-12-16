@@ -855,6 +855,14 @@
             : m.new_session_started(),
       );
       await sync.refreshSessions();
+      // Replace the consumed new-session screen so Back returns to where the
+      // user came from instead of the submitted form. Keep the prompt and
+      // draft until navigation actually succeeds, otherwise the user is left
+      // with an empty, locked form.
+      const navigated = await openSessionById(response.session_id, undefined, {
+        replace: true,
+      });
+      if (!navigated) return;
       promptText = "";
       // The draft is discarded below, so there is nothing to mirror.
       composer.clear(false);
@@ -867,14 +875,12 @@
         await composerDrafts.discard(draftScope, draftId, sync.connection.client);
       }
       composerDrafts.clearScope(draftScope);
-      // Replace the consumed new-session screen so Back returns to where the
-      // user came from instead of the submitted form.
-      await openSessionById(response.session_id, undefined, { replace: true });
       onCreated?.();
     } catch (error) {
       // The form state (including the prompt) is intentionally kept so the
       // user can retry without retyping.
       problems.report("create session", error);
+    } finally {
       busy = false;
     }
   }

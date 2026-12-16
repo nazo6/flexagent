@@ -28,23 +28,29 @@ function navigateToSession(
   return goto(sessionWorkspaceRoute(session, seq), options);
 }
 
-/** Opens a session's workspace tab, fetching the aggregate when it is not loaded. */
+/**
+ * Opens a session's workspace tab, fetching the aggregate when it is not loaded.
+ *
+ * Returns `false` when the aggregate could not be loaded or navigation failed,
+ * so callers that consume form state can keep it for a retry.
+ */
 export async function openSessionById(
   sessionId: string,
   seq?: number,
   options: { replace?: boolean } = {},
-): Promise<void> {
+): Promise<boolean> {
   const session = loadedSession(sessionId);
-  if (session !== null) {
-    await navigateToSession(session, seq, options);
-    return;
-  }
-
   try {
+    if (session !== null) {
+      await navigateToSession(session, seq, options);
+      return true;
+    }
     const detail = await sync.connection.client.sessionDetail(sessionId);
     sync.rememberSession(detail.session);
     await navigateToSession(detail.session, seq, options);
+    return true;
   } catch (error) {
     problems.report("open session", error);
+    return false;
   }
 }
