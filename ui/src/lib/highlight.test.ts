@@ -1,19 +1,11 @@
 // @vitest-environment jsdom
 // The copy decoration builds real DOM nodes, so run it under jsdom like the
 // Markdown sanitizer tests.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { enhanceCodeBlocks } from "./highlight.ts";
 import { renderMarkdown } from "./markdown.ts";
 
 describe("enhanceCodeBlocks", () => {
-  beforeEach(() => {
-    // jsdom has no matchMedia; the highlighter only reads the preferred scheme.
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: () => ({ matches: false }),
-    });
-  });
-
   it("wraps a fenced block and copies its source", async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -23,7 +15,7 @@ describe("enhanceCodeBlocks", () => {
 
     const root = document.createElement("div");
     root.innerHTML = renderMarkdown("```\nplain block\n```");
-    await enhanceCodeBlocks(root);
+    await enhanceCodeBlocks(root, false);
 
     const wrapper = root.querySelector(".fxg-code");
     expect(wrapper).not.toBeNull();
@@ -38,7 +30,7 @@ describe("enhanceCodeBlocks", () => {
   it("decorates a block with an unknown language instead of dropping it", async () => {
     const root = document.createElement("div");
     root.innerHTML = renderMarkdown("```not-a-language\nkeep me\n```");
-    await enhanceCodeBlocks(root);
+    await enhanceCodeBlocks(root, false);
 
     const wrapper = root.querySelector(".fxg-code");
     expect(wrapper).not.toBeNull();

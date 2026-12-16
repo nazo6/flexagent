@@ -1,20 +1,21 @@
 <script lang="ts">
   import DiffText from "./DiffText.svelte";
-  import { highlightUnifiedDiff, prefersDarkMode } from "#lib/highlight.ts";
+  import { highlightUnifiedDiff } from "#lib/highlight.ts";
+  import { theme } from "#lib/theme.svelte.ts";
 
   let { diff, maxHeight = "60svh" }: { diff: string; maxHeight?: string } = $props();
 
   let html = $state<string | null>(null);
-
-  const prefersDark = prefersDarkMode();
+  const dark = $derived(theme.isDark);
 
   $effect(() => {
     const text = diff;
+    const darkTheme = dark;
     let disposed = false;
     html = null;
     void (async () => {
       try {
-        const rendered = await highlightUnifiedDiff(text, prefersDark);
+        const rendered = await highlightUnifiedDiff(text, darkTheme);
         if (!disposed) html = rendered;
       } catch {
         // Fall back to DiffText when highlighting fails

@@ -15,6 +15,7 @@
   import { resolveFileHref } from "#lib/dock/file-links.ts";
   import { enhanceCodeBlocks } from "#lib/highlight.ts";
   import { renderMarkdown } from "#lib/markdown.ts";
+  import { theme } from "#lib/theme.svelte.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
 
   /** Minimum spacing between markdown re-renders while the text is streaming. */
@@ -82,6 +83,7 @@
   onDestroy(clearTimer);
 
   const html = $derived(renderMarkdown(renderedText));
+  const dark = $derived(theme.isDark);
   // A one- or two-line message would lose most of its body under the fade;
   // only soften the edge when there is enough text to have a "tail".
   const streamMask = $derived(streaming && text.length > 80);
@@ -90,14 +92,20 @@
   // rebuilds the DOM. During streaming the DOM changes with each delta, so
   // insert a short debounce (unchanged code blocks are reused from the
   // highlight.ts cache).
+  let highlightGeneration = 0;
   $effect(() => {
     const node = root;
     const current = html;
+    const darkTheme = dark;
+    const generation = ++highlightGeneration;
     if (node === undefined || !current.includes("<pre")) return;
     const highlightTimer = setTimeout(() => {
-      void enhanceCodeBlocks(node);
+      void enhanceCodeBlocks(node, darkTheme, () => generation === highlightGeneration);
     }, 150);
-    return () => clearTimeout(highlightTimer);
+    return () => {
+      clearTimeout(highlightTimer);
+      if (highlightGeneration === generation) highlightGeneration += 1;
+    };
   });
 
   /** Opens a link to a workspace file in the workbench instead of a new tab. */

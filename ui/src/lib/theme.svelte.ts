@@ -1,4 +1,5 @@
 import { browser } from "$app/env";
+import { mode } from "mode-watcher";
 
 /**
  * Theme palette handling.
@@ -88,6 +89,11 @@ function syncThemeColor(): void {
 
 class ThemeStore {
   palette = $state<PaletteId>(loadPalette());
+
+  /** Whether the resolved app mode (Light / Dark / System) is currently dark. */
+  get isDark(): boolean {
+    return mode.current === "dark";
+  }
 
   #observing = false;
 

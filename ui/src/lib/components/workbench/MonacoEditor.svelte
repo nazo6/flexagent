@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { languageForPath } from "#lib/code-languages.ts";
-  import { prefersDarkMode } from "#lib/highlight.ts";
+  import { theme } from "#lib/theme.svelte.ts";
   import { m } from "#lib/paraglide/messages.js";
 
   interface Props {
@@ -32,10 +32,14 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
 
+  type MonacoModule = typeof import("monaco-editor/editor/editor.api");
   let editor: import("monaco-editor").editor.IStandaloneCodeEditor | null = null;
   let model: import("monaco-editor").editor.ITextModel | null = null;
+  let monacoRef: MonacoModule | null = null;
   let disposed = false;
   let applyingExternal = false;
+  const dark = $derived(theme.isDark);
+  const monacoTheme = $derived(dark ? "vs-dark" : "vs");
 
   $effect(() => {
     const element = container;
@@ -63,6 +67,7 @@
           };
         if (disposed) return;
 
+        monacoRef = monaco;
         model = monaco.editor.createModel(initialText, languageForPath(filePath));
         editor = monaco.editor.create(element, {
           model,
@@ -72,7 +77,7 @@
           scrollBeyondLastLine: false,
           fontSize: 12,
           renderWhitespace: "selection",
-          theme: prefersDarkMode() ? "vs-dark" : "vs",
+          theme: theme.isDark ? "vs-dark" : "vs",
         });
         editor.onDidChangeModelContent(() => {
           if (applyingExternal) return;
@@ -95,7 +100,12 @@
       editor = null;
       model?.dispose();
       model = null;
+      monacoRef = null;
     };
+  });
+
+  $effect(() => {
+    monacoRef?.editor.setTheme(monacoTheme);
   });
 
   // Replacing the buffer happens only on an explicit reset (`resetVersion`),
