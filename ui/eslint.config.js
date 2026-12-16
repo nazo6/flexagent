@@ -37,20 +37,67 @@ export default [
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
       ],
+      // Responsive behavior belongs to ui-traits / shared media helpers.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "MemberExpression[object.name='window'][property.name='innerWidth']",
+          message: "Use uiTraits / viewport helpers instead of reading window.innerWidth directly.",
+        },
+        {
+          selector: "MemberExpression[object.name='window'][property.name='innerHeight']",
+          message:
+            "Use uiTraits / viewport helpers instead of reading window.innerHeight directly.",
+        },
+        {
+          selector: "MemberExpression[object.name='window'][property.name='matchMedia']",
+          message: "Use MediaQueryStore or a uiTraits capability instead of window.matchMedia.",
+        },
+        {
+          selector: "CallExpression[callee.name='matchMedia']",
+          message: "Use MediaQueryStore or a uiTraits capability instead of matchMedia.",
+        },
+      ],
+    },
+  },
+
+  {
+    files: [
+      "src/lib/media.svelte.ts",
+      "src/lib/motion.svelte.ts",
+      "src/lib/pointer.ts",
+      "src/lib/ui-traits.svelte.ts",
+      "src/lib/viewport.ts",
+    ],
+    rules: {
+      "no-restricted-syntax": "off",
     },
   },
 
   {
     files: ["**/*.svelte"],
     rules: {
-      // Markdown and highlighted code are sanitized before `{@html}`.
-      "svelte/no-at-html-tags": "off",
+      "svelte/no-at-html-tags": "error",
       // Scroll, focus and terminal integration need direct DOM access.
       "svelte/no-dom-manipulating": "off",
       // Migrating every link/goto to SvelteKit's resolve() is tracked separately.
       "svelte/no-navigation-without-resolve": "off",
       // Fold compiler warnings into lint instead of leaving them to svelte-check.
       "svelte/valid-compile": "error",
+    },
+  },
+
+  {
+    // `{@html}` is limited to these explicitly reviewed renderers:
+    // DOMPurify-sanitized Markdown, Shiki output, and bundled SVG glyphs.
+    files: [
+      "src/lib/components/MarkdownText.svelte",
+      "src/lib/components/diff/ShikiDiff.svelte",
+      "src/lib/components/dock/CodeView.svelte",
+      "src/lib/components/agent/AgentIcon.svelte",
+    ],
+    rules: {
+      "svelte/no-at-html-tags": "off",
     },
   },
 
