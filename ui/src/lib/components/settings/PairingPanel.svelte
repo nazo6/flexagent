@@ -228,13 +228,13 @@
       </p>
 
       {#if switchesHub}
-        <p class="text-[12px] text-amber-600 dark:text-amber-400">
+        <p class="text-warn text-[12px]">
           {m.settings_pairing_switch_warning()}
         </p>
       {/if}
 
       {#if pairing?.sessions_truncated}
-        <p class="text-[12px] text-amber-600 dark:text-amber-400">
+        <p class="text-warn text-[12px]">
           {m.settings_pairing_truncated()}
         </p>
       {/if}

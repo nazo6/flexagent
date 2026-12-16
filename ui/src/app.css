@@ -17,6 +17,9 @@
 :root {
   --radius: 0.75rem;
   color-scheme: light;
+  /* Terminal surface stays a fixed dark tone across palettes for readability. */
+  --terminal-bg: #17140f;
+
   /* Motion constants. These describe interaction timing, not a palette role,
      so they stay identical across themes. */
   --motion-fast: 120ms;
@@ -257,6 +260,7 @@
   --color-warn-soft: var(--warn-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-terminal: var(--terminal-bg);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);

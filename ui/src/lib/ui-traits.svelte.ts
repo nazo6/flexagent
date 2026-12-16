@@ -12,7 +12,7 @@ import { MediaQueryStore } from "./media.svelte.ts";
  */
 const compact = new MediaQueryStore("(width < 64rem)");
 const coarse = new MediaQueryStore("(pointer: coarse)");
-const roomyHeader = new MediaQueryStore("(width >= 48rem)");
+const roomy = new MediaQueryStore("(width >= 48rem)");
 
 class UiTraits {
   /** The viewport is below `lg`; the shell has no room for a fixed sidebar. */
@@ -42,7 +42,12 @@ class UiTraits {
 
   /** The session header has room for the usage control next to the title. */
   get roomyHeader(): boolean {
-    return roomyHeader.matches;
+    return roomy.matches;
+  }
+
+  /** The diff viewer has room for the full Monaco editor instead of a unified diff. */
+  get richDiff(): boolean {
+    return roomy.matches;
   }
 }
 

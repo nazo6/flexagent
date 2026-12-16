@@ -18,7 +18,7 @@
 
   const drawer = createEdgeDrawer({
     isOpen: () => open,
-    width: () => panel?.offsetWidth ?? Math.min(320, window.innerWidth * 0.85),
+    width: () => panel?.offsetWidth ?? 320,
     panel: () => panel,
     onOpen: () => onopen(),
     onClose: () => onclose(),

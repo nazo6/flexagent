@@ -302,8 +302,8 @@
     bind:this={container}
     data-terminal=""
     class={fill
-      ? "min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border bg-[#17140f] p-1.5"
-      : "h-[50svh] min-h-48 w-full overflow-hidden rounded-lg border border-border bg-[#17140f] p-1.5"}
+      ? "min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border bg-terminal p-1.5"
+      : "h-[50svh] min-h-48 w-full overflow-hidden rounded-lg border border-border bg-terminal p-1.5"}
   ></div>
 
   <!-- Mobile virtual key bar (hidden on desktop) -->
