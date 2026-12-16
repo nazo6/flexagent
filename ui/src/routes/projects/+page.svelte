@@ -10,7 +10,7 @@
   import { shortId } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { problems } from "#lib/stores/problems.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { toast } from "svelte-sonner";
   import { createKeyedResource } from "#lib/stores/resource.svelte.ts";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
@@ -44,9 +44,9 @@
     return sync.nodes.find((node) => node.node_id === nodeId)?.name ?? shortId(nodeId);
   }
 
-  /** Open the new session dialog for this project (optionally scoped to a node and path). */
-  function openNewSession(projectId: string, bindingNodeId?: string, path?: string) {
-    sessionLauncher.launch({ project: projectId, node: bindingNodeId, path });
+  /** Open the new session draft for this project (optionally scoped to a node and path). */
+  function openNewSessionForProject(projectId: string, bindingNodeId?: string, path?: string) {
+    openNewSession({ project: projectId, node: bindingNodeId, path });
   }
 </script>
 
@@ -118,7 +118,7 @@
           onRefreshWorktrees={(projectId) => void worktrees.load(projectId)}
           onCreateWorktree={(projectId, nodeId) => worktreeDialog.openCreate(projectId, nodeId)}
           onPrune={(projectId, nodeId) => worktreeDialog.openPrune(projectId, nodeId)}
-          onNewSession={openNewSession}
+          onNewSession={openNewSessionForProject}
           onRemoveWorktree={(projectId, worktree) => worktreeDialog.openRemove(projectId, worktree)}
           onUnlinkBinding={(projectId, nodeId, path) => void unlinkBinding(projectId, nodeId, path)}
         />

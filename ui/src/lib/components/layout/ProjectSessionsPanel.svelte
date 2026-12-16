@@ -9,7 +9,7 @@
   import { m } from "#lib/paraglide/messages.js";
   import { sessionNeedsAttention, shortId } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import type { SidebarArchiveState } from "#lib/workbench/session-sections.ts";
   import { buildSessionRows, groupSessionSections } from "#lib/workbench/session-sections.ts";
   import {
@@ -192,7 +192,7 @@
   }
 
   function startSession(): void {
-    sessionLauncher.launch(
+    openNewSession(
       currentKey !== null && current !== null
         ? { project: projectId ?? undefined, node: current.nodeId, path: current.localPath }
         : { project: projectId ?? undefined },

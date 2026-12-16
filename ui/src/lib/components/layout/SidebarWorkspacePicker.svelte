@@ -2,7 +2,7 @@
   import * as Popover from "#lib/components/ui/popover/index.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { sessionCountLabel } from "#lib/workbench/labels.ts";
   import { workspaceRoute } from "#lib/workbench/route.ts";
   import {
@@ -71,7 +71,7 @@
 
   function newSessionHere(): void {
     if (projectId === null || currentEntry === null) return;
-    sessionLauncher.launch({
+    openNewSession({
       project: projectId,
       node: currentEntry.nodeId,
       path: currentEntry.localPath,

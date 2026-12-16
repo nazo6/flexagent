@@ -8,6 +8,7 @@
   import { uiTraits } from "#lib/ui-traits.svelte.ts";
   import { commandRegistry, type WorkbenchCommand } from "#lib/workbench/commands.svelte.ts";
   import { presetLabel, sidebarPanelLabel } from "#lib/workbench/labels.ts";
+  import type { NewSessionLaunchParams } from "#lib/workbench/new-session-draft.ts";
   import { PRESET_ORDER } from "#lib/workbench/presets.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { WorkbenchSidebarPanelId } from "#lib/workbench/types.ts";
@@ -24,6 +25,9 @@
     sessions: SessionSummary[];
     onNewSession: () => void;
     onOpenSession: (sessionId: string) => void;
+    newSessionOpen?: boolean;
+    newSessionParams?: NewSessionLaunchParams | null;
+    onCloseNewSession?: () => void;
   }
 
   let {
@@ -36,6 +40,9 @@
     sessions,
     onNewSession,
     onOpenSession,
+    newSessionOpen = false,
+    newSessionParams = null,
+    onCloseNewSession = () => {},
   }: Props = $props();
 
   const workspace = $derived<WorkspaceViewData>({
@@ -53,6 +60,12 @@
   const ctx = $derived({ nodeId, localPath });
 
   let paletteMode = $state<"commands" | "files" | null>(null);
+
+  // The draft view owns the main area; do not leave a palette over it when it
+  // opens and do not let workbench shortcuts rearrange the hidden layout.
+  $effect(() => {
+    if (newSessionOpen) paletteMode = null;
+  });
 
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const mod = isMac ? "⌘" : "Ctrl+";
@@ -181,6 +194,7 @@
    */
   function handleKeydown(event: KeyboardEvent): void {
     if (event.isComposing) return;
+    if (newSessionOpen) return;
     if (uiTraits.overlayPanels) return;
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
     const key = event.key.toLowerCase();
@@ -238,9 +252,21 @@
 <svelte:window onkeydowncapture={handleKeydown} />
 
 {#if uiTraits.overlayPanels}
-  <MobileWorkbench {workspace} onOpenPalette={() => openPalette("commands")} />
+  <MobileWorkbench
+    {workspace}
+    onOpenPalette={() => openPalette("commands")}
+    {newSessionOpen}
+    {newSessionParams}
+    {onCloseNewSession}
+  />
 {:else}
-  <DesktopWorkbench {workspace} onOpenPalette={() => openPalette("commands")} />
+  <DesktopWorkbench
+    {workspace}
+    onOpenPalette={() => openPalette("commands")}
+    {newSessionOpen}
+    {newSessionParams}
+    {onCloseNewSession}
+  />
 {/if}
 
 {#if paletteMode !== null}

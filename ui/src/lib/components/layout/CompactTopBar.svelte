@@ -3,7 +3,7 @@
   import ConnectionMenu from "#lib/components/ConnectionMenu.svelte";
   import ProblemBadge from "#lib/components/ProblemBadge.svelte";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { m } from "#lib/paraglide/messages.js";
   import MenuIcon from "@lucide/svelte/icons/menu";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -76,7 +76,7 @@
       class="hover:bg-accent flex size-8 items-center justify-center rounded-md border text-muted-foreground"
       title={m.shell_new_session()}
       aria-label={m.shell_new_session()}
-      onclick={() => sessionLauncher.launch()}
+      onclick={() => openNewSession()}
     >
       <PlusIcon class="size-4" />
     </button>

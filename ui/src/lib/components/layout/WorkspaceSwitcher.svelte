@@ -6,7 +6,7 @@
   import { getNodeAvailability } from "#lib/node-status.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { cn } from "#lib/utils.ts";
   import { buildProjectHome } from "#lib/workbench/project-home.ts";
   import { projectRoute, workspaceRoute } from "#lib/workbench/route.ts";
@@ -83,7 +83,7 @@
 
   function newSession(): void {
     open = false;
-    sessionLauncher.launch(
+    openNewSession(
       currentProjectId === null
         ? { node: current.nodeId, path: current.localPath }
         : { project: currentProjectId, node: current.nodeId, path: current.localPath },

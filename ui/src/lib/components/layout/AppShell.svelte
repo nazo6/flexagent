@@ -5,7 +5,6 @@
   import CompactTopBar from "./CompactTopBar.svelte";
   import MobileDrawer from "./MobileDrawer.svelte";
   import SidebarReopen from "./SidebarReopen.svelte";
-  import NewSessionDialog from "#lib/components/session/NewSessionDialog.svelte";
   import { countAttentionSessions } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
@@ -21,11 +20,15 @@
    */
   const SELF_SCROLLING_ROUTES = new Set([
     "/",
+    "/new",
     "/projects/[project_key]/workspaces/[node_id]/[path_key]",
   ]);
   const mainScrolls = $derived(!SELF_SCROLLING_ROUTES.has(page.route.id ?? ""));
   /** Session and workbench pages render their own top chrome. */
-  const SELF_CHROME_ROUTES = new Set(["/projects/[project_key]/workspaces/[node_id]/[path_key]"]);
+  const SELF_CHROME_ROUTES = new Set([
+    "/new",
+    "/projects/[project_key]/workspaces/[node_id]/[path_key]",
+  ]);
   const isSelfChromeRoute = $derived(SELF_CHROME_ROUTES.has(page.route.id ?? ""));
   const attentionCount = $derived(
     countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),
@@ -91,6 +94,4 @@
       onclose={() => layoutState.setMobileDrawer(false)}
     />
   {/if}
-
-  <NewSessionDialog />
 </div>

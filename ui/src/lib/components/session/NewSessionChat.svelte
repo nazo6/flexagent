@@ -53,7 +53,7 @@
   } from "#lib/session-prefs.ts";
   import { composerDrafts, NEW_SESSION_SCOPE } from "#lib/stores/composer-drafts.ts";
   import { openSessionById } from "#lib/workbench/session-navigation.ts";
-  import type { NewSessionLaunchParams } from "#lib/stores/session-launcher.svelte.ts";
+  import type { NewSessionLaunchParams } from "#lib/workbench/new-session-draft.ts";
   import { onDocumentHidden } from "#lib/visibility.ts";
   import { prefs } from "#lib/stores/prefs.svelte.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";

@@ -9,7 +9,7 @@
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { createKeyedResource } from "#lib/stores/resource.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { cn } from "#lib/utils.ts";
   import {
     buildProjectHome,
@@ -100,7 +100,7 @@
   }
 
   function newSession(nodeId?: string, localPath?: string): void {
-    sessionLauncher.launch({
+    openNewSession({
       project: project.project_id,
       node: nodeId,
       path: localPath,

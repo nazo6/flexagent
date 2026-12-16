@@ -21,7 +21,7 @@
   import type { NodeSummary, SessionSummary } from "#lib/generated/bindings.ts";
   import type { DockLauncherId } from "#lib/dock/registry.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { workspaceRoute } from "#lib/workbench/route.ts";
   import { motion } from "#lib/motion.svelte.ts";
   import {
@@ -491,7 +491,7 @@
     if (!sessionId || !session) return;
     // A message-scope agent can fork at a boundary. `last` agents must fork at
     // the current end, so their request intentionally omits the boundary.
-    sessionLauncher.launch({
+    openNewSession({
       forkSession: sessionId,
       project: session.project_id,
       node: session.node_id,
@@ -504,7 +504,7 @@
   /** Open a new session on the same node and working directory as this session. */
   function handleNewSessionHere() {
     if (!session) return;
-    sessionLauncher.launch({
+    openNewSession({
       project: session.project_id,
       node: session.node_id,
       path: session.local_path,
