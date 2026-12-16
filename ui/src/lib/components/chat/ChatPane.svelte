@@ -57,6 +57,9 @@
     compact?: boolean;
     activeTool?: DockLauncherId | null;
     onToggleTool?: (id: DockLauncherId) => void;
+    /** This chat tab is a temporary preview that the next open may replace. */
+    previewTab?: boolean;
+    onPinTab?: () => void;
   }
 
   let {
@@ -72,6 +75,8 @@
     compact = false,
     activeTool = null,
     onToggleTool = () => {},
+    previewTab = false,
+    onPinTab,
   }: Props = $props();
 
   /**
@@ -586,6 +591,8 @@
     {showDock}
     {showSidebarToggle}
     {compact}
+    {previewTab}
+    {onPinTab}
     bind:actionsCollapsed={headerCollapsed}
   />
 

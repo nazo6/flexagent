@@ -43,10 +43,10 @@ describe("WorkbenchStore", () => {
     expect(store.activePane?.activeKey).toBe("welcome");
   });
 
-  it("keeps the tree when another session opens in the same workspace", () => {
+  it("keeps the tree when another tab opens in the same workspace", () => {
     const { store } = newStore();
     store.setContext(context());
-    store.openChat("s1");
+    store.openChat("s1", { preview: false });
     store.openFile("/repo/a.ts");
 
     store.setContext(context());
@@ -90,6 +90,39 @@ describe("WorkbenchStore", () => {
     expect(store.activePane?.tabs.map((tab) => tab.kind)).toEqual(["chat"]);
     expect(leafTabs(store)).toHaveLength(2);
     expect(leafTabs(store)).toContainEqual(["welcome"]);
+  });
+
+  it("replaces a preview chat tab until it is pinned", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openChat("s1");
+    expect(store.activeTab).toMatchObject({ kind: "chat", sessionId: "s1", preview: true });
+
+    store.openChat("s2");
+    expect(store.activePane?.tabs.map((tab) => tab.kind === "chat" && tab.sessionId)).toEqual([
+      "s2",
+    ]);
+
+    store.pinTab(chatTabKey("s2"));
+    store.openChat("s3");
+    expect(store.activePane?.tabs.map((tab) => tab.kind === "chat" && tab.sessionId)).toEqual([
+      "s2",
+      "s3",
+    ]);
+  });
+
+  it("promotes a preview chat tab when it is opened pinned", () => {
+    const { store } = newStore();
+    store.setContext(context());
+    store.openChat("s1");
+    store.openChat("s1", { preview: false });
+    store.openChat("s2");
+
+    expect(store.activePane?.tabs.map((tab) => tab.kind === "chat" && tab.sessionId)).toEqual([
+      "s1",
+      "s2",
+    ]);
+    expect(store.activePane?.tabs[0]).toMatchObject({ kind: "chat", preview: false });
   });
 
   it("keeps one preview slot per pane", () => {
@@ -197,6 +230,11 @@ describe("WorkbenchStore", () => {
     const restored = new WorkbenchStore(storage);
     restored.setContext(context());
     expect(restored.activePane?.tabs.map((tab) => tab.kind)).toEqual(["chat", "file", "terminal"]);
+    expect(restored.activePane?.tabs[0]).toMatchObject({
+      kind: "chat",
+      sessionId: "s1",
+      preview: true,
+    });
     expect(restored.activePane?.tabs[1]).toMatchObject({
       kind: "file",
       path: "/repo/a.ts",
@@ -205,6 +243,38 @@ describe("WorkbenchStore", () => {
       line: 12,
       preview: false,
     });
+  });
+
+  it("restores legacy chat tabs without a preview flag as pinned", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        workspaces: {
+          [workspaceWorkbenchKey("node-1", "/repo")]: {
+            root: {
+              type: "leaf",
+              id: "pane-1",
+              tabs: [
+                { kind: "chat", sessionId: "legacy" },
+                { kind: "chat", sessionId: "preview", preview: true },
+              ],
+              activeKey: chatTabKey("end"),
+            },
+            activePaneId: "pane-1",
+            updatedAt: 1,
+          },
+        },
+      }),
+    );
+    const store = new WorkbenchStore(storage);
+    store.setContext(context());
+
+    expect(store.activePane?.tabs).toMatchObject([
+      { kind: "chat", sessionId: "legacy", preview: false },
+      { kind: "chat", sessionId: "preview", preview: true },
+    ]);
   });
 
   it("drops entries written by an unknown version", () => {
@@ -316,7 +386,7 @@ describe("WorkbenchStore", () => {
   it("applies a preset without dropping tabs", () => {
     const { store } = newStore();
     store.setContext(context());
-    store.openChat("s1");
+    store.openChat("s1", { preview: false });
     store.openFile("/repo/a.ts");
     store.openNewTerminal();
     const before = collectLeaves(store.root ?? { type: "leaf", id: "", tabs: [], activeKey: null })
@@ -418,7 +488,7 @@ describe("WorkbenchStore", () => {
   it("drops a tab onto an edge and prunes the empty source", () => {
     const { store } = newStore();
     store.setContext(context());
-    store.openChat("s1");
+    store.openChat("s1", { preview: false });
     store.openFile("/repo/a.ts");
     const firstPane = store.activePane;
     if (firstPane === null) throw new Error("missing pane");

@@ -481,8 +481,8 @@
     <button
       type="button"
       class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
-      title={m.dock_file_pin_tab()}
-      aria-label={m.dock_file_pin_tab()}
+      title={m.workbench_pin_tab()}
+      aria-label={m.workbench_pin_tab()}
       onclick={() => workbench.pinTab(tab.key)}
     >
       <PinIcon class="size-3.5" />

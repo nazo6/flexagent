@@ -22,6 +22,8 @@ export interface ChatTab {
   kind: "chat";
   key: string;
   sessionId: string;
+  /** Temporary tab that the next preview open replaces in the same pane. */
+  preview: boolean;
 }
 
 /** A file (or a single-file diff) opened as a workbench tab. */
@@ -153,8 +155,11 @@ export function tabKey(tab: WorkbenchTab): string {
   return tab.key;
 }
 
+/** A tab that can occupy a pane's temporary preview slot. */
+export type PreviewableTab = ChatTab | FileTab | DiffTab;
+
 /** Whether a tab can be a temporary preview tab. */
-export function isPreviewable(tab: WorkbenchTab): tab is FileTab | DiffTab {
-  if (tab.kind !== "file" && tab.kind !== "diff") return false;
+export function isPreviewable(tab: WorkbenchTab): tab is PreviewableTab {
+  if (tab.kind === "terminal" || tab.kind === "welcome") return false;
   return paneView(tab.kind).previewable;
 }

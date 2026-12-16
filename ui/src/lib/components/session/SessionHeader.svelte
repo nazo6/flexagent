@@ -24,6 +24,7 @@
   import MoreHorizontalIcon from "@lucide/svelte/icons/more-horizontal";
   import ListIcon from "@lucide/svelte/icons/list";
   import PanelLeftOpenIcon from "@lucide/svelte/icons/panel-left-open";
+  import PinIcon from "@lucide/svelte/icons/pin";
 
   interface Props {
     session: SessionSummary | null;
@@ -49,6 +50,9 @@
     showSidebarToggle?: boolean;
     /** Denser header for a chat tab inside a split pane. */
     compact?: boolean;
+    /** This chat tab is a temporary preview that the next open may replace. */
+    previewTab?: boolean;
+    onPinTab?: () => void;
     /**
      * The chat transcript asked the compact action row to step out of the way.
      * Bindable so the row can bring itself back before its restore timer fires.
@@ -75,6 +79,8 @@
     showDock = true,
     showSidebarToggle = true,
     compact = false,
+    previewTab = false,
+    onPinTab,
     actionsCollapsed = $bindable(false),
   }: Props = $props();
 
@@ -171,6 +177,17 @@
     {/if}
 
     {#if session}
+      {#if previewTab && onPinTab}
+        <button
+          type="button"
+          class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border border-border transition-colors"
+          title={m.workbench_pin_tab()}
+          aria-label={m.workbench_pin_tab()}
+          onclick={onPinTab}
+        >
+          <PinIcon class="size-4" />
+        </button>
+      {/if}
       <SessionActionsMenu
         {session}
         scope="session"

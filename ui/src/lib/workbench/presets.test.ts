@@ -13,11 +13,12 @@ import {
 function sampleRoot(): PaneNode {
   let root: PaneNode = createLeaf("pane-1");
   const tabs: WorkbenchTab[] = [
-    { kind: "chat", key: chatTabKey("s1"), sessionId: "s1" },
+    { kind: "chat", key: chatTabKey("s1"), sessionId: "s1", preview: false },
     {
       kind: "chat",
       key: chatTabKey("s2"),
       sessionId: "s2",
+      preview: false,
     },
     {
       kind: "file",
@@ -102,6 +103,7 @@ describe("workbench presets", () => {
       kind: "chat",
       key: chatTabKey("s1"),
       sessionId: "s1",
+      preview: false,
     });
     const result = applyPreset(root, "develop");
     const leaves = collectLeaves(result.root);

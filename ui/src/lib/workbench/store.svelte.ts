@@ -31,6 +31,7 @@ import {
   chatTabKey,
   diffTabKey,
   fileTabKey,
+  isPreviewable,
   isWorkbenchPreset,
   isWorkbenchSidebarPanelId,
   terminalTabKey,
@@ -57,6 +58,11 @@ export interface WorkbenchStorage {
 export interface OpenTabOptions {
   /** Target pane; defaults to the active pane. */
   paneId?: string;
+}
+
+export interface OpenChatOptions extends OpenTabOptions {
+  /** `true` (default) opens a temporary preview tab. */
+  preview?: boolean;
 }
 
 export interface OpenFileOptions extends OpenTabOptions {
@@ -95,6 +101,7 @@ const DEFAULT_PANE_ID = "pane-1";
 interface PersistedChatTab {
   kind: "chat";
   sessionId: string;
+  preview: boolean;
 }
 interface PersistedFileTab {
   kind: "file";
@@ -188,6 +195,7 @@ function restoreTab(value: unknown): WorkbenchTab | null {
         kind: "chat",
         key: chatTabKey(value.sessionId),
         sessionId: value.sessionId,
+        preview: value.preview === true,
       };
     }
     case "file": {
@@ -319,7 +327,7 @@ function maxTerminalSeq(node: PaneNode): number {
 function persistTab(tab: WorkbenchTab): PersistedTab {
   switch (tab.kind) {
     case "chat":
-      return { kind: "chat", sessionId: tab.sessionId };
+      return { kind: "chat", sessionId: tab.sessionId, preview: tab.preview };
     case "file":
       return {
         kind: "file",
@@ -608,8 +616,16 @@ export class WorkbenchStore {
     return draft !== null && draft.text !== draft.baselineText;
   }
 
-  openChat(sessionId: string, options: OpenTabOptions = {}): void {
-    this.openTab({ kind: "chat", key: chatTabKey(sessionId), sessionId }, options);
+  openChat(sessionId: string, options: OpenChatOptions = {}): void {
+    this.openTab(
+      {
+        kind: "chat",
+        key: chatTabKey(sessionId),
+        sessionId,
+        preview: options.preview ?? true,
+      },
+      options,
+    );
   }
 
   openFile(path: string, options: OpenFileOptions = {}): void {
@@ -698,7 +714,7 @@ export class WorkbenchStore {
     const workspace = this.workspace;
     if (workspace === null) return;
     const root = updateTab(workspace.root, key, (tab) =>
-      tab.kind === "file" || tab.kind === "diff" ? { ...tab, preview: false } : tab,
+      isPreviewable(tab) ? { ...tab, preview: false } : tab,
     );
     if (root === workspace.root) return;
     this.update((current) => ({ ...current, root }));

@@ -19,14 +19,15 @@ import {
 import {
   chatTabKey,
   fileTabKey,
+  isPreviewable,
   terminalTabKey,
   type ChatTab,
   type FileTab,
   type TerminalTab,
 } from "./types.ts";
 
-function chat(sessionId: string): ChatTab {
-  return { kind: "chat", key: chatTabKey(sessionId), sessionId };
+function chat(sessionId: string, preview = false): ChatTab {
+  return { kind: "chat", key: chatTabKey(sessionId), sessionId, preview };
 }
 
 function file(path: string, preview = false): FileTab {
@@ -233,11 +234,36 @@ describe("workbench tree", () => {
     expect(found?.tab.kind === "file" && found.tab.mode).toBe("diff");
   });
 
+  it("replaces a preview chat tab and keeps pinned chat tabs", () => {
+    const root = addTab(
+      addTab(addTab(createLeaf("pane-1"), "pane-1", chat("pinned")), "pane-1", chat("a", true)),
+      "pane-1",
+      chat("b", true),
+    );
+    if (root.type !== "leaf") throw new Error("expected leaf");
+    expect(root.tabs.map((tab) => tab.kind === "chat" && tab.sessionId)).toEqual(["pinned", "b"]);
+  });
+
+  it("promotes a preview chat when reopened pinned", () => {
+    const preview = addTab(createLeaf("pane-1"), "pane-1", chat("s1", true));
+    const pinned = addTab(preview, "pane-1", chat("s1", false));
+    if (pinned.type !== "leaf") throw new Error("expected leaf");
+    expect(pinned.tabs[0]).toMatchObject({ kind: "chat", preview: false });
+
+    const reopened = addTab(pinned, "pane-1", chat("s1", true));
+    if (reopened.type !== "leaf") throw new Error("expected leaf");
+    expect(reopened.tabs[0]).toMatchObject({ kind: "chat", preview: false });
+  });
+
   it("keeps at most one preview tab in a pane", () => {
-    const leaf = createLeaf("pane-1", [file("/repo/a.ts", true), file("/repo/b.ts", true)]);
-    const previews = leaf.tabs.filter((tab) => tab.kind === "file" && tab.preview);
+    const leaf = createLeaf("pane-1", [
+      chat("s1", true),
+      chat("s2", true),
+      file("/repo/a.ts", true),
+    ]);
+    const previews = leaf.tabs.filter((tab) => isPreviewable(tab) && tab.preview);
     expect(previews).toHaveLength(1);
-    expect(previews[0]?.key).toBe(fileTabKey("/repo/b.ts"));
+    expect(previews[0]?.key).toBe(fileTabKey("/repo/a.ts"));
   });
 
   it("clamps split ratios", () => {

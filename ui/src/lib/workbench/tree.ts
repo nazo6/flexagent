@@ -195,6 +195,9 @@ export function addTab(
 
 /** Keeps the existing position when reopening the same resource. */
 function mergeTab(current: WorkbenchTab, next: WorkbenchTab): WorkbenchTab {
+  if (current.kind === "chat" && next.kind === "chat") {
+    return { ...current, preview: current.preview && next.preview };
+  }
   if (current.kind === "file" && next.kind === "file") {
     return {
       ...current,

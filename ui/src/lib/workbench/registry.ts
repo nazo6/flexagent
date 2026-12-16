@@ -16,7 +16,7 @@ export interface PaneViewDefinition {
 }
 
 export const PANE_VIEWS: readonly PaneViewDefinition[] = [
-  { kind: "chat", previewable: false },
+  { kind: "chat", previewable: true },
   { kind: "file", previewable: true },
   { kind: "diff", previewable: true },
   { kind: "terminal", previewable: false },
