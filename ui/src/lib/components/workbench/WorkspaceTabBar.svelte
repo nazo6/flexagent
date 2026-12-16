@@ -220,10 +220,6 @@
           <span class={cn("truncate", preview && "italic")}>
             {labelOf(tab)}
           </span>
-          {#if preview}
-            <span class="bg-muted-foreground/50 size-1.5 shrink-0 rounded-full" aria-hidden="true"
-            ></span>
-          {/if}
         </button>
         {#if tab.kind !== "welcome"}
           <button
