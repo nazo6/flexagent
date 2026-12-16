@@ -18,6 +18,7 @@
     type ProjectHomeWorkspace,
   } from "#lib/workbench/project-home.ts";
   import { workspaceRoute } from "#lib/workbench/route.ts";
+  import { sessionCountLabel } from "#lib/workbench/labels.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -104,12 +105,6 @@
       node: nodeId,
       path: localPath,
     });
-  }
-
-  function sessionCountLabel(count: number): string {
-    return count === 1
-      ? m.project_home_session_count({ count })
-      : m.project_home_sessions_count({ count });
   }
 
   function refresh(): void {

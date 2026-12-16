@@ -16,6 +16,7 @@
   import SessionActionsMenu from "#lib/components/session/SessionActionsMenu.svelte";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
   import { sessionWorkspaceRoute } from "#lib/workbench/route.ts";
+  import { formatWorkspaceLabel } from "#lib/workbench/workspaces.ts";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
@@ -36,6 +37,10 @@
     showNode?: boolean;
     /** Show the git branch (when the project spans multiple worktrees/paths). */
     showBranch?: boolean;
+    /** Show the project badge (cross-project lists). */
+    showProject?: boolean;
+    /** Show the workspace badge (`branch @ node` or folder @ node). */
+    showWorkspace?: boolean;
     onNavigate?: () => void;
   }
 
@@ -45,6 +50,8 @@
     forked = false,
     showNode = false,
     showBranch = false,
+    showProject = false,
+    showWorkspace = false,
     onNavigate,
   }: Props = $props();
 
@@ -56,6 +63,15 @@
     if (showBranch && session.git_branch) parts.push(session.git_branch);
     return parts;
   });
+  const projectLabel = $derived(
+    sync.projects.find((project) => project.project_id === session.project_id)?.name ??
+      session.project_id,
+  );
+  const workspaceBadge = $derived(
+    showWorkspace
+      ? formatWorkspaceLabel(session.git_branch, session.local_path, session.node_id, sync.nodes)
+      : null,
+  );
   const isArchived = $derived(session.archived_at !== null);
   const isWaiting = $derived(isWaitingSessionStatus(session.status));
   const isError = $derived(session.archived_at === null && session.status === "error");
@@ -202,9 +218,29 @@
     {/if}
     <span class="flex min-w-0 flex-1 flex-col">
       <span class="truncate">{session.title}</span>
-      {#if sublineParts.length > 0}
-        <span class="text-muted-foreground truncate text-[10px] leading-tight font-normal">
-          {sublineParts.join(" · ")}
+      {#if showProject || workspaceBadge !== null || sublineParts.length > 0}
+        <span
+          class="text-muted-foreground mt-0.5 flex min-w-0 flex-wrap items-center gap-1 text-[10px] leading-tight font-normal"
+        >
+          {#if showProject}
+            <span
+              class="border-warn/25 bg-warn-soft/50 text-warn inline-flex max-w-full truncate rounded border px-1 py-px text-[9.5px] leading-tight font-semibold"
+            >
+              {projectLabel}
+            </span>
+          {/if}
+          {#if workspaceBadge !== null}
+            <span
+              class="border-border bg-chip text-muted-foreground inline-flex max-w-full items-center gap-0.5 truncate rounded border px-1 py-px font-mono text-[9.5px] leading-tight"
+              title={session.local_path}
+            >
+              <GitBranchIcon class="size-2.5 shrink-0" aria-hidden="true" />
+              <span class="truncate">{workspaceBadge}</span>
+            </span>
+          {/if}
+          {#if sublineParts.length > 0}
+            <span class="truncate">{sublineParts.join(" · ")}</span>
+          {/if}
         </span>
       {/if}
     </span>

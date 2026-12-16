@@ -54,7 +54,7 @@
   class:wco-sidebar-collapsed={!uiTraits.overlayNav && layoutState.sidebarCollapsed}
 >
   {#if !uiTraits.overlayNav && !layoutState.sidebarCollapsed}
-    <div class="flex h-full w-[264px] shrink-0 xl:w-[288px]">
+    <div class="flex h-full w-[300px] shrink-0 xl:w-[316px]">
       <AppSidebar />
     </div>
   {/if}

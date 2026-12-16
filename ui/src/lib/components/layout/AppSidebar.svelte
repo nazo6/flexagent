@@ -1,26 +1,36 @@
 <script lang="ts">
   import { page } from "$app/state";
+  import { untrack } from "svelte";
+  import AppMenu from "./AppMenu.svelte";
+  import AllProjectsPanel from "./AllProjectsPanel.svelte";
+  import ProjectSessionsPanel from "./ProjectSessionsPanel.svelte";
+  import SidebarProjectMenu from "./SidebarProjectMenu.svelte";
+  import SidebarWorkspacePicker from "./SidebarWorkspacePicker.svelte";
+  import ConnectionMenu from "#lib/components/ConnectionMenu.svelte";
+  import ProblemBadge from "#lib/components/ProblemBadge.svelte";
+  import SidebarPanelHost from "#lib/components/workbench/SidebarPanelHost.svelte";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
   import { decodeProjectId } from "#lib/workbench/route.ts";
+  import {
+    loadSidebarProject,
+    loadSidebarScope,
+    saveSidebarProject,
+    saveSidebarScope,
+    type SidebarScope,
+  } from "#lib/workbench/sidebar-prefs.ts";
+  import { WORKSPACE_TOOLS } from "#lib/workbench/sidebar-tools.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
-  import type { WorkbenchSidebarPanelId } from "#lib/workbench/types.ts";
-  import { buildWorkspaceEntries, resolveCurrentProjectId } from "#lib/workbench/workspaces.ts";
-  import AppMenu from "./AppMenu.svelte";
-  import ProjectSwitcher from "./ProjectSwitcher.svelte";
-  import WorkspaceSwitcher from "./WorkspaceSwitcher.svelte";
-  import WorkspacesPanel from "./WorkspacesPanel.svelte";
-  import SidebarPanelHost from "#lib/components/workbench/SidebarPanelHost.svelte";
-  import BrandIcon from "#lib/components/BrandIcon.svelte";
-  import ConnectionMenu from "#lib/components/ConnectionMenu.svelte";
-  import ProblemBadge from "#lib/components/ProblemBadge.svelte";
-  import PanelLeftCloseIcon from "@lucide/svelte/icons/panel-left-close";
-  import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
-  import FileCodeIcon from "@lucide/svelte/icons/file-code";
-  import MessageSquareIcon from "@lucide/svelte/icons/message-square";
-  import SearchIcon from "@lucide/svelte/icons/search";
+  import {
+    buildProjectRows,
+    buildWorkspaceEntries,
+    projectSessionCounts,
+    resolveCurrentProjectId,
+  } from "#lib/workbench/workspaces.ts";
   import { cn } from "#lib/utils.ts";
+  import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+  import PanelLeftCloseIcon from "@lucide/svelte/icons/panel-left-close";
 
   interface Props {
     onNavigate?: () => void;
@@ -28,199 +38,198 @@
 
   let { onNavigate }: Props = $props();
 
-  let brand = $state<ReturnType<typeof BrandIcon> | null>(null);
+  const WORKBENCH_ROUTE = "/projects/[project_key]/workspaces/[node_id]/[path_key]";
+  const PROJECT_HOME_ROUTE = "/projects/[project_key]";
 
-  const workbenchRoute = $derived(
-    page.route.id === "/projects/[project_key]/workspaces/[node_id]/[path_key]",
-  );
+  let sidebarScope = $state<SidebarScope>(loadSidebarScope());
+  let sidebarProjectId = $state<string | null>(loadSidebarProject());
+  let syncedActiveProject: string | null | undefined = undefined;
+
+  const workbenchRoute = $derived(page.route.id === WORKBENCH_ROUTE);
   const current = $derived(workbenchRoute ? workbench.context : null);
-  const showWorkbenchPanels = $derived(workbenchRoute && current !== null);
-  const sidebarPanel: WorkbenchSidebarPanelId = $derived(
-    showWorkbenchPanels ? workbench.sidebarPanel : "workspaces",
-  );
-
   const entries = $derived(buildWorkspaceEntries(sync.projects, sync.sessions));
   const routeProjectId = $derived(
-    page.route.id === "/projects/[project_key]"
-      ? decodeProjectId(page.params.project_key ?? "")
-      : null,
+    page.route.id === PROJECT_HOME_ROUTE ? decodeProjectId(page.params.project_key ?? "") : null,
   );
-  const currentProjectId = $derived(
+  const activeProjectId = $derived(
     resolveCurrentProjectId(current, routeProjectId, entries, sync.sessions),
   );
-
-  const PANEL_BUTTONS: {
-    id: WorkbenchSidebarPanelId;
-    label: () => string;
-    icon: typeof MessageSquareIcon;
-  }[] = [
-    { id: "workspaces", label: () => m.workbench_panel_sessions(), icon: MessageSquareIcon },
-    { id: "files", label: () => m.workbench_panel_files(), icon: FolderTreeIcon },
-    { id: "changes", label: () => m.workbench_panel_changes(), icon: FileCodeIcon },
-    { id: "code-search", label: () => m.workbench_panel_search(), icon: SearchIcon },
-  ];
-
-  function handleLinkClick(): void {
-    onNavigate?.();
-  }
-
-  let panelTabs: HTMLDivElement | null = $state(null);
-  const activePanelLabel = $derived(
-    PANEL_BUTTONS.find((panel) => panel.id === sidebarPanel)?.label() ?? "",
+  const projectRows = $derived(
+    buildProjectRows(sync.projects, entries, projectSessionCounts(sync.projects)),
   );
+  const sidebarProject = $derived(
+    sync.projects.find((project) => project.project_id === sidebarProjectId) ??
+      sync.projects.find((project) => project.project_id === activeProjectId) ??
+      sync.projects[0] ??
+      null,
+  );
+  const sidebarProjectIdResolved = $derived(sidebarProject?.project_id ?? null);
+  const sidebarProjectName = $derived(sidebarProject?.name ?? null);
+  const sidebarProjectEntries = $derived(
+    sidebarProjectIdResolved === null
+      ? []
+      : entries.filter((entry) => entry.projectId === sidebarProjectIdResolved),
+  );
+  const showToolPanel = $derived(
+    workbenchRoute && current !== null && workbench.sidebarPanel !== "workspaces",
+  );
+  const sidebarPanel = $derived(showToolPanel ? workbench.sidebarPanel : "workspaces");
 
-  /** Activates a panel and moves focus with it (ARIA tabs pattern). */
-  function selectPanel(index: number): void {
-    const panel = PANEL_BUTTONS[index];
-    if (panel === undefined) return;
-    workbench.setSidebarPanel(panel.id);
-    panelTabs?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
+  // The project menu scopes this sidebar only. Follow the active workspace (or
+  // Project Home) when it changes, but never navigate the canvas from here.
+  $effect(() => {
+    const active = activeProjectId;
+    untrack(() => {
+      if (active === null) {
+        if (sidebarProjectId === null) {
+          const stored = loadSidebarProject();
+          if (stored !== null) sidebarProjectId = stored;
+        }
+        return;
+      }
+      if (syncedActiveProject === active) return;
+      syncedActiveProject = active;
+      if (sidebarProjectId !== active) {
+        sidebarProjectId = active;
+        saveSidebarProject(active);
+      }
+    });
+  });
+
+  function selectProject(projectId: string): void {
+    sidebarProjectId = projectId;
+    saveSidebarProject(projectId);
   }
 
-  function handlePanelKeydown(event: KeyboardEvent): void {
-    const activeIndex = PANEL_BUTTONS.findIndex((panel) => panel.id === sidebarPanel);
-    switch (event.key) {
-      case "ArrowRight":
-        event.preventDefault();
-        selectPanel((activeIndex + 1) % PANEL_BUTTONS.length);
-        break;
-      case "ArrowLeft":
-        event.preventDefault();
-        selectPanel((activeIndex - 1 + PANEL_BUTTONS.length) % PANEL_BUTTONS.length);
-        break;
-      case "Home":
-        event.preventDefault();
-        selectPanel(0);
-        break;
-      case "End":
-        event.preventDefault();
-        selectPanel(PANEL_BUTTONS.length - 1);
-        break;
-    }
-  }
-
-  /**
-   * Replay the brand reveal on a plain primary click. Modifier clicks open the
-   * link elsewhere, so they leave the logo as a static mark.
-   */
-  function handleBrandClick(event: MouseEvent): void {
-    if (
-      event.button === 0 &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.shiftKey &&
-      !event.altKey
-    ) {
-      brand?.replay();
-    }
-    handleLinkClick();
+  function selectScope(scope: SidebarScope): void {
+    if (sidebarScope === scope) return;
+    sidebarScope = scope;
+    saveSidebarScope(scope);
   }
 </script>
 
-<aside class="bg-sidebar flex h-full w-full flex-col border-r border-border">
-  <!-- Sidebar header. In a Window Controls Overlay window this is the left
-       half of the title bar; see the `.wco-*` rules in app.css. -->
-  <div
-    class="wco-titlebar wco-sidebar-header flex items-center justify-between border-b border-border px-3 py-2"
-  >
-    <a
-      href="/projects"
-      class="flex items-center gap-2 font-semibold tracking-tight hover:opacity-80 transition-opacity"
-      onclick={handleBrandClick}
+<aside class="bg-sidebar border-border flex h-full w-full min-h-0 flex-col border-r">
+  {#if showToolPanel}
+    <!-- Workspace-local tools replace the sidebar body while selected. -->
+    <div
+      class="wco-titlebar wco-sidebar-header flex shrink-0 items-center gap-1 border-b border-border py-1.5 pr-10 pl-1.5 lg:pr-1.5"
     >
-      <BrandIcon bind:this={brand} class="size-6" />
-      <span class="text-sm">FlexAgent</span>
-    </a>
-    <button
-      type="button"
-      class="hover:bg-accent text-muted-foreground hover:text-foreground hidden size-7 items-center justify-center rounded-md border lg:flex"
-      onclick={() => layoutState.toggleSidebar()}
-      title={m.shell_hide_sidebar()}
-      aria-label={m.shell_hide_sidebar()}
-    >
-      <PanelLeftCloseIcon class="size-4" />
-    </button>
-  </div>
-
-  {#if currentProjectId !== null}
-    <div class="border-b border-border p-1.5">
-      <ProjectSwitcher {currentProjectId} {onNavigate} />
-      {#if current !== null}
-        <div class="mt-1">
-          <WorkspaceSwitcher {current} {onNavigate} />
-        </div>
-      {/if}
-    </div>
-  {/if}
-
-  {#if showWorkbenchPanels}
-    <div class="border-b border-border p-1">
-      <div
-        bind:this={panelTabs}
-        class="flex items-stretch gap-0.5"
-        role="tablist"
-        aria-label={m.workbench_panels()}
-        tabindex="-1"
-        onkeydown={handlePanelKeydown}
+      <button
+        type="button"
+        class="text-muted-foreground hover:bg-accent/50 hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
+        title={m.workbench_panel_sessions()}
+        aria-label={m.workbench_panel_sessions()}
+        onclick={() => workbench.setSidebarPanel("workspaces")}
       >
-        {#each PANEL_BUTTONS as panel (panel.id)}
-          {@const Icon = panel.icon}
+        <ChevronLeftIcon class="size-4 shrink-0" />
+      </button>
+      <SidebarWorkspacePicker
+        projectId={sidebarProjectIdResolved}
+        projectName={sidebarProjectName}
+        entries={sidebarProjectEntries}
+        {current}
+        {onNavigate}
+      />
+      <div class="flex shrink-0 items-center gap-0.5">
+        {#each WORKSPACE_TOOLS as tool (tool.id)}
+          {@const Icon = tool.icon}
           <button
             type="button"
-            role="tab"
-            aria-selected={sidebarPanel === panel.id}
-            aria-controls="sidebar-panel"
-            tabindex={sidebarPanel === panel.id ? 0 : -1}
             class={cn(
-              "flex min-w-0 flex-1 flex-col items-center gap-0 rounded-md px-0.5 py-0.5 text-[10px] font-semibold leading-tight transition-colors select-none",
-              sidebarPanel === panel.id
-                ? "bg-selection text-foreground ring-1 ring-signal/40 ring-inset"
+              "flex size-6 items-center justify-center rounded-md transition-colors",
+              workbench.sidebarPanel === tool.id
+                ? "bg-selection text-foreground"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
             )}
-            title={panel.label()}
-            onclick={() => workbench.setSidebarPanel(panel.id)}
+            title={tool.label()}
+            aria-label={tool.label()}
+            aria-pressed={workbench.sidebarPanel === tool.id}
+            onclick={() => workbench.setSidebarPanel(tool.id)}
           >
             <Icon class="size-3.5" />
-            <span class="w-full truncate text-center">{panel.label()}</span>
           </button>
         {/each}
       </div>
     </div>
-  {/if}
 
-  {#if sidebarPanel === "workspaces"}
-    <div
-      id="sidebar-panel"
-      role="tabpanel"
-      tabindex="0"
-      aria-label={activePanelLabel}
-      class="flex min-h-0 flex-1 flex-col"
-    >
-      <WorkspacesPanel {current} {onNavigate} />
-    </div>
-  {:else}
-    <div
-      id="sidebar-panel"
-      role="tabpanel"
-      tabindex="0"
-      aria-label={activePanelLabel}
-      class="min-h-0 flex-1 overflow-hidden"
-    >
+    <div class="min-h-0 flex-1 overflow-hidden">
       <SidebarPanelHost panel={sidebarPanel} {onNavigate} />
     </div>
+  {:else}
+    <!-- Project scope and session tabs share one compact top row. -->
+    <div
+      class="wco-titlebar wco-sidebar-header flex shrink-0 items-center gap-1.5 border-b border-border py-1.5 pr-10 pl-2 lg:pr-2"
+    >
+      <SidebarProjectMenu
+        projectId={sidebarProjectIdResolved}
+        rows={projectRows}
+        onSelect={selectProject}
+        {onNavigate}
+      />
+      <div
+        class="border-border bg-background ml-auto inline-flex shrink-0 items-center gap-0.5 rounded-md border p-0.5"
+        role="tablist"
+        aria-label={m.shell_session_scope()}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sidebarScope === "project"}
+          class={cn(
+            "rounded-sm px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors",
+            sidebarScope === "project"
+              ? "bg-selection text-foreground ring-signal/30 ring-1 ring-inset"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+          onclick={() => selectScope("project")}
+        >
+          {m.shell_scope_project()}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sidebarScope === "all"}
+          class={cn(
+            "rounded-sm px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors",
+            sidebarScope === "all"
+              ? "bg-selection text-foreground ring-signal/30 ring-1 ring-inset"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+          onclick={() => selectScope("all")}
+        >
+          {m.shell_scope_all_projects()}
+        </button>
+      </div>
+    </div>
+
+    <div class="flex min-h-0 flex-1 flex-col">
+      {#if sidebarScope === "project"}
+        <ProjectSessionsPanel
+          projectId={sidebarProjectIdResolved}
+          projectName={sidebarProjectName}
+          {entries}
+          {current}
+          {onNavigate}
+        />
+      {:else}
+        <AllProjectsPanel {onNavigate} />
+      {/if}
+    </div>
   {/if}
 
-  <!-- Footer: app destinations, problems and the connection target selector. -->
-  <div class="border-border flex flex-col gap-1.5 border-t p-2">
+  <div class="flex h-[30px] shrink-0 items-center gap-1 border-t border-border px-1.5">
     <AppMenu {onNavigate} />
-    {#if current === null}
-      <div class="flex items-center gap-1.5">
-        <ProblemBadge label class="min-w-0 flex-1 justify-start" />
-        <ConnectionMenu variant="scope" class="min-w-0 flex-1" />
-      </div>
-    {:else}
-      <ProblemBadge label class="w-full justify-start" />
-      <ConnectionMenu variant="scope" />
-    {/if}
+    <span class="flex-1"></span>
+    <ProblemBadge class="h-6 min-w-6 px-1.5 text-[10px]" />
+    <button
+      type="button"
+      class="text-muted-foreground hover:bg-accent hover:text-foreground hidden size-6 shrink-0 items-center justify-center rounded-md transition-colors lg:flex"
+      title={m.shell_hide_sidebar()}
+      aria-label={m.shell_hide_sidebar()}
+      onclick={() => layoutState.toggleSidebar()}
+    >
+      <PanelLeftCloseIcon class="size-3.5" />
+    </button>
+    <ConnectionMenu variant="scope-compact" align="end" />
   </div>
 </aside>
