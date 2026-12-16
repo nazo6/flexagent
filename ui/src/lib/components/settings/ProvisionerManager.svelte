@@ -300,7 +300,7 @@
           <Input
             id="provisioner-description"
             bind:value={form.description}
-            placeholder="Local Docker sandbox"
+            placeholder={m.settings_provisioner_description_placeholder()}
             class="text-[13px]"
           />
         </div>

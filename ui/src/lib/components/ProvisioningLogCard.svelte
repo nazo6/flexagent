@@ -24,7 +24,7 @@
       onclick={() => (open = !open)}
     >
       <WrenchIcon class="size-3.5" />
-      Environment Provisioning Log
+      {m.chat_provisioning_log_title()}
       <Badge variant="secondary">
         {lines.length === 1
           ? m.chat_provisioning_line({ count: lines.length })

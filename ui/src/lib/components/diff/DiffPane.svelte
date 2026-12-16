@@ -70,8 +70,8 @@
 
   const scopeOptions: { value: Scope; label: string }[] = [
     { value: "session", label: m.diff_scope_session() },
-    { value: "branch_base", label: "Worktree: vs Base" },
-    { value: "uncommitted", label: "Worktree: vs HEAD" },
+    { value: "branch_base", label: m.diff_scope_worktree_base() },
+    { value: "uncommitted", label: m.diff_scope_worktree_head() },
   ];
 </script>
 

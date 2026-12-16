@@ -303,7 +303,7 @@
               {#if tool.diff !== null}
                 <div class="flex flex-col gap-1">
                   <div class="flex items-center gap-2">
-                    <span class="text-muted-foreground text-[11px]">Diff:</span>
+                    <span class="text-muted-foreground text-[11px]">{m.chat_tool_diff()}</span>
                     {#if canOpenInWorkbench}
                       <button
                         type="button"

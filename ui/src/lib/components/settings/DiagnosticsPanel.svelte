@@ -97,11 +97,31 @@
         {/each}
       </ul>
       <div class="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        <span>dropped {diagnostics.health.counters.dropped_events}</span>
-        <span>lagged {diagnostics.health.counters.lagged_broadcasts}</span>
-        <span>replay failures {diagnostics.health.counters.replay_failures}</span>
-        <span>outbox retries {diagnostics.health.counters.outbox_retries}</span>
-        <span>push failures {diagnostics.health.counters.push_failures}</span>
+        <span
+          >{m.settings_health_counter_dropped({
+            count: diagnostics.health.counters.dropped_events,
+          })}</span
+        >
+        <span
+          >{m.settings_health_counter_lagged({
+            count: diagnostics.health.counters.lagged_broadcasts,
+          })}</span
+        >
+        <span
+          >{m.settings_health_counter_replay_failures({
+            count: diagnostics.health.counters.replay_failures,
+          })}</span
+        >
+        <span
+          >{m.settings_health_counter_outbox_retries({
+            count: diagnostics.health.counters.outbox_retries,
+          })}</span
+        >
+        <span
+          >{m.settings_health_counter_push_failures({
+            count: diagnostics.health.counters.push_failures,
+          })}</span
+        >
       </div>
     </Card>
   {/if}

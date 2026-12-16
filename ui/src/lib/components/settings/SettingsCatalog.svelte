@@ -148,7 +148,7 @@
       if (targetNode !== node || currentLoadKey !== key) return;
       nodeSnapshot = updated;
       syncNodeForm();
-      toast.success("Saved node settings.");
+      toast.success(m.settings_catalog_node_saved());
     } catch (cause) {
       toast.error(errorMessage(cause));
     }
@@ -168,7 +168,7 @@
       if (currentLoadKey !== key) return;
       hubSnapshot = updated;
       syncHubForm();
-      toast.success("Saved hub settings.");
+      toast.success(m.settings_catalog_hub_saved());
     } catch (cause) {
       toast.error(errorMessage(cause));
     }
@@ -200,7 +200,7 @@
       if (currentLoadKey !== loadKey) return;
       secrets = response.secrets;
       secretForm = { key: "", description: "", value: "" };
-      toast.success("Secret saved (the value is write-only and never returned).");
+      toast.success(m.settings_catalog_secret_saved());
     } catch (cause) {
       toast.error(errorMessage(cause));
     }
@@ -211,7 +211,7 @@
       toast.error(m.settings_node_not_loaded());
       return;
     }
-    if (!confirm(`Delete secret "${secret.id}"?`)) return;
+    if (!window.confirm(m.settings_catalog_secret_delete_confirm({ id: secret.id }))) return;
     const currentSection = section;
     const node = targetNode;
     const loadKey = currentLoadKey;
@@ -225,7 +225,7 @@
           : await sync.connection.client.deleteNodeSecret(node, secret.id);
       if (currentLoadKey !== loadKey) return;
       secrets = response.secrets;
-      toast.success(`Deleted secret "${secret.id}".`);
+      toast.success(m.settings_catalog_secret_deleted({ id: secret.id }));
     } catch (cause) {
       toast.error(errorMessage(cause));
     }
@@ -254,42 +254,42 @@
         ? hubSnapshot
           ? [
               {
-                label: "Data directory",
+                label: m.settings_catalog_data_directory(),
                 value: hubSnapshot.bootstrap.data_dir.value,
                 source: hubSnapshot.bootstrap.data_dir.source,
               },
               {
-                label: "Listen address",
+                label: m.settings_catalog_listen_address(),
                 value: hubSnapshot.bootstrap.listen_addr.value,
                 source: hubSnapshot.bootstrap.listen_addr.source,
               },
               {
-                label: "Allowed hosts",
+                label: m.settings_catalog_allowed_hosts(),
                 value: hubSnapshot.bootstrap.allowed_hosts.value.join(", ") || "-",
                 source: hubSnapshot.bootstrap.allowed_hosts.source,
               },
               {
-                label: "Allowed origins",
+                label: m.settings_catalog_allowed_origins(),
                 value: hubSnapshot.bootstrap.allowed_origins.value.join(", ") || "-",
                 source: hubSnapshot.bootstrap.allowed_origins.source,
               },
               {
-                label: "Log level",
+                label: m.settings_catalog_log_level(),
                 value: hubSnapshot.bootstrap.log_level.value,
                 source: hubSnapshot.bootstrap.log_level.source,
               },
               {
-                label: "Log file",
+                label: m.settings_catalog_log_file(),
                 value: hubSnapshot.bootstrap.log_file.value ?? "-",
                 source: hubSnapshot.bootstrap.log_file.source,
               },
               {
-                label: "Log format",
+                label: m.settings_catalog_log_format(),
                 value: hubSnapshot.bootstrap.log_format.value,
                 source: hubSnapshot.bootstrap.log_format.source,
               },
               {
-                label: "No color",
+                label: m.settings_catalog_no_color(),
                 value: String(hubSnapshot.bootstrap.log_no_color.value),
                 source: hubSnapshot.bootstrap.log_no_color.source,
               },
@@ -298,37 +298,37 @@
         : nodeSnapshot
           ? [
               {
-                label: "Data directory",
+                label: m.settings_catalog_data_directory(),
                 value: nodeSnapshot.bootstrap.data_dir.value,
                 source: nodeSnapshot.bootstrap.data_dir.source,
               },
               {
-                label: "Node ID",
+                label: m.settings_node_id(),
                 value: nodeSnapshot.bootstrap.node_id.value,
                 source: nodeSnapshot.bootstrap.node_id.source,
               },
               {
-                label: "Listen address",
+                label: m.settings_catalog_listen_address(),
                 value: nodeSnapshot.bootstrap.listen_addr.value,
                 source: nodeSnapshot.bootstrap.listen_addr.source,
               },
               {
-                label: "Log level",
+                label: m.settings_catalog_log_level(),
                 value: nodeSnapshot.bootstrap.log_level.value,
                 source: nodeSnapshot.bootstrap.log_level.source,
               },
               {
-                label: "Log file",
+                label: m.settings_catalog_log_file(),
                 value: nodeSnapshot.bootstrap.log_file.value ?? "-",
                 source: nodeSnapshot.bootstrap.log_file.source,
               },
               {
-                label: "Log format",
+                label: m.settings_catalog_log_format(),
                 value: nodeSnapshot.bootstrap.log_format.value,
                 source: nodeSnapshot.bootstrap.log_format.source,
               },
               {
-                label: "No color",
+                label: m.settings_catalog_no_color(),
                 value: String(nodeSnapshot.bootstrap.log_no_color.value),
                 source: nodeSnapshot.bootstrap.log_no_color.source,
               },
@@ -350,17 +350,17 @@
   const dataFiles = $derived<{ name: string; use: string }[]>(
     targetNode === ""
       ? [
-          { name: "auth_token", use: "Hub-only Web access token for browsers and CLI" },
-          { name: "hub.db", use: "Hub settings, project projection and audit log" },
-          { name: "vapid.json", use: "Web Push VAPID keypair" },
-          { name: "secrets/", use: "Write-only secret values (0600)" },
+          { name: "auth_token", use: m.settings_catalog_data_file_hub_auth_token() },
+          { name: "hub.db", use: m.settings_catalog_data_file_hub_db() },
+          { name: "vapid.json", use: m.settings_catalog_data_file_vapid_json() },
+          { name: "secrets/", use: m.settings_catalog_data_file_secrets() },
         ]
       : [
-          { name: "auth_token", use: "Node control API Bearer token for local CLI" },
-          { name: "node_token", use: "Node pairing token (set by fxg node pair)" },
-          { name: "node.db", use: "Node settings, sessions and audit log" },
-          { name: "secrets/", use: "Write-only secret values (0600)" },
-          { name: "worktrees/", use: "Git worktrees created by fxg" },
+          { name: "auth_token", use: m.settings_catalog_data_file_node_auth_token() },
+          { name: "node_token", use: m.settings_catalog_data_file_node_token() },
+          { name: "node.db", use: m.settings_catalog_data_file_node_db() },
+          { name: "secrets/", use: m.settings_catalog_data_file_secrets() },
+          { name: "worktrees/", use: m.settings_catalog_data_file_worktrees() },
         ],
   );
 </script>
@@ -378,10 +378,9 @@
 
   {#if section === "bootstrap"}
     <Card class="gap-2 p-4">
-      <h2 class="font-medium">Bootstrap (read-only)</h2>
+      <h2 class="font-medium">{m.settings_catalog_bootstrap_title()}</h2>
       <p class="text-muted-foreground text-[13px]">
-        Process start-up values from node.toml / hub.toml, environment variables and CLI flags.
-        Change them in the file and restart the process.
+        {m.settings_catalog_bootstrap_description()}
       </p>
       {#each filteredBootstrap as row (row.label)}
         <div class="flex flex-wrap items-center gap-2 border-b py-1.5 last:border-b-0">
@@ -392,17 +391,19 @@
       {/each}
       {#if filteredBootstrap.length === 0}
         <p class="text-muted-foreground text-[13px]">
-          {loading ? "Loading…" : "No values available."}
+          {loading ? m.common_loading() : m.settings_catalog_bootstrap_empty()}
         </p>
       {/if}
       <details class="border-t pt-2 text-[13px]">
         <summary class="hover:text-foreground cursor-pointer font-medium">
-          Data directory contents
+          {m.settings_catalog_data_contents_title()}
         </summary>
         <p class="text-muted-foreground mt-1 text-[12px]">
-          Files under <code>{dataDir || "the data directory"}</code>. Settings, runtime files and
-          logs live in their own roots; <code>fxg doctor</code> lists every path. Runtime files are recreated
-          on start; do not delete a file unless you know what it owns.
+          {m.settings_catalog_files_under()}
+          <code>{dataDir || m.settings_catalog_the_data_directory()}</code
+          >{m.settings_catalog_files_under_suffix()}
+          <code>fxg doctor</code>
+          {m.settings_catalog_doctor_lists()}
         </p>
         <ul class="mt-2 flex list-none flex-col gap-1 p-0">
           {#each dataFiles as file (file.name)}
@@ -416,19 +417,20 @@
     </Card>
   {:else if section === "machine"}
     <Card class="gap-3 p-4">
-      <h2 class="font-medium">Node settings</h2>
+      <h2 class="font-medium">{m.settings_catalog_node_settings_title()}</h2>
       <p class="text-muted-foreground text-[13px]">
-        Owned by <code>node.db</code> on the target node. Through the hub, writes are proxied and offline
-        nodes are read-only.
+        {m.settings_catalog_owned_by()}
+        <code>node.db</code>
+        {m.settings_catalog_node_settings_description_after()}
       </p>
       {#if nodeSnapshot}
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="grid gap-1.5">
-            <Label for="node-name">Display name</Label>
+            <Label for="node-name">{m.settings_search_display_name()}</Label>
             <Input id="node-name" bind:value={nodeForm.name} />
           </div>
           <div class="grid gap-1.5 sm:col-span-2">
-            <Label for="node-scan">Project scan directories (one per line)</Label>
+            <Label for="node-scan">{m.settings_catalog_project_scan_dirs()}</Label>
             <textarea
               id="node-scan"
               class="border-input bg-surface-raised min-h-24 rounded-md border p-2 font-mono text-[13px]"
@@ -441,47 +443,54 @@
             disabled={targetNode === "" || !isLoaded}
             onclick={() => void saveNode()}
           >
-            Save
+            {m.common_save()}
           </Button>
-          <span class="text-muted-foreground text-[13px]">revision {nodeForm.revision}</span>
+          <span class="text-muted-foreground text-[13px]">
+            {m.settings_catalog_revision({ revision: nodeForm.revision })}
+          </span>
         </div>
       {:else}
         <p class="text-muted-foreground text-[13px]">
-          {loading ? "Loading…" : "Node settings are unavailable."}
+          {loading ? m.common_loading() : m.settings_catalog_node_unavailable()}
         </p>
       {/if}
     </Card>
   {:else if section === "hub"}
     <Card class="gap-3 p-4">
-      <h2 class="font-medium">Hub</h2>
+      <h2 class="font-medium">{m.settings_catalog_hub_title()}</h2>
       <p class="text-muted-foreground text-[13px]">
-        Owned by <code>hub.db</code>: the Web Push contact claim.
+        {m.settings_catalog_owned_by()}
+        <code>hub.db</code>
+        {m.settings_catalog_hub_description_after()}
       </p>
       <div class="grid gap-1.5">
-        <Label for="vapid-subject">VAPID subject</Label>
+        <Label for="vapid-subject">{m.settings_catalog_vapid_subject()}</Label>
         <Input
           id="vapid-subject"
-          placeholder="mailto:admin@example.com"
+          placeholder={m.settings_catalog_vapid_subject_placeholder()}
           bind:value={hubForm.vapid_subject}
         />
       </div>
       <div class="flex items-center gap-2">
         <Button size="sm" disabled={hubSnapshot === null} onclick={() => void saveHub()}>
-          Save
+          {m.common_save()}
         </Button>
-        <span class="text-muted-foreground text-[13px]">revision {hubForm.revision}</span>
+        <span class="text-muted-foreground text-[13px]">
+          {m.settings_catalog_revision({ revision: hubForm.revision })}
+        </span>
       </div>
     </Card>
   {/if}
 
   {#if showSecrets}
     <Card class="gap-3 p-4">
-      <h2 class="font-medium">Secrets</h2>
+      <h2 class="font-medium">{m.settings_catalog_secrets_title()}</h2>
       <p class="text-muted-foreground text-[13px]">
-        Key-value secrets stored in the role data directory under <code>secrets/</code>. Values are
-        write-only and never returned by the API. Reference them in custom agents as
+        {m.settings_catalog_secrets_description_before()}
+        <code>secrets/</code>{m.settings_catalog_secrets_description_middle()}
         <code>@KEY</code>
-        or in provisioner environment variables as <code>KEY</code>.
+        {m.settings_catalog_secrets_description_after()}
+        <code>KEY</code>.
       </p>
       {#if secrets.length > 0}
         <ul class="flex list-none flex-col gap-1 p-0 text-[13px]">
@@ -494,16 +503,18 @@
                 class="h-6 px-1.5 text-[11px]"
                 onclick={() => void copySecretId(secret.id)}
               >
-                Copy key
+                {m.settings_catalog_copy_key()}
               </Button>
               {#if secret.description}
                 <span class="text-muted-foreground">{secret.description}</span>
               {/if}
               <Badge variant={secret.configured ? "secondary" : "outline"} class="text-[11px]">
-                {secret.configured ? "Configured" : "Missing"}
+                {secret.configured ? m.settings_catalog_configured() : m.settings_catalog_missing()}
               </Badge>
               {#if secret.used_by.length > 0}
-                <span class="text-muted-foreground">used by {secret.used_by.join(", ")}</span>
+                <span class="text-muted-foreground">
+                  {m.settings_catalog_used_by({ names: secret.used_by.join(", ") })}
+                </span>
               {/if}
               <div class="ml-auto flex gap-1">
                 <Button
@@ -513,7 +524,7 @@
                   onclick={() => void deleteSecret(secret)}
                   disabled={secret.used_by.length > 0}
                 >
-                  Delete
+                  {m.common_delete()}
                 </Button>
               </div>
             </li>
@@ -522,24 +533,24 @@
       {/if}
       <form class="grid gap-2 sm:grid-cols-4" onsubmit={saveSecret}>
         <Input
-          placeholder="Key (e.g. OPENAI_API_KEY)"
+          placeholder={m.settings_catalog_secret_key_placeholder()}
           aria-label={m.settings_secret_key_label()}
           bind:value={secretForm.key}
         />
         <Input
-          placeholder="Description (optional)"
+          placeholder={m.settings_catalog_secret_description_placeholder()}
           aria-label={m.settings_secret_description_label()}
           bind:value={secretForm.description}
         />
         <Input
           type="password"
-          placeholder="Value (write-only)"
+          placeholder={m.settings_catalog_secret_value_placeholder()}
           aria-label={m.settings_secret_value_label()}
           autocomplete="new-password"
           bind:value={secretForm.value}
         />
         <Button type="submit" disabled={secretForm.key.trim() === "" || secretForm.value === ""}>
-          Store secret
+          {m.settings_catalog_store_secret()}
         </Button>
       </form>
     </Card>

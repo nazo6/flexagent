@@ -12,6 +12,7 @@
  * there is a single place that renders the setting.
  */
 
+import { m } from "#lib/paraglide/messages.js";
 import type { SettingsScope, SettingsScopeRef, SettingsTabId } from "./settings-routes.ts";
 
 export type { SettingsScope, SettingsScopeRef, SettingsTabId };
@@ -25,167 +26,237 @@ export type SettingsSearchEntry = {
   keywords: string;
 };
 
-export const SETTINGS_SCOPE_LABELS: Record<SettingsScope, string> = {
-  hub: "Hub",
-  node: "Node",
-  browser: "Browser",
-};
+export function settingsScopeLabel(scope: SettingsScope): string {
+  switch (scope) {
+    case "hub":
+      return m.settings_scope_hub();
+    case "node":
+      return m.settings_scope_node();
+    case "browser":
+      return m.settings_scope_browser();
+  }
+}
 
-export const SETTINGS_TAB_LABELS: Record<SettingsTabId, string> = {
-  process: "Process",
-  general: "General",
-  pairing: "Hub connection",
-  tokens: "Pairing tokens",
-  provisioners: "Provisioners",
-  agents: "Agents",
-  audit: "Audit log",
-  appearance: "Appearance",
-  notifications: "Notifications",
-};
+export function settingsTabLabel(tab: SettingsTabId): string {
+  switch (tab) {
+    case "general":
+      return m.settings_tab_general();
+    case "process":
+      return m.settings_tab_process();
+    case "pairing":
+      return m.settings_tab_pairing();
+    case "tokens":
+      return m.settings_tab_tokens();
+    case "provisioners":
+      return m.settings_tab_provisioners();
+    case "agents":
+      return m.settings_tab_agents();
+    case "audit":
+      return m.settings_tab_audit();
+    case "appearance":
+      return m.settings_tab_appearance();
+    case "notifications":
+      return m.settings_tab_notifications();
+  }
+}
 
-export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
+interface SettingsSearchEntryDef {
+  scope: SettingsScopeRef;
+  tab: SettingsTabId;
+  label: () => string;
+  keywords: string;
+}
+
+const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntryDef[] = [
   {
     scope: "current",
     tab: "process",
-    label: "Data directory",
+    label: m.settings_catalog_data_directory,
     keywords: "path home flexagent directory",
   },
-  { scope: "current", tab: "process", label: "Node ID", keywords: "node identity id" },
   {
     scope: "current",
     tab: "process",
-    label: "Listen address",
+    label: m.settings_node_id,
+    keywords: "node identity id",
+  },
+  {
+    scope: "current",
+    tab: "process",
+    label: m.settings_catalog_listen_address,
     keywords: "port host bind address listen",
   },
   {
     scope: "node",
     tab: "pairing",
-    label: "Hub pairing",
+    label: m.settings_tab_pairing,
     keywords: "hub url token pairing connect central sync",
   },
   {
     scope: "current",
     tab: "process",
-    label: "Log level",
+    label: m.settings_catalog_log_level,
     keywords: "log level verbosity debug info trace",
   },
-  { scope: "current", tab: "process", label: "Log file", keywords: "log file path output" },
-  { scope: "current", tab: "process", label: "Log format", keywords: "log format json text" },
-  { scope: "current", tab: "process", label: "No color", keywords: "color colour ansi terminal" },
   {
     scope: "current",
     tab: "process",
-    label: "Component health",
+    label: m.settings_catalog_log_file,
+    keywords: "log file path output",
+  },
+  {
+    scope: "current",
+    tab: "process",
+    label: m.settings_catalog_log_format,
+    keywords: "log format json text",
+  },
+  {
+    scope: "current",
+    tab: "process",
+    label: m.settings_catalog_no_color,
+    keywords: "color colour ansi terminal",
+  },
+  {
+    scope: "current",
+    tab: "process",
+    label: m.settings_health_title,
     keywords: "health status db http sync disk",
   },
   {
     scope: "current",
     tab: "process",
-    label: "Emergency stop",
+    label: m.settings_emergency_stop_title,
     keywords: "kill switch stop all sessions processes pty emergency",
   },
-
-  { scope: "node", tab: "general", label: "Display name", keywords: "name label node title" },
   {
     scope: "node",
     tab: "general",
-    label: "Project scan directories",
+    label: m.settings_search_display_name,
+    keywords: "name label node title",
+  },
+  {
+    scope: "node",
+    tab: "general",
+    label: m.settings_search_project_scan_dirs,
     keywords: "projects scan folders directories workspace",
   },
-  { scope: "node", tab: "general", label: "Secrets", keywords: "secret key value environment env" },
-
-  { scope: "hub", tab: "general", label: "Hub settings", keywords: "hub settings central server" },
+  {
+    scope: "node",
+    tab: "general",
+    label: m.settings_catalog_secrets_title,
+    keywords: "secret key value environment env",
+  },
   {
     scope: "hub",
     tab: "general",
-    label: "VAPID subject",
+    label: m.settings_search_hub_settings,
+    keywords: "hub settings central server",
+  },
+  {
+    scope: "hub",
+    tab: "general",
+    label: m.settings_catalog_vapid_subject,
     keywords: "vapid push notification contact email mailto",
   },
   {
     scope: "hub",
     tab: "general",
-    label: "Web access token",
+    label: m.settings_client_token_title,
     keywords: "token auth login password regenerate",
   },
   {
     scope: "hub",
     tab: "tokens",
-    label: "Node pairing",
+    label: m.settings_search_node_pairing,
     keywords: "pair node token connect hub",
   },
   {
     scope: "hub",
     tab: "tokens",
-    label: "Pairing tokens",
+    label: m.settings_tab_tokens,
     keywords: "token issue revoke node pairing",
   },
   {
     scope: "hub",
     tab: "provisioners",
-    label: "Provisioners",
+    label: m.settings_tab_provisioners,
     keywords: "provisioner docker incus colab vm sandbox ephemeral",
   },
-
   {
     scope: "node",
     tab: "agents",
-    label: "ACP agents",
+    label: m.settings_search_acp_agents,
     keywords: "agent acp opencode install path",
   },
   {
     scope: "node",
     tab: "agents",
-    label: "Agent catalog",
+    label: m.settings_search_agent_catalog,
     keywords: "catalog update agents install",
   },
-  { scope: "node", tab: "agents", label: "Custom agent", keywords: "custom agent definition" },
-
+  {
+    scope: "node",
+    tab: "agents",
+    label: m.settings_search_custom_agent,
+    keywords: "custom agent definition",
+  },
   {
     scope: "browser",
     tab: "appearance",
-    label: "Theme",
+    label: m.settings_appearance_theme,
     keywords: "theme dark light mode appearance",
   },
   {
     scope: "browser",
     tab: "appearance",
-    label: "Motion",
+    label: m.settings_appearance_motion,
     keywords: "motion animation reduced motion accessibility speed",
   },
   {
     scope: "browser",
     tab: "appearance",
-    label: "Color palette",
+    label: m.settings_appearance_palette,
     keywords: "palette colors colour bone graphite moss",
   },
   {
     scope: "browser",
     tab: "appearance",
-    label: "Send shortcut",
+    label: m.settings_browser_send_shortcut,
     keywords: "shortcut keyboard enter send newline",
   },
   {
     scope: "browser",
     tab: "appearance",
-    label: "Pinned sessions",
+    label: m.settings_browser_pinned,
     keywords: "pin pinned sidebar sessions",
   },
   {
     scope: "browser",
     tab: "notifications",
-    label: "Web Push notifications",
+    label: m.settings_notifications_title,
     keywords: "push notifications web push browser alert permission banner",
   },
-
-  { scope: "current", tab: "audit", label: "Audit log", keywords: "audit log history events" },
+  {
+    scope: "current",
+    tab: "audit",
+    label: m.settings_tab_audit,
+    keywords: "audit log history events",
+  },
 ];
 
 /** Returns the entries matching `query`, in index order. */
 export function searchSettings(query: string): SettingsSearchEntry[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") return [];
-  return SETTINGS_SEARCH_ENTRIES.filter((entry) => {
-    const haystack = `${entry.label} ${entry.keywords} ${SETTINGS_TAB_LABELS[entry.tab]} ${SETTINGS_SCOPE_LABELS[entry.scope === "current" ? "hub" : entry.scope]}`;
+  return SETTINGS_SEARCH_ENTRIES.map((entry) => ({
+    scope: entry.scope,
+    tab: entry.tab,
+    label: entry.label(),
+    keywords: entry.keywords,
+  })).filter((entry) => {
+    const haystack = `${entry.label} ${entry.keywords} ${settingsTabLabel(entry.tab)} ${settingsScopeLabel(
+      entry.scope === "current" ? "hub" : entry.scope,
+    )}`;
     return haystack.toLowerCase().includes(needle);
   });
 }

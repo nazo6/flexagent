@@ -38,7 +38,7 @@ describe("formatRelativeTimeCompact", () => {
   const now = new Date(2026, 9, 1, 12, 0, 0).getTime();
 
   it("formats compact recent times", () => {
-    expect(formatRelativeTimeCompact(now - 2_000, now)).toBe("now");
+    expect(formatRelativeTimeCompact(now - 2_000, now)).toBe(m.lib_relative_now_short());
     expect(formatRelativeTimeCompact(now - 30_000, now)).toBe("30s");
     expect(formatRelativeTimeCompact(now - 120_000, now)).toBe("2m");
     expect(formatRelativeTimeCompact(now - 3 * 3_600_000, now)).toBe("3h");

@@ -480,7 +480,7 @@
             </button>
           {:else if item.exitCode !== null}
             <Badge variant={item.exitCode === 0 ? "secondary" : "destructive"}>
-              exit {item.exitCode}
+              {m.chat_tool_exit_code({ code: item.exitCode })}
             </Badge>
           {/if}
         </div>
