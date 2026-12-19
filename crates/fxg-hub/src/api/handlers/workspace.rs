@@ -9,8 +9,9 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::response::{IntoResponse, Response};
 use fxg_protocol::NodeId;
 use fxg_protocol::client_api::{
-    WorkspaceFsQuery, WorkspaceFsSearchQuery, WorkspaceGitCommitRequest, WorkspaceGitDiffQuery,
-    WorkspaceGitStatusQuery, WorkspaceGitSyncRequest,
+    WorkspaceFsGrepQuery, WorkspaceFsQuery, WorkspaceFsSearchQuery, WorkspaceFsWriteRequest,
+    WorkspaceGitCommitRequest, WorkspaceGitDiffQuery, WorkspaceGitStatusQuery,
+    WorkspaceGitSyncRequest,
 };
 use fxg_protocol::common::DiffScope;
 use fxg_protocol::node_hub::{NodeRpcRequest, NodeRpcResponse};
@@ -80,6 +81,58 @@ pub(crate) async fn workspace_fs_file(
         .await
     {
         Ok(NodeRpcResponse::WorkspaceFile { file }) => Json(file).into_response(),
+        Ok(_) => ApiError::internal("unexpected node RPC response").into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+pub(crate) async fn workspace_fs_write(
+    State(state): State<ApiState>,
+    UrlPath(node_id): UrlPath<String>,
+    Extension(client): Extension<ClientInfo>,
+    Json(request): Json<WorkspaceFsWriteRequest>,
+) -> Response {
+    match state
+        .hub
+        .execute_node_rpc(
+            &NodeId::from(node_id),
+            NodeRpcRequest::WorkspaceFsWrite {
+                path: request.path,
+                text: request.text,
+                expected_content_hash: request.expected_content_hash,
+            },
+            Some(client),
+        )
+        .await
+    {
+        Ok(NodeRpcResponse::WorkspaceFileWritten { file }) => Json(file).into_response(),
+        Ok(_) => ApiError::internal("unexpected node RPC response").into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+pub(crate) async fn workspace_fs_grep(
+    State(state): State<ApiState>,
+    UrlPath(node_id): UrlPath<String>,
+    Query(query): Query<WorkspaceFsGrepQuery>,
+    Extension(client): Extension<ClientInfo>,
+) -> Response {
+    let limit = query.limit.unwrap_or(50);
+    match state
+        .hub
+        .execute_node_rpc(
+            &NodeId::from(node_id),
+            NodeRpcRequest::WorkspaceFsGrep {
+                path: query.path,
+                query: query.q,
+                case_sensitive: query.case_sensitive.unwrap_or(false),
+                limit,
+            },
+            Some(client),
+        )
+        .await
+    {
+        Ok(NodeRpcResponse::WorkspaceFsGrep { response }) => Json(response).into_response(),
         Ok(_) => ApiError::internal("unexpected node RPC response").into_response(),
         Err(err) => err.into_response(),
     }

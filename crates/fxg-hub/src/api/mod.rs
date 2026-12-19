@@ -23,6 +23,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::Request;
 use axum::extract::ws::{Message, WebSocket};
 use axum::http::{HeaderMap, header};
@@ -223,6 +224,11 @@ pub(crate) struct ApiState {
 /// The caller must serve it with
 /// `axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())`
 /// (so the client IP is recorded in audit logs).
+/// Workspace file write body ceiling at the hub (the node caps text at 2 MiB;
+/// this leaves room for JSON escaping and the path). Axum's default is 2 MiB,
+/// which would reject a legal save.
+const WORKSPACE_WRITE_BODY_LIMIT: usize = 8 * 1024 * 1024;
+
 pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
     let state = ApiState {
         hub,
@@ -241,6 +247,10 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
         .route("/api/v1/auth/login", post(handlers::system::auth_login))
         .route("/api/v1/auth/logout", post(handlers::system::auth_logout))
         .route("/api/v1/projects", get(handlers::projects::list_projects))
+        .route(
+            "/api/v1/projects/{project_id}/overview",
+            get(handlers::projects::project_overview),
+        )
         .route(
             "/api/v1/drafts",
             get(handlers::drafts::list_drafts).post(handlers::drafts::create_draft),
@@ -359,6 +369,15 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
         .route(
             "/api/v1/nodes/{node_id}/workspace/fs/file",
             get(handlers::workspace::workspace_fs_file),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/workspace/fs/write",
+            post(handlers::workspace::workspace_fs_write)
+                .layer(DefaultBodyLimit::max(WORKSPACE_WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/v1/nodes/{node_id}/workspace/fs/grep",
+            get(handlers::workspace::workspace_fs_grep),
         )
         .route(
             "/api/v1/nodes/{node_id}/workspace/fs/search",

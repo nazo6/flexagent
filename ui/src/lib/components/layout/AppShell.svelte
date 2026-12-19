@@ -1,32 +1,42 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import AppSidebar from "./AppSidebar.svelte";
   import CompactTopBar from "./CompactTopBar.svelte";
   import MobileDrawer from "./MobileDrawer.svelte";
   import SidebarReopen from "./SidebarReopen.svelte";
-  import { sessionNeedsAttention } from "#lib/session-status.ts";
+  import NewSessionDialog from "#lib/components/session/NewSessionDialog.svelte";
+  import { countAttentionSessions } from "#lib/session-status.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { layoutState } from "#lib/stores/layout.svelte.ts";
   import { uiTraits } from "#lib/ui-traits.svelte.ts";
+  import { workbench } from "#lib/workbench/store.svelte.ts";
 
   let { children }: { children: Snippet } = $props();
 
   /**
    * Routes that fill the viewport and scroll inside themselves. `<main>` never
    * scrolls on these routes, so reserving a scrollbar gutter for it would only
-   * leave dead space on the right.
+   * leave dead space on the right. Entries must match `page.route.id` exactly.
    */
-  const SELF_SCROLLING_ROUTES = new Set(["/", "/sessions/[id]"]);
+  const SELF_SCROLLING_ROUTES = new Set([
+    "/",
+    "/projects/[project_key]/workspaces/[node_id]/[path_key]",
+  ]);
   const mainScrolls = $derived(!SELF_SCROLLING_ROUTES.has(page.route.id ?? ""));
-  /** Session pages render their own top chrome so mobile has a single header. */
-  const isSessionRoute = $derived(page.route.id === "/sessions/[id]");
+  /** Session and workbench pages render their own top chrome. */
+  const SELF_CHROME_ROUTES = new Set(["/projects/[project_key]/workspaces/[node_id]/[path_key]"]);
+  const isSelfChromeRoute = $derived(SELF_CHROME_ROUTES.has(page.route.id ?? ""));
   const attentionCount = $derived(
-    sync.sessions.filter((session) =>
-      sessionNeedsAttention(session, sync.hasUnseenActivity(session.session_id)),
-    ).length,
+    countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),
   );
   const drawerOpen = $derived(uiTraits.overlayNav && layoutState.mobileDrawerOpen);
+
+  // Leaving a workspace-bearing route drops the workbench context so file
+  // links on other screens do not target a hidden workbench.
+  $effect(() => {
+    if (!isSelfChromeRoute) untrack(() => workbench.setContext(null));
+  });
 
   // The drawer is only meaningful in the overlay shell. Drop the flag when the
   // window grows so shrinking back does not reopen a stale drawer.
@@ -51,14 +61,14 @@
 
   <div class="relative flex h-full flex-1 flex-col overflow-hidden" inert={drawerOpen}>
     {#if uiTraits.overlayNav}
-      {#if !isSessionRoute}
+      {#if !isSelfChromeRoute}
         <CompactTopBar {attentionCount} />
       {/if}
     {:else}
-      {#if layoutState.sidebarCollapsed && !isSessionRoute}
+      {#if layoutState.sidebarCollapsed && !isSelfChromeRoute}
         <SidebarReopen {attentionCount} />
       {/if}
-      {#if !isSessionRoute}
+      {#if !isSelfChromeRoute}
         <!-- Window Controls Overlay strip. Session pages use their own header
              as the title bar, so this only fills the strip for the shell routes
              and keeps the native controls off the content. -->
@@ -81,4 +91,6 @@
       onclose={() => layoutState.setMobileDrawer(false)}
     />
   {/if}
+
+  <NewSessionDialog />
 </div>

@@ -27,6 +27,20 @@ export function sessionNeedsAttention(
   );
 }
 
+/** Count sessions that currently need user attention (optionally skipping the open session). */
+export function countAttentionSessions(
+  sessions: SessionSummary[],
+  hasUnseen: (sessionId: string) => boolean,
+  excludeSessionId?: string | null,
+): number {
+  let count = 0;
+  for (const session of sessions) {
+    if (excludeSessionId != null && session.session_id === excludeSessionId) continue;
+    if (sessionNeedsAttention(session, hasUnseen(session.session_id))) count += 1;
+  }
+  return count;
+}
+
 /** Compact label for attention badges inside narrow session rows. */
 export function sessionAttentionBadgeLabel(status: SessionStatus): string | null {
   switch (status) {

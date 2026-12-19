@@ -111,6 +111,43 @@ async fn execute_inner(
             let file = crate::workspace::read_workspace_file(state, &path).await?;
             Ok(NodeRpcResponse::WorkspaceFile { file })
         }
+        NodeRpcRequest::WorkspaceFsWrite {
+            path,
+            text,
+            expected_content_hash,
+        } => {
+            let file = crate::workspace::write_workspace_file(
+                state,
+                &path,
+                &text,
+                expected_content_hash.as_deref(),
+            )
+            .await?;
+            state
+                .record_audit(
+                    fxg_db::audit::actions::WORKSPACE_FILE_WRITE,
+                    source,
+                    None,
+                    serde_json::json!({
+                        "path": file.path.clone(),
+                        "size": file.size,
+                        "content_hash": file.content_hash.clone(),
+                    }),
+                )
+                .await;
+            Ok(NodeRpcResponse::WorkspaceFileWritten { file })
+        }
+        NodeRpcRequest::WorkspaceFsGrep {
+            path,
+            query,
+            case_sensitive,
+            limit,
+        } => {
+            let response =
+                crate::workspace::grep_workspace(state, &path, &query, case_sensitive, limit)
+                    .await?;
+            Ok(NodeRpcResponse::WorkspaceFsGrep { response })
+        }
         NodeRpcRequest::WorkspaceFsSearch { path, query, limit } => {
             let response =
                 crate::workspace::search_workspace_files(state, &path, &query, limit).await?;

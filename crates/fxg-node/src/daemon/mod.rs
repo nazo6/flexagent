@@ -214,6 +214,9 @@ struct Inner {
     sessions_truncated: std::sync::atomic::AtomicBool,
     /// `NodeHello` resend trigger (on worktree changes / project registration)
     hello_refresh: tokio::sync::Notify,
+    /// Serializes workspace file writes so the optimistic-lock check and the
+    /// rename cannot interleave with another write from this node.
+    workspace_write_lock: tokio::sync::Mutex<()>,
 
     /// Process-local delivery counters exposed by diagnostics
     diagnostics_counters: std::sync::Arc<fxg_runtime::DiagnosticsCounters>,
@@ -237,6 +240,11 @@ impl std::fmt::Debug for DaemonState {
 }
 
 impl DaemonState {
+    /// Serializes workspace file writes within this node.
+    pub(crate) async fn lock_workspace_write(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.workspace_write_lock.lock().await
+    }
+
     /// Registers the shutdown sender used by the local shutdown endpoint.
     pub(crate) fn set_shutdown_sender(&self, sender: watch::Sender<bool>) {
         fxg_protocol::discard_with!(
@@ -336,6 +344,7 @@ impl DaemonState {
                 hub_target: watch::channel(None).0,
                 sessions_truncated: std::sync::atomic::AtomicBool::new(false),
                 hello_refresh: tokio::sync::Notify::new(),
+                workspace_write_lock: tokio::sync::Mutex::new(()),
                 diagnostics_counters: std::sync::Arc::new(fxg_runtime::DiagnosticsCounters::new()),
                 shutdown_tx: std::sync::OnceLock::new(),
             }),

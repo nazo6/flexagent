@@ -42,6 +42,15 @@ pub enum NodeError {
     /// The requested object does not exist
     #[error("not found: {0}")]
     NotFound(String),
+    /// A workspace file changed on disk after the client read it
+    /// (optimistic lock conflict; the client's text is kept for a manual merge)
+    #[error("file conflict at {}: {reason}", path.display())]
+    FileConflict {
+        /// Target file
+        path: PathBuf,
+        /// Why the write was rejected
+        reason: String,
+    },
     /// Invalid state or unmet precondition for the operation (e.g. missing configuration)
     #[error("invalid state: {0}")]
     InvalidState(String),
@@ -167,6 +176,7 @@ impl NodeError {
             Self::InvalidWorktree(_) => ErrorCode::WorktreeConflict,
             Self::Forbidden(_) => ErrorCode::Forbidden,
             Self::NotFound(_) => ErrorCode::NotFound,
+            Self::FileConflict { .. } => ErrorCode::RevisionMismatch,
             Self::InvalidState(_) | Self::InvalidSession(_) | Self::NonPersistableEvent(_) => {
                 ErrorCode::InvalidState
             }
@@ -242,6 +252,9 @@ impl NodeError {
             }
             Self::InvalidWorktree(_) | Self::NotARepository(_) | Self::Forbidden(_) => {
                 info = info.with_data_safety(DataSafety::Unchanged);
+            }
+            Self::FileConflict { .. } => {
+                info = info.with_data_safety(DataSafety::Preserved);
             }
             Self::Io { .. } | Self::Git { .. } => {
                 info = info.with_data_safety(DataSafety::Unknown);

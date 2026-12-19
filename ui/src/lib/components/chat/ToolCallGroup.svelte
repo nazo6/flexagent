@@ -3,7 +3,7 @@
   import { joinPath } from "#lib/dock/paths.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { motion } from "#lib/motion.svelte.ts";
-  import { dock } from "#lib/stores/dock.svelte.ts";
+  import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { TimelineItem } from "#lib/sync/reducer.ts";
   import { parseToolOutput } from "#lib/tool-output.ts";
   import { cn } from "#lib/utils.ts";
@@ -28,7 +28,7 @@
   let { tools }: Props = $props();
 
   let expandedDetails = $state<Record<string, boolean>>({});
-  const canOpenInDock = $derived(dock.context !== null);
+  const canOpenInWorkbench = $derived(workbench.context !== null);
 
   /**
    * Tool calls that just resolved while the reader was watching.
@@ -62,9 +62,9 @@
     flashTimers.clear();
   });
 
-  function openDiffInDock(tool: ToolItem): void {
-    if (tool.diff === null || dock.context === null) return;
-    dock.openFile(joinPath(dock.context.localPath, tool.diff.path), { mode: "diff" });
+  function openDiffInWorkbench(tool: ToolItem): void {
+    if (tool.diff === null || workbench.context === null) return;
+    workbench.openFile(joinPath(workbench.context.localPath, tool.diff.path), { mode: "diff" });
   }
 
   function toggleDetail(toolCallId: string, event: MouseEvent) {
@@ -304,11 +304,11 @@
                 <div class="flex flex-col gap-1">
                   <div class="flex items-center gap-2">
                     <span class="text-muted-foreground text-[11px]">Diff:</span>
-                    {#if canOpenInDock}
+                    {#if canOpenInWorkbench}
                       <button
                         type="button"
                         class="text-signal text-[11px] font-medium hover:underline"
-                        onclick={() => openDiffInDock(tool)}
+                        onclick={() => openDiffInWorkbench(tool)}
                       >
                         {m.chat_tool_open_in_dock()}
                       </button>

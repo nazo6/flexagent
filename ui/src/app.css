@@ -653,7 +653,17 @@
     app-region: drag;
   }
   .wco-titlebar
-    :is(a, button, input, select, textarea, label, [role="button"], [contenteditable="true"]) {
+    :is(
+      a,
+      button,
+      input,
+      select,
+      textarea,
+      label,
+      [role="button"],
+      [role="tab"],
+      [contenteditable="true"]
+    ) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
@@ -662,7 +672,8 @@
   .wco-titlebar-row,
   .wco-sidebar-header,
   .wco-main-titlebar,
-  .wco-fallback-titlebar {
+  .wco-fallback-titlebar,
+  .wco-workbench-top {
     height: var(--wco-titlebar-height);
   }
 
@@ -698,6 +709,14 @@
        native controls itself instead of relying on a sidebar rail. */
     .wco-sidebar-collapsed .wco-titlebar-row {
       padding-inline-start: calc(var(--wco-controls-left) + 1rem);
+    }
+
+    .wco-sidebar-collapsed .wco-workbench-topleft {
+      padding-inline-start: var(--wco-controls-left);
+    }
+
+    .wco-workbench-topright {
+      padding-inline-end: var(--wco-controls-right);
     }
   }
 }

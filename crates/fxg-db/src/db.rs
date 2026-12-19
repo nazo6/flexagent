@@ -3,10 +3,11 @@
 use std::path::Path;
 use std::time::Duration;
 
+use fxg_protocol::ProjectId;
 use fxg_protocol::client_api::{CreateDraftRequest, Draft, DraftListQuery, UpdateDraftRequest};
 use fxg_protocol::common::{
-    AuditLogEntry, ElicitationRequestEntry, NodeSummary, PermissionRequestEntry, ProjectSummary,
-    SearchHit, SessionSummary,
+    AuditLogEntry, ElicitationRequestEntry, NodeSummary, PermissionRequestEntry, ProjectOverview,
+    ProjectSummary, SearchHit, SessionSummary,
 };
 use fxg_protocol::events::{SessionEventBatch, SessionEventEnvelope, UnifiedEventPayload};
 use fxg_protocol::node_hub::SessionSyncState;
@@ -472,6 +473,14 @@ impl Db {
     /// Logical project list (including node / Worktree bindings).
     pub async fn list_projects(&self) -> Result<Vec<ProjectSummary>, DbError> {
         queries::list_projects(&self.pool).await
+    }
+
+    /// Project Home overview (per-workspace session counts and latest sessions).
+    pub async fn project_overview(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<ProjectOverview>, DbError> {
+        queries::project_overview(&self.pool, &project_id).await
     }
 
     /// Node list (including online state and ephemeral node attributes).

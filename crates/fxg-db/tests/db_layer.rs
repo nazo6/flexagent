@@ -190,6 +190,59 @@ async fn available_modes(db: &Db, session_id: &str) -> Vec<ModeInfo> {
 }
 
 #[tokio::test]
+async fn project_overview_keeps_the_node_for_each_session_only_workspace() {
+    let fixture = Fixture::new(Role::Hub).await;
+    // A binding can be removed while multiple paths of the same node still have
+    // sessions; each workspace must keep its node projection.
+    fixture
+        .db
+        .delete_project_binding(NODE_ID, LOCAL_PATH)
+        .await
+        .expect("unlink binding");
+
+    for (index, local_path) in ["/home/nazo/src/one", "/home/nazo/src/two"]
+        .into_iter()
+        .enumerate()
+    {
+        let session_id = SessionId::from(uuid_v7());
+        let created = SessionEventEnvelope {
+            event_id: uuid_v7().into(),
+            session_id,
+            node_seq: 1,
+            created_at: now_ms(),
+            payload: UnifiedEventPayload::SessionCreated {
+                node_id: NODE_ID.into(),
+                project_id: PROJECT_ID.into(),
+                project_name: "flexagent".to_owned(),
+                local_path: local_path.to_owned(),
+                git_branch: Some(format!("branch-{index}")),
+                is_worktree: false,
+                agent_id: "opencode2".to_owned(),
+                parent_session_id: None,
+                title: "New Session".to_owned(),
+            },
+        };
+        fixture.db.append_events(&[created]).await.expect("append");
+    }
+
+    let overview = fixture
+        .db
+        .project_overview(PROJECT_ID.into())
+        .await
+        .expect("overview")
+        .expect("project exists");
+
+    assert_eq!(overview.workspaces.len(), 2);
+    assert!(
+        overview
+            .workspaces
+            .iter()
+            .all(|workspace| workspace.node.is_some()),
+        "every session-only workspace keeps its node"
+    );
+}
+
+#[tokio::test]
 async fn migrations_create_single_schema_with_fts_and_triggers() {
     let db = Db::open_in_memory(Role::Node).await.expect("migrate");
 
@@ -2994,4 +3047,106 @@ async fn upgrade_purges_legacy_session_archived_events() {
             .expect("columns");
     assert!(!columns.iter().any(|name| name == "tray"));
     assert!(!columns.iter().any(|name| name == "vapid_subject"));
+}
+
+#[tokio::test]
+async fn project_overview_counts_workspaces_and_latest_session() {
+    let mut fixture = Fixture::new(Role::Hub).await;
+    let session_id = SessionId::from(fixture.session_id.clone());
+    let created = fixture.session_created();
+    let running = fixture.event(UnifiedEventPayload::StatusChanged {
+        status: SessionStatus::Running,
+        error_message: None,
+    });
+    fixture
+        .db
+        .append_events(&[created, running])
+        .await
+        .expect("append");
+
+    let overview = fixture
+        .db
+        .project_overview(PROJECT_ID.into())
+        .await
+        .expect("overview")
+        .expect("project exists");
+    assert_eq!(overview.project.running_session_count, 1);
+    assert_eq!(overview.project.waiting_session_count, 0);
+    assert_eq!(overview.project.error_session_count, 0);
+    assert_eq!(overview.workspaces.len(), 1);
+
+    let workspace = &overview.workspaces[0];
+    assert_eq!(workspace.node_id.as_str(), NODE_ID);
+    assert_eq!(workspace.local_path, LOCAL_PATH);
+    assert_eq!(workspace.session_counts.total, 1);
+    assert_eq!(workspace.session_counts.running, 1);
+    assert_eq!(
+        workspace
+            .latest_session
+            .as_ref()
+            .map(|session| session.session_id.clone()),
+        Some(session_id.clone())
+    );
+    assert!(workspace.node.is_some());
+
+    // Waiting is a separate project / workspace counter.
+    let waiting = fixture.event(UnifiedEventPayload::StatusChanged {
+        status: SessionStatus::WaitingPermission,
+        error_message: None,
+    });
+    fixture.db.append_events(&[waiting]).await.expect("append");
+    let overview = fixture
+        .db
+        .project_overview(PROJECT_ID.into())
+        .await
+        .expect("overview")
+        .expect("project exists");
+    assert_eq!(overview.project.running_session_count, 0);
+    assert_eq!(overview.project.waiting_session_count, 1);
+    assert_eq!(overview.workspaces[0].session_counts.waiting_permission, 1);
+    assert_eq!(overview.workspaces[0].session_counts.running, 0);
+    assert_eq!(overview.attention_sessions.len(), 1);
+    assert_eq!(
+        overview.attention_sessions[0].status,
+        SessionStatus::WaitingPermission
+    );
+
+    // Error is an attention counter and excludes archived sessions.
+    let error = fixture.event(UnifiedEventPayload::StatusChanged {
+        status: SessionStatus::Error,
+        error_message: Some("boom".to_owned()),
+    });
+    fixture.db.append_events(&[error]).await.expect("append");
+    let overview = fixture
+        .db
+        .project_overview(PROJECT_ID.into())
+        .await
+        .expect("overview")
+        .expect("project exists");
+    assert_eq!(overview.project.error_session_count, 1);
+    assert_eq!(overview.workspaces[0].session_counts.error, 1);
+    assert_eq!(overview.attention_sessions.len(), 1);
+    assert_eq!(overview.attention_sessions[0].status, SessionStatus::Error);
+
+    fixture
+        .db
+        .update_session_organization(
+            &session_id,
+            &fxg_protocol::client_api::UpdateSessionOrganizationRequest {
+                archived: Some(true),
+                pinned: None,
+            },
+        )
+        .await
+        .expect("archive");
+    let overview = fixture
+        .db
+        .project_overview(PROJECT_ID.into())
+        .await
+        .expect("overview")
+        .expect("project exists");
+    assert_eq!(overview.project.error_session_count, 0);
+    assert_eq!(overview.workspaces[0].session_counts.error, 0);
+    assert_eq!(overview.workspaces[0].session_counts.archived, 1);
+    assert!(overview.attention_sessions.is_empty());
 }

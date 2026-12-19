@@ -3,7 +3,8 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import MarkdownText from "./MarkdownText.svelte";
-import { dock } from "#lib/stores/dock.svelte.ts";
+import { workbench } from "#lib/workbench/store.svelte.ts";
+import type { FileTab } from "#lib/workbench/types.ts";
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -25,22 +26,27 @@ function click(anchor: HTMLElement, button = 0): MouseEvent {
   return event;
 }
 
+function activeFile(): FileTab | null {
+  const tab = workbench.activeTab;
+  return tab?.kind === "file" ? tab : null;
+}
+
 beforeEach(() => {
   localStorage.clear();
-  dock.workspaces = {};
-  dock.currentKey = null;
-  dock.setContext({ sessionId: "s1", nodeId: "node-1", localPath: "/repo" });
+  workbench.workspaces = {};
+  workbench.currentKey = null;
+  workbench.setContext({ nodeId: "node-1", localPath: "/repo" });
 });
 
 afterEach(() => {
   if (component !== null) unmount(component);
   component = null;
   document.body.replaceChildren();
-  dock.setContext(null);
+  workbench.setContext(null);
 });
 
 describe("MarkdownText file links", () => {
-  it("opens a relative file link in the Files dock", () => {
+  it("opens a relative file link in the workbench", () => {
     const target = render("[main](src/main.ts#L12)");
     const anchor = target.querySelector("a");
     if (anchor === null) throw new Error("missing anchor");
@@ -48,9 +54,8 @@ describe("MarkdownText file links", () => {
     const event = click(anchor);
 
     expect(event.defaultPrevented).toBe(true);
-    expect(dock.activeTool).toBe("files");
-    expect(dock.activeFile).toBe("/repo/src/main.ts");
-    expect(dock.activeFileTab?.line).toBe(12);
+    expect(activeFile()?.path).toBe("/repo/src/main.ts");
+    expect(activeFile()?.line).toBe(12);
   });
 
   it("uses the base directory for links inside a Markdown preview", () => {
@@ -60,7 +65,7 @@ describe("MarkdownText file links", () => {
 
     click(anchor);
 
-    expect(dock.activeFile).toBe("/repo/src/main.ts");
+    expect(activeFile()?.path).toBe("/repo/src/main.ts");
   });
 
   it("opens a file URI with a middle click", () => {
@@ -71,18 +76,18 @@ describe("MarkdownText file links", () => {
     const event = click(anchor, 1);
 
     expect(event.defaultPrevented).toBe(true);
-    expect(dock.activeFile).toBe("/repo/src/main.ts");
+    expect(activeFile()?.path).toBe("/repo/src/main.ts");
   });
 
   it("opens a Windows path link", () => {
-    dock.setContext({ sessionId: "s1", nodeId: "node-1", localPath: "C:\\repo" });
+    workbench.setContext({ nodeId: "node-1", localPath: "C:\\repo" });
     const target = render("[main](C:\\repo\\src\\main.ts)");
     const anchor = target.querySelector("a");
     if (anchor === null) throw new Error("missing anchor");
 
     click(anchor);
 
-    expect(dock.activeFile).toBe("C:\\repo\\src\\main.ts");
+    expect(activeFile()?.path).toBe("C:\\repo\\src\\main.ts");
   });
 
   it("leaves web links to the browser", () => {
@@ -93,7 +98,7 @@ describe("MarkdownText file links", () => {
     const event = click(anchor);
 
     expect(event.defaultPrevented).toBe(false);
-    expect(dock.activeFile).toBeNull();
+    expect(activeFile()).toBeNull();
   });
 
   it("opens a relative link when the node is reached through the hub", () => {
@@ -104,6 +109,6 @@ describe("MarkdownText file links", () => {
     const event = click(anchor);
 
     expect(event.defaultPrevented).toBe(true);
-    expect(dock.activeFile).toBe("/repo/src/main.ts");
+    expect(activeFile()?.path).toBe("/repo/src/main.ts");
   });
 });

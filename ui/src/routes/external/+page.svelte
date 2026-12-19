@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import * as AlertDialog from "#lib/components/ui/alert-dialog/index.ts";
   import { Badge } from "#lib/components/ui/badge/index.ts";
   import { Button } from "#lib/components/ui/button/index.ts";
@@ -21,6 +20,7 @@
   } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
+  import { openSessionById } from "#lib/workbench/session-navigation.ts";
   import { randomUuid } from "#lib/uuid.ts";
   import { toast } from "svelte-sonner";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -264,7 +264,7 @@
     const importedId = session.imported_session_id;
     const refresh = options.refresh ?? false;
     if (importedId && !refresh) {
-      await goto(`/sessions/${importedId}`);
+      await openSessionById(importedId);
       return;
     }
     if (refresh && importedId === null) return;
@@ -292,7 +292,7 @@
         refresh ? m.external_sessions_refreshed_toast() : m.external_sessions_imported_toast(),
       );
       await Promise.all([sync.refreshSessions(), sync.refreshProjects()]);
-      await goto(`/sessions/${result.session_id}`);
+      await openSessionById(result.session_id);
     } catch (err) {
       // The agent accepted `session/load` but replayed no history. Offer the
       // explicit no-history import instead of creating an empty session silently.

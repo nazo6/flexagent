@@ -44,10 +44,13 @@
     return nodes.find((node) => node.is_online)?.node_id ?? "";
   }
 
-  /** Opens the create-worktree dialog for a project. */
-  export function openCreate(projectId: string): void {
+  /** Opens the create-worktree dialog for a project, preferring `nodeId` when it is online. */
+  export function openCreate(projectId: string, nodeId?: string): void {
     createProjectId = projectId;
-    createNodeId = defaultOnlineNode();
+    createNodeId =
+      nodeId !== undefined && nodes.some((node) => node.node_id === nodeId && node.is_online)
+        ? nodeId
+        : defaultOnlineNode();
     createBranch = "";
     createBase = "";
   }
@@ -58,13 +61,16 @@
   }
 
   /** Prefer an online node bound to this project when choosing the prune target. */
-  export function openPrune(projectId: string): void {
+  export function openPrune(projectId: string, nodeId?: string): void {
     pruneProjectId = projectId;
     const project = sync.projects.find((entry) => entry.project_id === projectId);
     const boundOnline = project?.bindings.find((binding) =>
       nodes.some((node) => node.node_id === binding.node_id && node.is_online),
     );
-    pruneNodeId = boundOnline?.node_id ?? defaultOnlineNode();
+    pruneNodeId =
+      nodeId !== undefined && nodes.some((node) => node.node_id === nodeId && node.is_online)
+        ? nodeId
+        : (boundOnline?.node_id ?? defaultOnlineNode());
   }
 
   async function submitCreateWorktree(event: SubmitEvent): Promise<void> {
@@ -183,7 +189,7 @@
 <!-- Worktree removal confirmation -->
 <AlertDialog.Root
   open={removeTarget !== null}
-  onOpenChange={(open) => !open && (removeTarget = null)}
+  onOpenChange={(open) => !open && !removeBusy && (removeTarget = null)}
 >
   <AlertDialog.Content>
     <AlertDialog.Header>
@@ -218,7 +224,7 @@
 <!-- Worktree cleanup (prune) confirmation -->
 <AlertDialog.Root
   open={pruneProjectId !== null}
-  onOpenChange={(open) => !open && (pruneProjectId = null)}
+  onOpenChange={(open) => !open && !pruneBusy && (pruneProjectId = null)}
 >
   <AlertDialog.Content>
     <AlertDialog.Header>

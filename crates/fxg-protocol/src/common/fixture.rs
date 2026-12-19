@@ -52,6 +52,9 @@ impl ProjectSummary {
             has_sessions: false,
             active_session_count: 0,
             archived_session_count: 0,
+            running_session_count: 0,
+            waiting_session_count: 0,
+            error_session_count: 0,
             bindings: Vec::new(),
         }
     }

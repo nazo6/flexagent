@@ -166,6 +166,14 @@ export function pickDefaultNode(
       }
     }
     if (best !== null) return best.node_id;
+
+    // A project with bindings or session history is only runnable on the
+    // machines that know it. Do not silently preselect an unrelated online
+    // machine; the picker lists those under "Other machines" instead.
+    const hasProjectHistory =
+      project.bindings.length > 0 ||
+      sessions.some((session) => session.project_id === project.project_id);
+    if (hasProjectHistory) return "";
   }
   return candidates[0].node_id;
 }

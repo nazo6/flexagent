@@ -30,16 +30,19 @@
     reason = "integer conversion errors (TryFromIntError) carry no additional context"
 )]
 
+use std::collections::HashMap;
+
 use fxg_protocol::common::{
     ArchiveState, AuditAction, AuditLogEntry, ConfigOptionInfo, ElicitationMode,
     ElicitationRequestEntry, ElicitationRequestStatus, EventType, ForkScope, NodeLifecycleStatus,
     NodeSummary, PermissionPolicy, PermissionRequestEntry, PermissionRequestStatus,
-    ProjectBindingSummary, ProjectSummary, ResolvedBy, SearchHit, SessionCursor, SessionStatus,
-    SessionSummary, SessionUsage,
+    ProjectBindingSummary, ProjectOverview, ProjectSummary, ProjectWorkspaceOverview, ResolvedBy,
+    SearchHit, SessionCursor, SessionStatus, SessionSummary, SessionUsage, WorkspaceSessionCounts,
 };
 use fxg_protocol::events::SessionEventBatch;
 use fxg_protocol::node_hub::SessionSyncState;
 use fxg_protocol::settings::ProjectIdentityKind;
+use fxg_protocol::util::now_ms;
 use fxg_protocol::{EventId, NodeId, ProjectId, SessionId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
@@ -940,7 +943,30 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
                       AND o.archived_at IS NOT NULL
-               ) AS "archived_session_count!: i64"
+               ) AS "archived_session_count!: i64",
+               (
+                   SELECT COUNT(*)
+                     FROM sessions s
+                    WHERE s.project_id = projects.project_id
+                      AND s.deleted_at IS NULL
+                      AND s.status = 'running'
+               ) AS "running_session_count!: i64",
+               (
+                   SELECT COUNT(*)
+                     FROM sessions s
+                    WHERE s.project_id = projects.project_id
+                      AND s.deleted_at IS NULL
+                      AND s.status IN ('waiting_permission', 'waiting_input')
+               ) AS "waiting_session_count!: i64",
+               (
+                   SELECT COUNT(*)
+                     FROM sessions s
+                     LEFT JOIN session_organization o ON o.session_id = s.session_id
+                    WHERE s.project_id = projects.project_id
+                      AND s.deleted_at IS NULL
+                      AND o.archived_at IS NULL
+                      AND s.status = 'error'
+               ) AS "error_session_count!: i64"
           FROM projects
          ORDER BY updated_at DESC
         "#,
@@ -975,8 +1001,11 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
             created_at: row.created_at,
             updated_at: row.updated_at,
             has_sessions: row.has_sessions,
-            active_session_count: u32::try_from(row.active_session_count).unwrap_or(u32::MAX),
-            archived_session_count: u32::try_from(row.archived_session_count).unwrap_or(u32::MAX),
+            active_session_count: to_u32(row.active_session_count),
+            archived_session_count: to_u32(row.archived_session_count),
+            running_session_count: to_u32(row.running_session_count),
+            waiting_session_count: to_u32(row.waiting_session_count),
+            error_session_count: to_u32(row.error_session_count),
             bindings: Vec::new(),
         })
         .collect();
@@ -997,6 +1026,186 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
         }
     }
     Ok(projects)
+}
+
+/// Builds the Project Home overview for one logical project.
+///
+/// Returns `None` when the project does not exist. The overview unions bindings with
+/// session-only `(node_id, local_path)` pairs so a removed binding stays addressable
+/// while its sessions exist, and it includes archived sessions in `total` / `archived`.
+pub async fn project_overview(
+    pool: &SqlitePool,
+    project_id: &ProjectId,
+) -> Result<Option<ProjectOverview>, DbError> {
+    let projects = list_projects(pool).await?;
+    let Some(project) = projects
+        .into_iter()
+        .find(|project| project.project_id == *project_id)
+    else {
+        return Ok(None);
+    };
+
+    let mut count_builder =
+        QueryBuilder::<Sqlite>::new("SELECT s.node_id, s.local_path, COUNT(*) AS total");
+    // Status columns come from the enum so a renamed variant cannot silently
+    // count zero. Error excludes archived sessions; totals include them.
+    for status in [
+        SessionStatus::Provisioning,
+        SessionStatus::Idle,
+        SessionStatus::Running,
+        SessionStatus::WaitingPermission,
+        SessionStatus::WaitingInput,
+        SessionStatus::Stopped,
+    ] {
+        count_builder.push(", COALESCE(SUM(CASE WHEN s.status = ");
+        count_builder.push_bind(status.as_str());
+        count_builder.push(" THEN 1 ELSE 0 END), 0) AS ");
+        count_builder.push(status.as_str());
+    }
+    count_builder.push(", COALESCE(SUM(CASE WHEN s.status = ");
+    count_builder.push_bind(SessionStatus::Error.as_str());
+    count_builder.push(" AND o.archived_at IS NULL THEN 1 ELSE 0 END), 0) AS error");
+    count_builder.push(
+        ", COALESCE(SUM(CASE WHEN o.archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived, \
+         COALESCE(MAX(s.updated_at), 0) AS last_activity_at \
+         FROM sessions s \
+         LEFT JOIN session_organization o ON o.session_id = s.session_id \
+         WHERE s.project_id = ",
+    );
+    count_builder.push_bind(project_id.as_str());
+    count_builder.push(" AND s.deleted_at IS NULL GROUP BY s.node_id, s.local_path");
+    let count_rows = count_builder
+        .build_query_as::<WorkspaceCountRow>()
+        .fetch_all(pool)
+        .await?;
+    let mut counts: HashMap<String, WorkspaceCountRow> = count_rows
+        .into_iter()
+        .map(|row| (workspace_key(&row.node_id, &row.local_path), row))
+        .collect();
+
+    // Latest session per workspace (including sessions outside the first list page).
+    let mut latest_builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (SELECT ");
+    latest_builder.push(SESSION_ROW_COLUMNS);
+    latest_builder.push(
+        ", ROW_NUMBER() OVER (PARTITION BY s.node_id, s.local_path \
+         ORDER BY s.updated_at DESC, s.session_id ASC) AS workspace_rank \
+         FROM sessions s \
+         LEFT JOIN session_organization o ON o.session_id = s.session_id \
+         WHERE s.project_id = ",
+    );
+    latest_builder.push_bind(project_id.as_str());
+    latest_builder.push(" AND s.deleted_at IS NULL) ranked WHERE ranked.workspace_rank = 1");
+    let latest_rows = latest_builder
+        .build_query_as::<SessionRow>()
+        .fetch_all(pool)
+        .await?;
+    let mut latest: HashMap<String, SessionSummary> = HashMap::new();
+    for row in latest_rows {
+        let key = workspace_key(&row.node_id, &row.local_path);
+        latest.insert(key, row.into_summary()?);
+    }
+
+    // Bounded attention list for Project Home. Waiting sessions stay visible even
+    // when archived; errors only count while they are active.
+    let mut attention_builder = QueryBuilder::<Sqlite>::new("SELECT ");
+    attention_builder.push(SESSION_ROW_COLUMNS);
+    attention_builder.push(
+        " FROM sessions s \
+         LEFT JOIN session_organization o ON o.session_id = s.session_id \
+         WHERE s.project_id = ",
+    );
+    attention_builder.push_bind(project_id.as_str());
+    attention_builder.push(" AND s.deleted_at IS NULL AND (s.status IN (");
+    attention_builder.push_bind(SessionStatus::WaitingPermission.as_str());
+    attention_builder.push(", ");
+    attention_builder.push_bind(SessionStatus::WaitingInput.as_str());
+    attention_builder.push(") OR (s.status = ");
+    attention_builder.push_bind(SessionStatus::Error.as_str());
+    attention_builder.push(
+        " AND o.archived_at IS NULL)) \
+          ORDER BY s.updated_at DESC, s.session_id ASC LIMIT 50",
+    );
+    let attention_sessions = attention_builder
+        .build_query_as::<SessionRow>()
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(SessionRow::into_summary)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let node_map: HashMap<String, NodeSummary> = list_nodes(pool)
+        .await?
+        .into_iter()
+        .map(|node| (node.node_id.as_str().to_owned(), node))
+        .collect();
+
+    let mut workspaces = Vec::with_capacity(project.bindings.len().max(counts.len()));
+    for binding in &project.bindings {
+        let key = workspace_key(&binding.node_id, &binding.local_path);
+        let latest_session = latest.remove(&key);
+        workspaces.push(ProjectWorkspaceOverview {
+            node_id: binding.node_id.clone(),
+            local_path: binding.local_path.clone(),
+            git_branch: binding.git_branch.clone().or_else(|| {
+                latest_session
+                    .as_ref()
+                    .and_then(|session| session.git_branch.clone())
+            }),
+            is_worktree: binding.is_worktree,
+            path_exists: Some(binding.path_exists),
+            last_used_at: binding.last_used_at.max(
+                latest_session
+                    .as_ref()
+                    .map_or(0, |session| session.updated_at),
+            ),
+            node: node_map.get(binding.node_id.as_str()).cloned(),
+            session_counts: counts
+                .remove(&key)
+                .map_or_else(WorkspaceSessionCounts::default, |row| row.to_counts()),
+            latest_session,
+        });
+    }
+
+    // A binding can be removed while its sessions remain. Keep those paths addressable.
+    for (key, row) in counts {
+        let latest_session = latest.remove(&key);
+        let last_activity_at = latest_session
+            .as_ref()
+            .map_or(row.last_activity_at, |session| {
+                session.updated_at.max(row.last_activity_at)
+            });
+        workspaces.push(ProjectWorkspaceOverview {
+            node_id: row.node_id.clone(),
+            local_path: row.local_path.clone(),
+            git_branch: latest_session
+                .as_ref()
+                .and_then(|session| session.git_branch.clone()),
+            is_worktree: latest_session
+                .as_ref()
+                .is_some_and(|session| session.is_worktree),
+            path_exists: None,
+            last_used_at: last_activity_at,
+            // Multiple session-only workspaces can share a node; do not consume
+            // the entry, or every one after the first loses its node.
+            node: node_map.get(row.node_id.as_str()).cloned(),
+            session_counts: row.to_counts(),
+            latest_session,
+        });
+    }
+
+    workspaces.sort_by(|a, b| {
+        b.last_used_at
+            .cmp(&a.last_used_at)
+            .then_with(|| a.node_id.as_str().cmp(b.node_id.as_str()))
+            .then_with(|| a.local_path.cmp(&b.local_path))
+    });
+
+    Ok(Some(ProjectOverview {
+        project,
+        workspaces,
+        attention_sessions,
+        generated_at: now_ms(),
+    }))
 }
 
 /// Resolves the default execution directory path.
@@ -1418,6 +1627,9 @@ struct ProjectRow {
     has_sessions: bool,
     active_session_count: i64,
     archived_session_count: i64,
+    running_session_count: i64,
+    waiting_session_count: i64,
+    error_session_count: i64,
 }
 
 struct BindingRow {
@@ -1428,6 +1640,46 @@ struct BindingRow {
     path_exists: bool,
     git_branch: Option<String>,
     last_used_at: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct WorkspaceCountRow {
+    node_id: NodeId,
+    local_path: String,
+    total: i64,
+    provisioning: i64,
+    idle: i64,
+    running: i64,
+    waiting_permission: i64,
+    waiting_input: i64,
+    stopped: i64,
+    error: i64,
+    archived: i64,
+    last_activity_at: i64,
+}
+
+impl WorkspaceCountRow {
+    fn to_counts(&self) -> WorkspaceSessionCounts {
+        WorkspaceSessionCounts {
+            total: to_u32(self.total),
+            provisioning: to_u32(self.provisioning),
+            idle: to_u32(self.idle),
+            running: to_u32(self.running),
+            waiting_permission: to_u32(self.waiting_permission),
+            waiting_input: to_u32(self.waiting_input),
+            stopped: to_u32(self.stopped),
+            error: to_u32(self.error),
+            archived: to_u32(self.archived),
+        }
+    }
+}
+
+fn workspace_key(node_id: &NodeId, local_path: &str) -> String {
+    format!("{}\u{0}{local_path}", node_id.as_str())
+}
+
+fn to_u32(value: i64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 struct NodeRow {

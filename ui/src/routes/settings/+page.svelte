@@ -3,6 +3,6 @@
   import { settingsHomePath } from "#lib/settings-routes.ts";
 
   $effect(() => {
-    void goto(settingsHomePath(), { replaceState: true });
+    void goto(settingsHomePath(), { replace: true });
   });
 </script>
