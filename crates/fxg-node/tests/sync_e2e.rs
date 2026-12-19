@@ -1702,11 +1702,13 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
     assert!(exact.matches.is_empty(), "{exact:?}");
 
     // A save may not escape the workspace.
+    let outside_dir = tempfile::tempdir().expect("outside directory");
+    let outside_path = outside_dir.path().join("fxg-outside-the-workspace.txt");
     let outside = http
         .post(&write_url)
         .bearer_auth(&client_token)
         .json(&WorkspaceFsWriteRequest {
-            path: "/tmp/fxg-outside-the-workspace.txt".to_owned(),
+            path: outside_path.to_string_lossy().into_owned(),
             text: "nope\n".to_owned(),
             expected_content_hash: None,
         })
