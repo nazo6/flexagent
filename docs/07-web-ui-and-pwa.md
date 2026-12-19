@@ -74,11 +74,11 @@ PC ブラウザと PWA を単一 SPA で提供するため、レイアウトの�
 | `/external`                                               | エージェント側の既存セッション一覧と取り込み                                                                                                                                                                      |
 | `/search`                                                 | FTS5 全文検索（3 文字以上または LIKE フォールバック、`?seq=` で該当イベントへ）                                                                                                                                   |
 | `/projects/[project_key]/workspaces/[node_id]/[path_key]` | 正規の Workspace ワークベンチ。`?session=` で対象 chat タブ、`?seq=` で該当イベントを開き、`?new=1` で新規セッションのドラフトビューを開く（保存済みのペイン構成を復元。復元だけでは URL を書き換えない）         |
+| `/settings/hub/[tab]`                                     | Hub スコープ設定（`general`, `process`, `tokens`, `provisioners`, `audit`）                                                                                                                                       |
+| `/settings/nodes/[node_id]/[tab]`                         | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`）                                                                                                                                           |
+| `/settings/browser/[tab]`                                 | Browser スコープ設定（`appearance`, `notifications`）                                                                                                                                                             |
 
 `project_key` と `path_key` は Base64url の 1 セグメント、`node_id` は `encodeURIComponent` で表現する。Project の同一性変更で URL の project セグメントが古くなった場合は、Workspace を `(node_id, local_path)` で解決し、現在の Project URL へ `replaceState` する。旧 `/sessions/[id]` と `/workspaces/...` は互換リダイレクトなしで撤去している。
-| `/settings/hub/[tab]` | Hub スコープ設定（`general`, `process`, `tokens`, `provisioners`, `audit`） |
-| `/settings/nodes/[node_id]/[tab]` | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`） |
-| `/settings/browser/[tab]` | Browser スコープ設定（`appearance`, `notifications`） |
 
 Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`, `/settings/nodes/[node_id]`, `/settings/browser`）のみデフォルト先へ `replace: true` で補完リダイレクトし、タブ・スコープ切替は通常のブラウザ履歴に積む。利用不可なスコープやオフラインノードは画面内に案内を表示する。
 

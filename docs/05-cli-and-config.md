@@ -91,7 +91,7 @@ UI はハブにしかないため、ハブが停止している間は承認・�
 | :-------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------ |
 | 待受アドレス・ログ・`[hub]` `allowed_hosts` / `allowed_origins` | `node.toml` / `hub.toml` / `FXG_*` / CLI                         | ファイル編集 + 再起動（Web UI は読み取り専用）    |
 | ハブ接続先・ペアリングトークン                                  | `node.db` (`node_pairing`) + `<data>/node/node_token` (`0600`)   | Client API / Web UI（ハブは対象ノードへプロキシ） |
-| `node.name` / `project_scan_dirs` / `tray` / `vapid_subject`    | `node.db` (`node_settings`)                                      | Client API（ハブは対象ノードへプロキシ）          |
+| `node.name` / `project_scan_dirs`                               | `node.db` (`node_settings`)                                      | Client API（ハブは対象ノードへプロキシ）          |
 | エージェント既定値・エイリアス・カスタム定義                    | `node.db` (`agent_settings` / `agent_aliases` / `custom_agents`) | Client API                                        |
 | 明示的な `project_key`                                          | `node.db` (`project_path_links`)                                 | Client API / Web UI                               |
 | VAPID subject（ハブ用）・Provisioner                            | `hub.db`                                                         | ハブ Web UI                                       |

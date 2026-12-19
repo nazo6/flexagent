@@ -39,8 +39,8 @@
 | **Phase 1** | elicitation（質問/構造化入力）対応                         | protocol / db / acp / node / server / cli / ui | -    | 完了 (2026-10-02)     |
 | **Phase 2** | セッション状態の可視化（UsageUpdate / StopReason）         | acp / protocol / db / ui / cli                 | -    | 完了 (2026-10-02)     |
 | **Phase 3** | エージェント認証（authenticate / logout / terminal）       | acp / node / cli / ui                          | -    | 一部完了 (2026-11-09) |
-| **Phase 4** | ツール出力・添付コンテンツ（ToolCallContent / multimodal） | acp / protocol / node / ui                     | -    | 未着手                |
-| **Phase 5** | 整合性の細部と unstable 対応                               | acp / db / node                                | -    | 未着手                |
+| **Phase 4** | ツール出力・添付コンテンツ（ToolCallContent / multimodal） | acp / protocol / node / ui                     | -    | 一部完了              |
+| **Phase 5** | 整合性の細部と unstable 対応                               | acp / db / node                                | -    | 一部完了              |
 
 > **参考: permission 系は elicitation と同型の先行実装がある。新機能はこれを
 > ミラーする。**
@@ -309,11 +309,11 @@
       （Diff のみの現状を解消）
 - [ ] `fxg-acp`: `Content`（Image / Resource）は当面ログのみ（表示経路は
       4-2 と同時に設計）
-- [ ] `fxg-acp`: `ToolCallContent::Terminal` の `terminal_id` を `ToolCall`
+- [x] `fxg-acp`: `ToolCallContent::Terminal` の `terminal_id` を `ToolCall`
       イベントへ関連付け（`terminal/*` の出力とツールカードを紐付け）
-- [ ] `fxg-protocol`: `ToolCall` へ `terminal_id: Option<String>` を追加
+- [x] `fxg-protocol`: `ToolCall` へ `terminal_id: Option<String>` を追加
       （ts-rs 再生成）
-- [ ] `ui`: ツールカードからターミナル出力へのリンク
+- [x] `ui`: ツールカードからターミナル出力へのリンク
 
 ### 4-2. マルチモーダル（添付の送受信）
 
@@ -327,7 +327,7 @@
       上流へ multi-block API を提案
 - [ ] `fxg-node`: `send_prompt` API / IPC に添付を通す（現状
       `session_manager.rs:1742` で空固定）
-- [ ] 受信: `AgentMessageChunk` / `AgentThoughtChunk` の Text 以外
+- [x] 受信: `AgentMessageChunk` / `AgentThoughtChunk` の Text 以外
       （Image / Audio / ResourceLink / Resource）を破棄せずイベント化
       （`acp.rs:1491` / `:1509`）
 - [ ] `ui`: 添付の表示と Composer からの送信
@@ -337,14 +337,14 @@
 
 ## Phase 5: 整合性の細部と unstable 対応
 
-- [ ] `session.config_options.boolean` capability を広告（boolean 設定の
+- [x] `session.config_options.boolean` capability を広告（boolean 設定の
       表示・変更には対応済みだが、広告が無いとエージェントは boolean
       オプションを出せない）
-- [ ] `terminal/output` の `truncated` を正しく返す（`output_byte_limit` で
+- [x] `terminal/output` の `truncated` を正しく返す（`output_byte_limit` で
       切り詰めた場合 `true`。現状は常に `false`）
 - [ ] `NewSessionRequest.additional_directories` 対応（追加ワークスペース
       ルート。設定で複数ルートを持つ場合）
-- [ ] `session/close` をセッション終了時に送る（エージェント側リソース
+- [x] `session/close` をセッション終了時に送る（エージェント側リソース
       解放）。`session/delete` は `fxg session delete` との整合を確認して
       判断（`session/list` は使わない方針を docs に明記）
 - [ ] unstable 対応の可否決定: `unstable_plan_operations`（PlanUpdate /

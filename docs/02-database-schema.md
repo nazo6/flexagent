@@ -132,7 +132,7 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 | `session_events_fts`                                                                          | `session_events` の FTS5 (trigram) 検索インデックス。                                                                 |
 | `drafts`                                                                                      | コンポーザーの下書き。セッションに従属せず、イベントログには載せない。ハブのみが読み書きする。                        |
 | `permission_requests` / `elicitation_requests`                                                | 未解決の承認 / 質問を引くための投影テーブル。                                                                         |
-| `push_subscriptions`                                                                          | 各ストア（ハブ / ノード）の Web Push (VAPID) 購読。                                                                   |
+| `push_subscriptions`                                                                          | ハブの Web Push (VAPID) 購読（ノードは未使用）。                                                                      |
 | `audit_logs`                                                                                  | 各ストアが自分の観測した操作を記録する監査ログ。同期対象外。                                                          |
 | `node_settings` / `agent_settings` / `agent_aliases` / `custom_agents` / `project_path_links` | ノード所有の実行時設定。                                                                                              |
 | `hub_settings` / `provisioners`                                                               | ハブ所有の実行時設定。                                                                                                |

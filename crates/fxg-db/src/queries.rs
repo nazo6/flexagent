@@ -518,8 +518,8 @@ fn push_limit(builder: &mut QueryBuilder<Sqlite>, limit: Option<u32>) {
 
 /// Counts the sessions matching `filter`.
 ///
-/// Used by callers that only need a number (the tray's active-session badge)
-/// instead of loading every summary.
+/// Used by callers that only need a number (e.g. the node control API's
+/// session count) instead of loading every summary.
 pub async fn count_sessions(pool: &SqlitePool, filter: &SessionFilter) -> Result<u64, DbError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM sessions s LEFT JOIN session_organization o ON o.session_id = s.session_id",

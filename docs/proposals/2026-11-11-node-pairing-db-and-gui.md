@@ -1,7 +1,7 @@
 # ノード側ペアリングの DB 所有化と GUI 化（計画）
 
 - **日付**: 2026-11-11
-- **状態**: 計画（実装は同じ PR で継続）
+- **状態**: 実装済み
 - **対象パッケージ**: `fxg-protocol`, `fxg-db`, `fxg-node`, `fxg-hub`,
   `fxg-cli`, `ui`, `docs`
 - **対象スクリプト / 設定**: `mise run fmt`, `mise run lint`,

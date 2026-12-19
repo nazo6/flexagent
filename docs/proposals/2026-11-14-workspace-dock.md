@@ -1,7 +1,7 @@
 # 2026-11-14 右ペインの Workspace Dock 化
 
 - **日付**: 2026-11-14
-- **ステータス**: `Partially Implemented`（Phase 0 / 1 と Terminal タブを実装。ファイル編集は Phase 2 として TODO。2026-11-18 にハブ経由の制限を撤去）
+- **ステータス**: `Superseded`（右ペインの Dock は [ADE ワークベンチ UI 設計提案](./2026-12-03-ade-workbench-ui.md) のペインツリーへ統合。ファイル編集は Phase 2 として実装済み）
 - **対象パッケージ**: `fxg-protocol`, `fxg-node`, `fxg-hub`, `ui`
 - **対象スクリプト / 設定**: `mise run check` / `mise run fmt` / `mise run types` / `pnpm --dir ui test`
 - **関連ドキュメント**:

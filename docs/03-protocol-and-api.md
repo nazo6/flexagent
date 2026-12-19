@@ -411,15 +411,15 @@ Pin 済み (`pinned_at IS NOT NULL`) を先頭に、`updated_at` 降順 → `ses
 
 下書きはセッションのイベントログには載せない（[`docs/02`](./02-database-schema.md) §1.3）。
 認証・`Host` / `Origin` 検証は他のエンドポイントと同じ。本文はクライアントが
-デバウンスして保存し、v1 では Client WS の変更通知を持たない（再読み込み /
-再マウント時に再取得する）。添付はメタデータのみで、実体は端末に残る。
+デバウンスして保存し、変更は Client WS の `DraftChanged` で接続中の端末へ通知する
+（詳細は §3.2）。添付はメタデータのみで、実体は端末に残る。
 
 #### 検索 / Push / 監査
 
 | Method / Path                                       | 内容                                                             |
 | :-------------------------------------------------- | :--------------------------------------------------------------- |
 | `GET /api/v1/search?q=...&limit=...&session_id=...` | FTS5 全文検索。`session_id` を付けるとその会話内だけを検索する。 |
-| `POST /api/v1/push/subscribe`                       | Web Push 購読（ハブ / ノード双方で有効）。                       |
+| `POST /api/v1/push/subscribe`                       | Web Push 購読（ハブのみ。ノードは提供しない）。                  |
 | `GET /api/v1/audit/logs?limit=...`                  | 監査ログ。                                                       |
 
 ### 3.2 Client WebSocket (`/api/v1/client/ws`)
