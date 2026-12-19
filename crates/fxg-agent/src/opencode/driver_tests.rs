@@ -340,6 +340,7 @@ fn attachments_use_prompt_input_uris() {
             size_bytes: 2,
             local_path: Some("/tmp/a b.txt".to_owned()),
             data_b64: None,
+            sha256: None,
         },
         fxg_protocol::common::AttachmentMeta {
             file_name: "b.txt".to_owned(),
@@ -347,6 +348,7 @@ fn attachments_use_prompt_input_uris() {
             size_bytes: 2,
             local_path: None,
             data_b64: Some("aGk=".to_owned()),
+            sha256: None,
         },
     ]);
     assert_eq!(files[1]["uri"], "data:text/plain;base64,aGk=");

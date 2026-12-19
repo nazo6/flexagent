@@ -401,18 +401,24 @@ Pin 済み (`pinned_at IS NOT NULL`) を先頭に、`updated_at` 降順 → `ses
 
 #### 下書き
 
-| Method / Path               | 内容                                                                                              |
-| :-------------------------- | :------------------------------------------------------------------------------------------------ |
-| `GET /api/v1/drafts`        | 一覧。`session_id` / `sessionless=true` / `project_id` / `limit`（既定 200）。`updated_at` 降順。 |
-| `POST /api/v1/drafts`       | 作成。`draft_id` はサーバーが UUID v7 で採番する。                                                |
-| `GET /api/v1/drafts/:id`    | 単体取得。                                                                                        |
-| `PATCH /api/v1/drafts/:id`  | 全置換。`expected_revision` が一致しない場合は `409 REVISION_MISMATCH`。                          |
-| `DELETE /api/v1/drafts/:id` | 論理削除（冪等、`204`）。                                                                         |
+| Method / Path                      | 内容                                                                                                               |
+| :--------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/drafts`               | 一覧。`session_id` / `sessionless=true` / `project_id` / `limit`（既定 200）。`updated_at` 降順。                  |
+| `POST /api/v1/drafts`              | 作成。`draft_id` はサーバーが UUID v7 で採番する。                                                                 |
+| `GET /api/v1/drafts/:id`           | 単体取得。                                                                                                         |
+| `PATCH /api/v1/drafts/:id`         | 全置換。`expected_revision` が一致しない場合は `409 REVISION_MISMATCH`。                                           |
+| `DELETE /api/v1/drafts/:id`        | 論理削除（冪等、`204`）。30 日後に物理削除される。                                                                 |
+| `POST /api/v1/drafts/blobs`        | 共有添付（`image/*`、最大 10 MiB）を content-addressed blob としてアップロードし `{ sha256, size_bytes }` を返す。 |
+| `GET /api/v1/drafts/blobs/:sha256` | 共有添付の実体をバイト列で取得する。                                                                               |
 
 下書きはセッションのイベントログには載せない（[`docs/02`](./02-database-schema.md) §1.3）。
 認証・`Host` / `Origin` 検証は他のエンドポイントと同じ。本文はクライアントが
 デバウンスして保存し、変更は Client WS の `DraftChanged` で接続中の端末へ通知する
-（詳細は §3.2）。添付はメタデータのみで、実体は端末に残る。
+（詳細は §3.2）。添付の `attachments` はメタデータ（`file_name` / `mime_type` /
+`size_bytes` / `sha256` など）で、共有画像の実体は blob API に置く。`data_b64` は
+下書き行に保存しない。有効な下書きは最大 500 件、本文は UTF-8 で 1 MiB までで、
+超過や保存時の制限違反は `400 INVALID_STATE` を返す。未参照 blob と期限切れ
+tombstone はハブの定期メンテナンス（6 時間間隔）が回収する。
 
 #### 検索 / Push / 監査
 

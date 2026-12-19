@@ -11,6 +11,7 @@
   import ConfigOptionPicker from "#lib/components/composer/ConfigOptionPicker.svelte";
   import ModePicker from "#lib/components/composer/ModePicker.svelte";
   import FolderBrowserDialog from "#lib/components/fs/FolderBrowserDialog.svelte";
+  import { encodeBytesToBase64 } from "#lib/base64.ts";
   import { createComposerAttachments } from "#lib/composer-attachments.svelte.ts";
   import { createComposerDraftBinding } from "#lib/composer-draft-binding.svelte.ts";
   import { orderedConfigOptions } from "#lib/config-options.ts";
@@ -71,6 +72,8 @@
       const draftId = draftBinding.draftId;
       if (draftId !== null) composerDrafts.setAttachments(scope, draftId, next);
     },
+    uploadBlob: (request) => sync.connection.client.uploadDraftBlob(request),
+    loadBlob: async (sha256) => encodeBytesToBase64(await sync.connection.client.draftBlob(sha256)),
   });
   const draftBinding = createComposerDraftBinding({
     scope: () => scope,
@@ -222,9 +225,10 @@
     const draftId = draftBinding.draftId ?? composerDrafts.activeDraft(scope)?.draft_id ?? null;
     sending = true;
     try {
+      const outgoingAttachments = await composer.resolveForSend();
       const result = await sync.sendPrompt(sessionId, {
         text: value,
-        attachments: [...attachments],
+        attachments: outgoingAttachments,
       });
       if (!result.success) {
         if (result.error?.code === "RESUME_REQUIRED") {

@@ -160,3 +160,70 @@ async fn diagnostics_expose_component_health() {
         .expect("json");
     assert!(diagnostics["health"]["components"].is_array());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn draft_blob_upload_download_and_reference_roundtrip() {
+    use base64::Engine as _;
+    use fxg_protocol::client_api::{UploadDraftBlobRequest, UploadDraftBlobResponse};
+
+    let (home, server) = start_hub().await;
+    let http = reqwest::Client::new();
+    let token = auth_token(&home);
+    let base = format!("http://{}", server.listen_addr());
+    let payload = b"png-bytes";
+
+    let upload = http
+        .post(format!("{base}/api/v1/drafts/blobs"))
+        .bearer_auth(&token)
+        .json(&UploadDraftBlobRequest {
+            data_b64: base64::engine::general_purpose::STANDARD.encode(payload),
+            mime_type: "image/png".to_owned(),
+        })
+        .send()
+        .await
+        .expect("upload");
+    assert_eq!(upload.status(), reqwest::StatusCode::CREATED);
+    let uploaded: UploadDraftBlobResponse = upload.json().await.expect("upload json");
+    assert_eq!(uploaded.size_bytes, payload.len() as u64);
+    assert_eq!(uploaded.sha256.len(), 64);
+
+    let download = http
+        .get(format!("{base}/api/v1/drafts/blobs/{}", uploaded.sha256))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .expect("download");
+    assert_eq!(download.status(), reqwest::StatusCode::OK);
+    assert_eq!(download.bytes().await.expect("bytes").as_ref(), payload);
+
+    let rejected = http
+        .post(format!("{base}/api/v1/drafts/blobs"))
+        .bearer_auth(&token)
+        .json(&UploadDraftBlobRequest {
+            data_b64: base64::engine::general_purpose::STANDARD.encode(b"text"),
+            mime_type: "text/plain".to_owned(),
+        })
+        .send()
+        .await
+        .expect("rejected upload");
+    assert_eq!(rejected.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let draft_request = format!(
+        r#"{{"title":"","body":"with blob","session_id":null,"project_id":null,"node_id":null,"attachments":[{{"file_name":"a.png","mime_type":"image/png","size_bytes":9,"local_path":null,"data_b64":null,"sha256":"{}"}}],"origin_device_id":"test"}}"#,
+        uploaded.sha256
+    );
+    let created = http
+        .post(format!("{base}/api/v1/drafts"))
+        .bearer_auth(&token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(draft_request)
+        .send()
+        .await
+        .expect("create draft");
+    assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+    let draft: fxg_protocol::client_api::Draft = created.json().await.expect("draft json");
+    assert_eq!(
+        draft.attachments[0].sha256.as_deref(),
+        Some(uploaded.sha256.as_str())
+    );
+}

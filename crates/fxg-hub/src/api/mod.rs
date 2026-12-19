@@ -228,6 +228,8 @@ pub(crate) struct ApiState {
 /// this leaves room for JSON escaping and the path). Axum's default is 2 MiB,
 /// which would reject a legal save.
 const WORKSPACE_WRITE_BODY_LIMIT: usize = 8 * 1024 * 1024;
+/// Draft blob upload body ceiling (10 MiB decoded + Base64/JSON overhead).
+const DRAFT_BLOB_UPLOAD_BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
     let state = ApiState {
@@ -254,6 +256,15 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
         .route(
             "/api/v1/drafts",
             get(handlers::drafts::list_drafts).post(handlers::drafts::create_draft),
+        )
+        .route(
+            "/api/v1/drafts/blobs",
+            post(handlers::drafts::upload_blob)
+                .layer(DefaultBodyLimit::max(DRAFT_BLOB_UPLOAD_BODY_LIMIT)),
+        )
+        .route(
+            "/api/v1/drafts/blobs/{sha256}",
+            get(handlers::drafts::get_blob),
         )
         .route(
             "/api/v1/drafts/{draft_id}",

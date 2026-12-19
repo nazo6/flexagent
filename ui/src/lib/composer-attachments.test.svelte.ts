@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createComposerAttachments } from "./composer-attachments.svelte.ts";
 
 const file = {
@@ -7,6 +7,7 @@ const file = {
   size_bytes: 0,
   local_path: "/tmp/a.txt",
   data_b64: null,
+  sha256: null,
 };
 
 describe("createComposerAttachments", () => {
@@ -32,6 +33,20 @@ describe("createComposerAttachments", () => {
     composer.replace([file]);
     expect(changes).toEqual([1]);
     expect(composer.attachments).toEqual([file]);
+  });
+
+  it("hydrates shared blobs and resolves them for sending", async () => {
+    const shared = {
+      ...file,
+      local_path: null,
+      sha256: "b".repeat(64),
+    };
+    const composer = createComposerAttachments({
+      initial: [shared],
+      loadBlob: async () => "aGk=",
+    });
+    await vi.waitFor(() => expect(composer.attachments[0]?.data_b64).toBe("aGk="));
+    expect((await composer.resolveForSend())[0]?.data_b64).toBe("aGk=");
   });
 
   it("clears silently when the draft is being discarded", () => {

@@ -1060,6 +1060,7 @@ fn prompt_blocks_sends_images_when_supported() {
             size_bytes: 3,
             local_path: None,
             data_b64: Some("YWJj".to_owned()),
+            sha256: None,
         }],
     };
     let capabilities = PromptCapabilities::new().image(true).embedded_context(true);
@@ -1079,6 +1080,7 @@ fn prompt_blocks_falls_back_to_text_without_image_support() {
             size_bytes: 3,
             local_path: None,
             data_b64: Some("YWJj".to_owned()),
+            sha256: None,
         }],
     };
     let capabilities = PromptCapabilities::default();
@@ -1098,6 +1100,7 @@ fn prompt_blocks_links_non_image_files() {
             size_bytes: 10,
             local_path: Some("/tmp/notes.md".to_owned()),
             data_b64: None,
+            sha256: None,
         }],
     };
     let blocks = prompt_blocks(input, &PromptCapabilities::default()).expect("blocks");

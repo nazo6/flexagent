@@ -845,4 +845,16 @@ impl Db {
     pub async fn delete_draft(&self, draft_id: &str) -> Result<Option<u64>, DbError> {
         drafts::delete_draft(&self.pool, draft_id).await
     }
+
+    /// Physically removes draft tombstones older than the retention window.
+    pub async fn prune_draft_tombstones(&self, now: i64) -> Result<u64, DbError> {
+        drafts::prune_tombstones(&self.pool, now).await
+    }
+
+    /// Blob SHA-256 values referenced by any draft row (including tombstones).
+    pub async fn referenced_draft_blobs(
+        &self,
+    ) -> Result<std::collections::BTreeSet<String>, DbError> {
+        drafts::referenced_blobs(&self.pool).await
+    }
 }

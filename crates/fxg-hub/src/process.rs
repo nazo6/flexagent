@@ -20,6 +20,9 @@ use crate::error::HubError;
 use crate::hub;
 use crate::state::{HubOptions, HubState};
 
+/// Interval between draft tombstone / blob garbage-collection runs.
+const DRAFT_MAINTENANCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
 /// A started hub.
 pub struct Hub {
     state: HubState,
@@ -34,6 +37,28 @@ impl std::fmt::Debug for Hub {
         f.debug_struct("Hub")
             .field("listen_addr", &self.listen_addr)
             .finish()
+    }
+}
+
+/// Runs draft tombstone pruning and orphaned blob collection (best effort).
+async fn run_draft_maintenance(state: &HubState) {
+    match state
+        .db()
+        .prune_draft_tombstones(fxg_protocol::util::now_ms())
+        .await
+    {
+        Ok(removed) if removed > 0 => {
+            tracing::info!(removed, "pruned expired draft tombstones");
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!("failed to prune draft tombstones: {err}"),
+    }
+    match crate::draft_blobs::gc_blobs(&state.options().paths, state.db()).await {
+        Ok(removed) if removed > 0 => {
+            tracing::info!(removed, "removed unreferenced draft blobs");
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!("failed to collect draft blobs: {err}"),
     }
 }
 
@@ -65,6 +90,29 @@ impl Hub {
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         state.set_shutdown_sender(shutdown_tx.clone());
+
+        // Periodic draft maintenance: prune expired tombstones and unreferenced blobs.
+        let maintenance_state = state.clone();
+        let mut maintenance_shutdown = shutdown_tx.subscribe();
+        let _maintenance_task = tokio::spawn(async move {
+            loop {
+                if *maintenance_shutdown.borrow() {
+                    break;
+                }
+                run_draft_maintenance(&maintenance_state).await;
+                if *maintenance_shutdown.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(DRAFT_MAINTENANCE_INTERVAL) => {}
+                    changed = maintenance_shutdown.changed() => {
+                        if changed.is_err() || *maintenance_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
 
         // Client API
         let client = client_router(

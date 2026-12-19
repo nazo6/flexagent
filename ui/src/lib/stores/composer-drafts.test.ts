@@ -95,6 +95,7 @@ function fakeApi(initial: Draft[] = []): ApiClient {
         session_id: request.session_id ?? null,
         project_id: request.project_id ?? null,
         node_id: request.node_id ?? null,
+        attachments: request.attachments ?? [],
         revision: current.revision + 1,
         updated_at: Date.now(),
       };
@@ -252,6 +253,31 @@ describe("ComposerDraftStore", () => {
     await store.flush(scope, active.draft_id);
 
     expect(store.activeDraft(scope)?.attachments).toEqual([attachment]);
+    expect(store.saveStatus(active.draft_id)).toBe("saved");
+  });
+
+  it("persists shared attachment metadata while keeping inline payloads local", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const api = fakeApi();
+    const active = await firstDraft(store, api);
+    const scope = "session:session-a";
+    const attachment: AttachmentMeta = {
+      file_name: "shot.png",
+      mime_type: "image/png",
+      size_bytes: 3,
+      local_path: null,
+      data_b64: "YWJj",
+      sha256: "a".repeat(64),
+    };
+
+    store.setText(scope, active.draft_id, "with image");
+    store.setAttachments(scope, active.draft_id, [attachment]);
+    await store.flush(scope, active.draft_id);
+
+    const local = store.activeDraft(scope)?.attachments ?? [];
+    expect(local).toEqual([attachment]);
+    const remote = await api.draft(active.draft_id);
+    expect(remote.attachments).toEqual([{ ...attachment, data_b64: null }]);
     expect(store.saveStatus(active.draft_id)).toBe("saved");
   });
 

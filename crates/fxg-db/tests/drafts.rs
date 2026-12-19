@@ -141,6 +141,7 @@ async fn draft_attachments_roundtrip_as_metadata() {
         size_bytes: 4,
         local_path: None,
         data_b64: None,
+        sha256: None,
     }];
     let created = db.create_draft(&request).await.unwrap();
     assert_eq!(created.attachments.len(), 1);
@@ -150,4 +151,88 @@ async fn draft_attachments_roundtrip_as_metadata() {
     let second = db.create_draft(&create("newest", None)).await.unwrap();
     assert!(second.updated_at >= created.updated_at);
     assert!(now_ms() >= second.created_at);
+}
+
+#[tokio::test]
+async fn draft_body_and_count_limits_are_enforced() {
+    let db = db().await;
+    let mut too_big = create("x", None);
+    too_big.body = "x".repeat(fxg_db::drafts::DRAFT_MAX_BODY_BYTES + 1);
+    let err = db
+        .create_draft(&too_big)
+        .await
+        .expect_err("body over limit");
+    assert!(matches!(err, DbError::InvalidState(_)));
+
+    let first = db.create_draft(&create("ok", None)).await.unwrap();
+    let mut update_big = update(1, "ok");
+    update_big.body = "y".repeat(fxg_db::drafts::DRAFT_MAX_BODY_BYTES + 1);
+    let err = db
+        .update_draft(first.draft_id.as_str(), &update_big)
+        .await
+        .expect_err("updated body over limit");
+    assert!(matches!(err, DbError::InvalidState(_)));
+
+    let mut last = None;
+    for index in 1..fxg_db::drafts::DRAFT_MAX_COUNT {
+        let request = create(&format!("draft-{index}"), None);
+        last = Some(
+            db.create_draft(&request)
+                .await
+                .expect("create within limit"),
+        );
+    }
+    assert!(last.is_some());
+    let err = db
+        .create_draft(&create("overflow", None))
+        .await
+        .expect_err("draft count limit");
+    assert!(matches!(err, DbError::InvalidState(_)));
+}
+
+#[tokio::test]
+async fn draft_tombstones_are_pruned_after_the_retention_window() {
+    let db = db().await;
+    let created = db.create_draft(&create("body", None)).await.unwrap();
+    db.delete_draft(created.draft_id.as_str()).await.unwrap();
+    let old = now_ms() - (fxg_db::drafts::DRAFT_TOMBSTONE_RETENTION_DAYS + 1) * 24 * 60 * 60 * 1000;
+    sqlx::query!(
+        r#"UPDATE drafts SET deleted_at = ? WHERE draft_id = ?"#,
+        old,
+        created.draft_id.as_str(),
+    )
+    .execute(db.pool())
+    .await
+    .expect("age tombstone");
+
+    let removed = db.prune_draft_tombstones(now_ms()).await.unwrap();
+    assert_eq!(removed, 1);
+    assert!(
+        db.get_draft(created.draft_id.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn referenced_draft_blobs_include_tombstones() {
+    let db = db().await;
+    let sha = "a".repeat(64);
+    let mut request = create("with blob", None);
+    request.attachments = vec![AttachmentMeta {
+        file_name: "image.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        size_bytes: 4,
+        local_path: None,
+        data_b64: None,
+        sha256: Some(sha.clone()),
+    }];
+    let created = db.create_draft(&request).await.unwrap();
+    assert!(db.referenced_draft_blobs().await.unwrap().contains(&sha));
+    db.delete_draft(created.draft_id.as_str()).await.unwrap();
+    assert!(
+        db.referenced_draft_blobs().await.unwrap().contains(&sha),
+        "tombstones keep their blobs until physical purge"
+    );
 }

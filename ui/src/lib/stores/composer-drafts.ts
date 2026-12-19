@@ -135,8 +135,43 @@ function sameAttachments(left: AttachmentMeta[], right: AttachmentMeta[]): boole
         item.mime_type === other.mime_type &&
         item.size_bytes === other.size_bytes &&
         item.local_path === other.local_path &&
-        item.data_b64 === other.data_b64)
+        item.data_b64 === other.data_b64 &&
+        (item.sha256 ?? null) === (other.sha256 ?? null))
     );
+  });
+}
+
+/** Compares the server-visible attachment metadata (ignores inline payload bytes). */
+function sameAttachmentMetadata(left: AttachmentMeta[], right: AttachmentMeta[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => {
+    const other = right[index];
+    return (
+      item.file_name === other.file_name &&
+      item.mime_type === other.mime_type &&
+      item.size_bytes === other.size_bytes &&
+      (item.local_path ?? null) === (other.local_path ?? null) &&
+      (item.sha256 ?? null) === (other.sha256 ?? null)
+    );
+  });
+}
+
+/** Drops inline Base64 payloads before sending attachment metadata to the server. */
+function attachmentsForServer(attachments: AttachmentMeta[]): AttachmentMeta[] {
+  return attachments.map((item) => ({ ...item, data_b64: null }));
+}
+
+/** Restores local inline payloads onto attachment metadata returned by the server. */
+function withLocalPayloads(server: AttachmentMeta[], local: AttachmentMeta[]): AttachmentMeta[] {
+  return server.map((item, index) => {
+    const localItem =
+      (item.sha256 != null
+        ? local.find((candidate) => candidate.sha256 === item.sha256)
+        : undefined) ?? local[index];
+    if (localItem?.data_b64 != null) {
+      return { ...item, data_b64: localItem.data_b64 };
+    }
+    return item;
   });
 }
 
@@ -315,6 +350,8 @@ export class ComposerDraftStore {
     const next = drafts.slice();
     next[index] = { ...current, attachments: [...attachments] };
     this.#drafts.set(scope, next);
+    this.#status.set(draftId, "pending");
+    this.#schedule(scope, draftId);
   }
 
   /** Deletes one draft and selects the next one (empty when none is left). */
@@ -460,6 +497,7 @@ export class ComposerDraftStore {
     sessionId: string | null,
     body: string,
     context: DraftContext,
+    attachments: AttachmentMeta[] = [],
   ): Promise<Draft> {
     return api.createDraft({
       title: "",
@@ -467,7 +505,7 @@ export class ComposerDraftStore {
       session_id: sessionId,
       project_id: context.projectId ?? null,
       node_id: context.nodeId ?? null,
-      attachments: [],
+      attachments: attachmentsForServer(attachments),
       origin_device_id: this.#deviceId,
     });
   }
@@ -607,26 +645,35 @@ export class ComposerDraftStore {
         session_id: snapshot.session_id,
         project_id: snapshot.project_id,
         node_id: snapshot.node_id,
-        // Attachment payloads stay on the device; do not persist megabytes in SQLite.
-        attachments: [],
+        // Payloads live in the content-addressed blob store; only metadata is saved here.
+        attachments: attachmentsForServer(snapshot.attachments ?? []),
         origin_device_id: this.#deviceId,
       });
       const current = this.list(scope).find((item) => item.draft_id === draftId);
       if (current === undefined) return;
 
+      const currentAttachments = current.attachments ?? [];
+      const snapshotAttachments = snapshot.attachments ?? [];
       const localChanged =
         current.revision !== snapshot.revision ||
         current.body !== snapshot.body ||
-        current.title !== snapshot.title;
+        current.title !== snapshot.title ||
+        !sameAttachmentMetadata(currentAttachments, snapshotAttachments);
+      const serverAttachments = updated.attachments ?? [];
+      const mergedAttachments = localChanged
+        ? currentAttachments
+        : withLocalPayloads(serverAttachments, currentAttachments);
       const merged: Draft = {
         ...updated,
         title: localChanged ? current.title : updated.title,
         body: localChanged ? current.body : updated.body,
-        // Attachments are device-local in v1: keep any added during the save.
-        attachments: current.attachments,
+        attachments: mergedAttachments,
       };
       this.#replace(scope, merged);
-      const matchesServer = merged.body === updated.body && merged.title === updated.title;
+      const matchesServer =
+        merged.body === updated.body &&
+        merged.title === updated.title &&
+        sameAttachmentMetadata(mergedAttachments, serverAttachments);
       this.#status.set(draftId, matchesServer ? "saved" : "pending");
     } catch (error) {
       if (error instanceof ApiError && error.code === "REVISION_MISMATCH") {
@@ -669,18 +716,22 @@ export class ComposerDraftStore {
 
     let copy: Draft;
     try {
-      copy = await this.#createRemote(api, local.session_id, local.body, {
-        projectId: local.project_id,
-        nodeId: local.node_id,
-      });
+      copy = await this.#createRemote(
+        api,
+        local.session_id,
+        local.body,
+        {
+          projectId: local.project_id,
+          nodeId: local.node_id,
+        },
+        local.attachments ?? [],
+      );
     } catch {
       return false;
     }
     this.#replace(scope, server);
-    this.#drafts.set(scope, [
-      ...this.list(scope),
-      { ...copy, attachments: local.attachments ?? [] },
-    ]);
+    const copyAttachments = withLocalPayloads(copy.attachments ?? [], local.attachments ?? []);
+    this.#drafts.set(scope, [...this.list(scope), { ...copy, attachments: copyAttachments }]);
     this.select(scope, copy.draft_id);
     toast.info(m.drafts_conflict_copy());
     return true;

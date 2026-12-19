@@ -173,11 +173,15 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
   なので、`hub.db` が唯一の権威。`node.db` のテーブルは単一スキーマ原則のために
   存在するが未使用。
 - 更新は `revision` + `expected_revision` の楽観ロック。競合は `REVISION_MISMATCH`。
-- 削除は `deleted_at` の tombstone（将来の node ⇔ hub 複製のため）。
+- 削除は `deleted_at` の tombstone。ハブの定期メンテナンスが 30 日より古い tombstone を物理削除する。
 - 変更は Client WS の `DraftChanged { draft_id, revision, deleted }` で接続中のクライアントへ通知する。本文は通知に載せず、`GET /api/v1/drafts/:id` で再取得する。
 - `session_id` に外部キーは張らない。下書きはセッションより長生きし、セッションなし下書きも持つため。
-- 添付は v1 ではメタデータのみ保存し、実体は端末に残す。
-- v1 では node ⇔ hub の下書き複製を行わない。ハブとノードで下書きは独立する。
+- 添付はメタデータ（`AttachmentMeta`）を `attachments_json` に保存し、共有する画像の実体は
+  `<data>/hub/drafts/blobs/<sha256>` に置く。行には `sha256` / ファイル名 / MIME / サイズだけを残し、
+  Base64 本文は保存しない。ローカルパス参照の添付は端末ローカル扱いのまま。
+- 有効な下書きは最大 500 件、本文は 1 MiB まで。超過は `INVALID_STATE` として拒否する。
+- 未参照の blob はハブの定期メンテナンスが削除する（tombstone が参照している間は保持）。
+- クライアント面はハブのみのため node ⇔ hub の下書き複製は行わない。`node.db` の `drafts` は単一スキーマ原則のための未使用テーブル。
 
 ## 2. 正データと派生カラム
 

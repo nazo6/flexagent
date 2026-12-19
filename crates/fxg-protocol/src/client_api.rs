@@ -1027,7 +1027,7 @@ pub struct Draft {
     pub project_id: Option<ProjectId>,
     /// Optional execution node context for a session-less draft
     pub node_id: Option<NodeId>,
-    /// Attachment metadata (v1: the payload stays on the device)
+    /// Attachment metadata; shared payloads carry a content-addressed `sha256`
     pub attachments: Vec<AttachmentMeta>,
     /// Optimistic-lock revision
     pub revision: u64,
@@ -1061,6 +1061,29 @@ pub struct DraftListQuery {
     pub limit: Option<u32>,
 }
 
+/// Maximum size of one shared draft attachment blob (10 MiB).
+pub const DRAFT_BLOB_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// `POST /api/v1/drafts/blobs` request (content-addressed attachment upload).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct UploadDraftBlobRequest {
+    /// File bytes (Base64)
+    pub data_b64: String,
+    /// MIME type (images only; server validates the allow-list)
+    pub mime_type: String,
+}
+
+/// `POST /api/v1/drafts/blobs` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[specta(collect)]
+pub struct UploadDraftBlobResponse {
+    /// SHA-256 of the decoded bytes (lowercase hex)
+    pub sha256: String,
+    /// Decoded byte length
+    pub size_bytes: u64,
+}
+
 /// `POST /api/v1/drafts` request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
@@ -1080,7 +1103,7 @@ pub struct CreateDraftRequest {
     /// Optional execution node context
     #[serde(default)]
     pub node_id: Option<NodeId>,
-    /// Attachment metadata (the payload is not persisted in v1)
+    /// Attachment metadata (payload bytes are stored separately as blobs)
     #[serde(default)]
     pub attachments: Vec<AttachmentMeta>,
     /// Device that created the draft
@@ -1108,7 +1131,7 @@ pub struct UpdateDraftRequest {
     /// Optional execution node context
     #[serde(default)]
     pub node_id: Option<NodeId>,
-    /// Attachment metadata (the payload is not persisted in v1)
+    /// Attachment metadata (payload bytes are stored separately as blobs)
     #[serde(default)]
     pub attachments: Vec<AttachmentMeta>,
     /// Device that made the change

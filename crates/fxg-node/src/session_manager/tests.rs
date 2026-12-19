@@ -411,6 +411,7 @@ async fn prompt_attachments_are_resolved_and_validated() {
             size_bytes: 0,
             local_path: Some("note.md".to_owned()),
             data_b64: None,
+            sha256: None,
         });
     manager
         .validate_prompt_attachments(&session_id, &mut input)
@@ -434,6 +435,7 @@ async fn prompt_attachments_are_resolved_and_validated() {
             size_bytes: 0,
             local_path: Some(outside_file.to_string_lossy().into_owned()),
             data_b64: None,
+            sha256: None,
         });
     let err = manager
         .validate_prompt_attachments(&session_id, &mut outside)

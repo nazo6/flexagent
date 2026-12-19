@@ -132,6 +132,7 @@ Linux では XDG にログ用のクラスがないため、`<logs>` は `<state>
     ├── hub.db                      # ハブ所有の設定 + プロジェクト投影
     ├── auth_token                  # ハブ専用の Web アクセストークン (0600)
     ├── vapid.json                  # Web Push VAPID 秘密鍵 (0600)
+    ├── drafts/blobs/<sha256>       # 下書き共有添付の content-addressed blob (0600)
     └── secrets/<secret-id>         # ハブ所有の秘密値 (0600)
 
 <state>/

@@ -79,6 +79,8 @@ import type {
   UpdateAgentSettingsRequest,
   UpdateDraftRequest,
   UpdateNodeSettingsRequest,
+  UploadDraftBlobRequest,
+  UploadDraftBlobResponse,
   UpdateHubSettingsRequest,
   UpdatePairingRequest,
   UpsertSecretRequest,
@@ -153,7 +155,7 @@ export class ApiClient {
     return url.toString();
   }
 
-  async #request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+  async #send(method: string, path: string, options: RequestOptions = {}): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
     if (this.#token) headers.Authorization = `Bearer ${this.#token}`;
@@ -176,9 +178,22 @@ export class ApiClient {
       }
       throw ApiError.fromBody(response.status, body, fallback);
     }
+    return response;
+  }
 
+  async #request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+    const response = await this.#send(method, path, options);
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
+  }
+
+  async #requestBytes(
+    method: string,
+    path: string,
+    options: RequestOptions = {},
+  ): Promise<Uint8Array> {
+    const response = await this.#send(method, path, options);
+    return new Uint8Array(await response.arrayBuffer());
   }
 
   // ------------------------------------------------------------------
@@ -610,6 +625,16 @@ export class ApiClient {
   /** `DELETE /api/v1/drafts/:id` (idempotent) */
   async deleteDraft(draftId: string): Promise<void> {
     await this.#request("DELETE", `/api/v1/drafts/${encodeURIComponent(draftId)}`);
+  }
+
+  /** `POST /api/v1/drafts/blobs` (content-addressed attachment upload). */
+  uploadDraftBlob(request: UploadDraftBlobRequest): Promise<UploadDraftBlobResponse> {
+    return this.#request("POST", "/api/v1/drafts/blobs", { body: request });
+  }
+
+  /** `GET /api/v1/drafts/blobs/:sha256` (shared attachment bytes). */
+  draftBlob(sha256: string): Promise<Uint8Array> {
+    return this.#requestBytes("GET", `/api/v1/drafts/blobs/${encodeURIComponent(sha256)}`);
   }
 
   // ------------------------------------------------------------------

@@ -18,6 +18,7 @@
   import ModePicker from "#lib/components/composer/ModePicker.svelte";
   import PickerItem from "#lib/components/composer/PickerItem.svelte";
   import PickerPill from "#lib/components/composer/PickerPill.svelte";
+  import { encodeBytesToBase64 } from "#lib/base64.ts";
   import { createComposerAttachments } from "#lib/composer-attachments.svelte.ts";
   import { createComposerDraftBinding } from "#lib/composer-draft-binding.svelte.ts";
   import { agentHint, agentsAvailableOn } from "#lib/agents.ts";
@@ -172,6 +173,8 @@
       const draftId = draftBinding.draftId;
       if (draftId !== null) composerDrafts.setAttachments(draftScope, draftId, next);
     },
+    uploadBlob: (request) => sync.connection.client.uploadDraftBlob(request),
+    loadBlob: async (sha256) => encodeBytesToBase64(await sync.connection.client.draftBlob(sha256)),
   });
   const draftBinding = createComposerDraftBinding({
     scope: () => draftScope,
@@ -776,6 +779,7 @@
     persistPrefs();
 
     try {
+      const outgoingAttachments = await composer.resolveForSend();
       const response = await sync.connection.client.createSession({
         command_id: randomUuid(),
         project_id: selectedProject.project_id,
@@ -794,9 +798,9 @@
             : null,
         agent_id: effectiveAgent,
         initial_prompt:
-          promptToSend === "" && attachments.length === 0
+          promptToSend === "" && outgoingAttachments.length === 0
             ? null
-            : { text: promptToSend, attachments: [...attachments] },
+            : { text: promptToSend, attachments: outgoingAttachments },
         initial_config: initialConfig(),
         mode: isProvisionerMode || sessionMode === "default" ? null : sessionMode,
         extra_args: extraArgs,

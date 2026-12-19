@@ -346,6 +346,8 @@ export type AttachmentMeta = {
 	local_path: string | null,
 	/**  Base64 payload for transporting small attachments inline */
 	data_b64: string | null,
+	/**  Content-addressed draft blob SHA-256 (hex) when the payload is shared */
+	sha256?: string | null,
 };
 
 /**  An audit log entry (`GET /api/v1/audit/logs`). */
@@ -556,7 +558,7 @@ export type CreateDraftRequest = {
 	project_id?: ProjectId | null,
 	/**  Optional execution node context */
 	node_id?: NodeId | null,
-	/**  Attachment metadata (the payload is not persisted in v1) */
+	/**  Attachment metadata (payload bytes are stored separately as blobs) */
 	attachments?: AttachmentMeta[],
 	/**  Device that created the draft */
 	origin_device_id: string,
@@ -717,7 +719,7 @@ export type Draft = {
 	project_id: ProjectId | null,
 	/**  Optional execution node context for a session-less draft */
 	node_id: NodeId | null,
-	/**  Attachment metadata (v1: the payload stays on the device) */
+	/**  Attachment metadata; shared payloads carry a content-addressed `sha256` */
 	attachments: AttachmentMeta[],
 	/**  Optimistic-lock revision */
 	revision: number,
@@ -3124,7 +3126,7 @@ export type UpdateDraftRequest = {
 	project_id?: ProjectId | null,
 	/**  Optional execution node context */
 	node_id?: NodeId | null,
-	/**  Attachment metadata (the payload is not persisted in v1) */
+	/**  Attachment metadata (payload bytes are stored separately as blobs) */
 	attachments?: AttachmentMeta[],
 	/**  Device that made the change */
 	origin_device_id: string,
@@ -3176,6 +3178,22 @@ export type UpdateSessionOrganizationRequest = {
 	archived?: boolean | null,
 	/**  `Some(true)` = pin, `Some(false)` = unpin, `None` = unchanged */
 	pinned?: boolean | null,
+};
+
+/**  `POST /api/v1/drafts/blobs` request (content-addressed attachment upload). */
+export type UploadDraftBlobRequest = {
+	/**  File bytes (Base64) */
+	data_b64: string,
+	/**  MIME type (images only; server validates the allow-list) */
+	mime_type: string,
+};
+
+/**  `POST /api/v1/drafts/blobs` response. */
+export type UploadDraftBlobResponse = {
+	/**  SHA-256 of the decoded bytes (lowercase hex) */
+	sha256: string,
+	/**  Decoded byte length */
+	size_bytes: number,
 };
 
 /**  `PUT /api/v1/{nodes/{node_id}/|hub/}secrets/{secret_id}` request (write-only). */

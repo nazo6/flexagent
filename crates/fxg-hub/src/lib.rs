@@ -17,6 +17,7 @@
 //! - [`Hub`] is the startup entry point (CLI `fxg hub start`)
 
 pub mod api;
+mod draft_blobs;
 mod error;
 pub mod hub;
 mod process;

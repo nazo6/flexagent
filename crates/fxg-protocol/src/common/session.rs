@@ -486,6 +486,9 @@ pub struct AttachmentMeta {
     pub local_path: Option<String>,
     /// Base64 payload for transporting small attachments inline
     pub data_b64: Option<String>,
+    /// Content-addressed draft blob SHA-256 (hex) when the payload is shared
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// Initial session configuration applied right after `session/new`.

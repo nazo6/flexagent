@@ -4,10 +4,12 @@
 
 use axum::Json;
 use axum::extract::{Path as UrlPath, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use fxg_db::DbError;
-use fxg_protocol::client_api::{CreateDraftRequest, DraftListQuery, UpdateDraftRequest};
+use fxg_protocol::client_api::{
+    CreateDraftRequest, DraftListQuery, UpdateDraftRequest, UploadDraftBlobRequest,
+};
 use fxg_protocol::common::ErrorCode;
 
 use crate::api::{ApiError, ApiState, ClientEvent};
@@ -101,5 +103,43 @@ pub(crate) async fn delete_draft(
             StatusCode::NO_CONTENT.into_response()
         }
         Err(err) => draft_error(err).into_response(),
+    }
+}
+
+/// `POST /api/v1/drafts/blobs` (content-addressed attachment upload).
+pub(crate) async fn upload_blob(
+    State(state): State<ApiState>,
+    Json(request): Json<UploadDraftBlobRequest>,
+) -> Response {
+    match crate::draft_blobs::upload_blob(&state.hub.options().paths, &request) {
+        Ok(response) => (StatusCode::CREATED, Json(response)).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// `GET /api/v1/drafts/blobs/{sha256}` (download a shared attachment).
+pub(crate) async fn get_blob(
+    State(state): State<ApiState>,
+    UrlPath(sha256): UrlPath<String>,
+) -> Response {
+    match crate::draft_blobs::read_blob(&state.hub.options().paths, &sha256) {
+        Ok(bytes) => {
+            let mut response = bytes.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=31536000, immutable"),
+            );
+            response
+        }
+        Err(err) => err.into_response(),
     }
 }

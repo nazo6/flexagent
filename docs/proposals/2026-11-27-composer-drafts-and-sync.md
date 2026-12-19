@@ -1,7 +1,7 @@
 # 複数下書きの保存と端末間同期
 
 - **日付**: 2026-11-27
-- **状態**: Partially Implemented
+- **状態**: Implemented
 - **対象パッケージ**: `fxg-protocol`, `fxg-db`, `fxg-node`, `fxg-hub`, `ui`
 - **対象スクリプト / 設定**: `crates/fxg-db/migrations/0006_drafts.sql`（新規）,
   `ui/src/lib/generated/bindings.ts`（生成物）,
@@ -456,8 +456,9 @@ Phase 1〜2 のうち、次を実装した。
 2026-11-28 にサイドバーの Drafts ビューを削除した。セッションなし下書きは
 新規セッション画面の Drafts メニューで足り、専用ページは持たない。
 
-未実装（[`docs/backlog.md`](../backlog.md) §8）:
+2026-12-19 に残項目も完了した:
 
-- 添付の共有（v1 はメタデータのみ）
-- node ⇔ hub の下書き複製
-- tombstone の GC
+- 添付画像の content-addressed blob 共有（`POST/GET /api/v1/drafts/blobs`、10 MiB・`image/*` 制限、下書きは `sha256` メタデータのみ保存）
+- tombstone の 30 日保持と物理削除 GC、未参照 blob の GC（ハブの定期メンテナンス）
+- 下書き件数（最大 500 件）と本文サイズ（1 MiB）の上限
+- node ⇔ hub 複製は 2026-11-30 のクライアント面ハブ一本化により不要（`node.db` の `drafts` は未使用）

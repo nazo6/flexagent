@@ -131,6 +131,7 @@ fn chunk_part(block: &ContentBlock) -> Option<ChunkPart> {
             size_bytes: link.size.unwrap_or(0).max(0) as u64,
             local_path: file_uri::to_path(&link.uri),
             data_b64: None,
+            sha256: None,
         })),
         ContentBlock::Resource(resource) => match &resource.resource {
             agent_client_protocol::v1::schema::EmbeddedResourceResource::TextResourceContents(
@@ -177,6 +178,7 @@ fn inline_attachment(
         size_bytes,
         local_path: uri.and_then(file_uri::to_path),
         data_b64: inline.then(|| data.to_owned()),
+        sha256: None,
     }
 }
 

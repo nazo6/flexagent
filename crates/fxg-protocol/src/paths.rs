@@ -47,6 +47,8 @@ pub const REGISTRY_CACHE_FILE_NAME: &str = "registry.json";
 pub const SECRETS_DIR_NAME: &str = "secrets";
 /// Directory holding Git worktrees.
 pub const WORKTREES_DIR_NAME: &str = "worktrees";
+/// Directory holding shared composer-draft attachment blobs.
+pub const DRAFT_BLOBS_DIR_NAME: &str = "drafts/blobs";
 
 /// Execution role of a process (and owner of its paths).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -259,6 +261,11 @@ impl Paths {
     /// Git worktree directory (`<data>/node/worktrees`).
     pub fn worktrees_dir(&self) -> PathBuf {
         self.data_dir().join(WORKTREES_DIR_NAME)
+    }
+
+    /// Content-addressed draft attachment directory (`<data>/<role>/drafts/blobs`).
+    pub fn drafts_blobs_dir(&self) -> PathBuf {
+        self.data_dir().join(DRAFT_BLOBS_DIR_NAME)
     }
 
     /// Web Push VAPID key pair (`<data>/<role>/vapid.json`).

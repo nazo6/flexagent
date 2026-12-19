@@ -1695,6 +1695,7 @@ pub(super) fn attachments_from_prompt_files(value: Option<&Value>) -> Vec<Attach
                     size_bytes,
                     local_path: None,
                     data_b64: Some(data.to_owned()),
+                    sha256: None,
                 });
             }
             let uri = file
@@ -1707,6 +1708,7 @@ pub(super) fn attachments_from_prompt_files(value: Option<&Value>) -> Vec<Attach
                 size_bytes: 0,
                 local_path: file_uri::to_path(uri),
                 data_b64: None,
+                sha256: None,
             })
         })
         .collect()

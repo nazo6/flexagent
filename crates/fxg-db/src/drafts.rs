@@ -11,6 +11,8 @@ use fxg_protocol::client_api::{CreateDraftRequest, Draft, DraftListQuery, Update
 use fxg_protocol::common::AttachmentMeta;
 use fxg_protocol::util::{now_ms, uuid_v7};
 use fxg_protocol::{DraftId, NodeId, ProjectId, SessionId};
+use std::collections::BTreeSet;
+
 use sqlx::SqlitePool;
 
 use crate::error::DbError;
@@ -19,6 +21,13 @@ use crate::error::DbError;
 const MAX_DRAFT_PAGE: u32 = 1000;
 /// Default number of drafts returned by one list request.
 const DEFAULT_DRAFT_PAGE: u32 = 200;
+/// Maximum number of active (non-deleted) drafts stored in one database.
+pub const DRAFT_MAX_COUNT: i64 = 500;
+/// Maximum UTF-8 byte length of one draft body.
+pub const DRAFT_MAX_BODY_BYTES: usize = 1024 * 1024;
+/// Tombstones are physically removed after this retention window.
+pub const DRAFT_TOMBSTONE_RETENTION_DAYS: i64 = 30;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 fn revision_u64(revision: i64) -> Result<u64, DbError> {
     u64::try_from(revision)
@@ -121,9 +130,23 @@ pub async fn create_draft(
     pool: &SqlitePool,
     request: &CreateDraftRequest,
 ) -> Result<Draft, DbError> {
+    if request.body.len() > DRAFT_MAX_BODY_BYTES {
+        return Err(DbError::InvalidState(format!(
+            "draft body exceeds {DRAFT_MAX_BODY_BYTES} bytes"
+        )));
+    }
     let draft_id = uuid_v7();
     let now = now_ms();
     let attachments_json = attachments_to_json(&request.attachments)?;
+    let mut tx = pool.begin().await?;
+    let count = sqlx::query_scalar!(r#"SELECT COUNT(*) FROM drafts WHERE deleted_at IS NULL"#,)
+        .fetch_one(&mut *tx)
+        .await?;
+    if count >= DRAFT_MAX_COUNT {
+        return Err(DbError::InvalidState(format!(
+            "draft limit reached ({DRAFT_MAX_COUNT} active drafts)"
+        )));
+    }
     sqlx::query!(
         r#"
         INSERT INTO drafts
@@ -142,8 +165,9 @@ pub async fn create_draft(
         now,
         now,
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     get_draft(pool, &draft_id)
         .await?
@@ -158,6 +182,11 @@ pub async fn update_draft(
     draft_id: &str,
     request: &UpdateDraftRequest,
 ) -> Result<Option<Draft>, DbError> {
+    if request.body.len() > DRAFT_MAX_BODY_BYTES {
+        return Err(DbError::InvalidState(format!(
+            "draft body exceeds {DRAFT_MAX_BODY_BYTES} bytes"
+        )));
+    }
     let expected = i64::try_from(request.expected_revision).unwrap_or(i64::MAX);
     let current = sqlx::query_scalar!(
         r#"SELECT revision FROM drafts WHERE draft_id = ? AND deleted_at IS NULL"#,
@@ -220,4 +249,35 @@ pub async fn delete_draft(pool: &SqlitePool, draft_id: &str) -> Result<Option<u6
     .fetch_optional(pool)
     .await?;
     revision.map(revision_u64).transpose()
+}
+
+/// Physically removes tombstones older than the retention window.
+pub async fn prune_tombstones(pool: &SqlitePool, now: i64) -> Result<u64, DbError> {
+    let cutoff = now.saturating_sub(DRAFT_TOMBSTONE_RETENTION_DAYS * DAY_MS);
+    let result = sqlx::query!(
+        r#"DELETE FROM drafts WHERE deleted_at IS NOT NULL AND deleted_at < ?"#,
+        cutoff,
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Returns every blob SHA-256 referenced by a draft row (including tombstones).
+///
+/// Used by the hub's blob garbage collector so a payload is kept while any
+/// draft, even a not-yet-pruned tombstone, still references it.
+pub async fn referenced_blobs(pool: &SqlitePool) -> Result<BTreeSet<String>, DbError> {
+    let rows = sqlx::query!(r#"SELECT attachments_json FROM drafts"#)
+        .fetch_all(pool)
+        .await?;
+    let mut refs = BTreeSet::new();
+    for row in rows {
+        for attachment in attachments_from_json(&row.attachments_json)? {
+            if let Some(sha256) = attachment.sha256 {
+                refs.insert(sha256.to_ascii_lowercase());
+            }
+        }
+    }
+    Ok(refs)
 }

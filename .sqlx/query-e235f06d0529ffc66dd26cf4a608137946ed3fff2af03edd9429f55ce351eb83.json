@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT attachments_json FROM drafts",
+  "describe": {
+    "columns": [
+      {
+        "name": "attachments_json",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drafts",
+            "name": "attachments_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e235f06d0529ffc66dd26cf4a608137946ed3fff2af03edd9429f55ce351eb83"
+}

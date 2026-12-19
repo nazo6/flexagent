@@ -165,6 +165,7 @@ mod tests {
                 size_bytes: 10,
                 local_path: None,
                 data_b64: None,
+                sha256: None,
             }],
             client_source: ClientSource::Cli,
             agent_message_id: None,
