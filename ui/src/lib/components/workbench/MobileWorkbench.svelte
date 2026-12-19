@@ -1,5 +1,6 @@
 <script lang="ts">
   import ChatPaneView from "./ChatPaneView.svelte";
+  import NewSessionChat from "#lib/components/session/NewSessionChat.svelte";
   import PaneWelcome from "./PaneWelcome.svelte";
   import WorkbenchTabContent from "./WorkbenchTabContent.svelte";
   import SidebarPanelHost from "./SidebarPanelHost.svelte";
@@ -13,6 +14,8 @@
   import { sync } from "#lib/stores/app.svelte.ts";
   import { cn } from "#lib/utils.ts";
   import type { DockLauncherId } from "#lib/dock/registry.ts";
+  import type { NewSessionLaunchParams } from "#lib/workbench/new-session-draft.ts";
+  import { createWorkspaceSwitchFlash } from "#lib/workbench/switch-flash.svelte.ts";
   import { collectTabs, findTab, firstChatTab } from "#lib/workbench/tree.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
   import type { WorkbenchSidebarPanelId } from "#lib/workbench/types.ts";
@@ -27,13 +30,23 @@
   interface Props {
     workspace: WorkspaceViewData;
     onOpenPalette?: () => void;
+    newSessionOpen?: boolean;
+    newSessionParams?: NewSessionLaunchParams | null;
+    onCloseNewSession?: () => void;
   }
 
-  let { workspace, onOpenPalette }: Props = $props();
+  let {
+    workspace,
+    onOpenPalette,
+    newSessionOpen = false,
+    newSessionParams = null,
+    onCloseNewSession = () => {},
+  }: Props = $props();
 
   const attentionCount = $derived(
     countAttentionSessions(sync.sessions, (id) => sync.hasUnseenActivity(id)),
   );
+  const contentSwitch = createWorkspaceSwitchFlash(220);
   const root = $derived(workbench.root);
   const activeTab = $derived(workbench.activeTab);
   const chatTab = $derived(
@@ -119,6 +132,13 @@
     panelSheet = null;
   }
 
+  // The draft view owns the content area; close any tool sheet first.
+  $effect(() => {
+    if (!newSessionOpen) return;
+    panelSheet = null;
+    tabSheetKey = null;
+  });
+
   // The system back gesture closes the sheet, not the workspace or the tab.
   $effect(() => {
     if (!sheetOpen) return;
@@ -155,7 +175,7 @@
 </script>
 
 <div class="bg-background relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-  {#if chatSessionId === null}
+  {#if chatSessionId === null || newSessionOpen}
     <header
       class="wco-titlebar wco-titlebar-bar bg-card/85 border-border relative z-20 flex h-11 shrink-0 items-center gap-1.5 border-b px-3 backdrop-blur"
       inert={sheetOpen}
@@ -187,61 +207,96 @@
 
       <div class="flex shrink-0 items-center gap-1">
         <ProblemBadge class="h-7 min-w-7 px-1.5" />
-        {#if onOpenPalette}
+        {#if newSessionOpen}
           <button
             type="button"
             class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
-            onclick={onOpenPalette}
-            title={m.workbench_command_palette()}
-            aria-label={m.workbench_command_palette()}
+            onclick={onCloseNewSession}
+            title={m.common_close()}
+            aria-label={m.common_close()}
           >
-            <SearchIcon class="size-4" />
+            <XIcon class="size-4" />
+          </button>
+        {:else}
+          {#if onOpenPalette}
+            <button
+              type="button"
+              class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
+              onclick={onOpenPalette}
+              title={m.workbench_command_palette()}
+              aria-label={m.workbench_command_palette()}
+            >
+              <SearchIcon class="size-4" />
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
+            onclick={() => workbench.openNewTerminal()}
+            title={m.workbench_new_terminal()}
+            aria-label={m.workbench_new_terminal()}
+          >
+            <SquareTerminalIcon class="size-4" />
+          </button>
+          <button
+            type="button"
+            class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
+            onclick={workspace.onNewSession}
+            title={m.shell_new_session()}
+            aria-label={m.shell_new_session()}
+          >
+            <PlusIcon class="size-4" />
           </button>
         {/if}
-        <button
-          type="button"
-          class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
-          onclick={() => workbench.openNewTerminal()}
-          title={m.workbench_new_terminal()}
-          aria-label={m.workbench_new_terminal()}
-        >
-          <SquareTerminalIcon class="size-4" />
-        </button>
-        <button
-          type="button"
-          class="hover:bg-accent text-muted-foreground hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md border"
-          onclick={workspace.onNewSession}
-          title={m.shell_new_session()}
-          aria-label={m.shell_new_session()}
-        >
-          <PlusIcon class="size-4" />
-        </button>
       </div>
     </header>
   {/if}
 
-  <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden" inert={sheetOpen}>
-    {#if chatSessionId !== null}
-      <ChatPaneView
-        sessionId={chatSessionId}
-        showDock
-        showSidebarToggle={false}
-        {activeTool}
-        onToggleTool={openTool}
-      />
-    {:else}
-      <PaneWelcome
-        projectName={workspace.projectName}
-        projectId={workspace.projectId}
-        nodeId={workspace.nodeId}
-        localPath={workspace.localPath}
-        branch={workspace.branch}
-        node={workspace.node}
-        sessions={workspace.sessions}
-        full
-        onNewSession={workspace.onNewSession}
-        onOpenSession={workspace.onOpenSession}
-      />
+  <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      class="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+      inert={sheetOpen || newSessionOpen}
+    >
+      {#key contentSwitch.token}
+        {#if contentSwitch.active}
+          <div
+            aria-hidden="true"
+            class="workspace-content-switch pointer-events-none absolute inset-0 z-20"
+          ></div>
+        {/if}
+      {/key}
+      {#if chatSessionId !== null}
+        <ChatPaneView
+          sessionId={chatSessionId}
+          showDock
+          showSidebarToggle={false}
+          {activeTool}
+          onToggleTool={openTool}
+        />
+      {:else}
+        <PaneWelcome
+          projectName={workspace.projectName}
+          projectId={workspace.projectId}
+          nodeId={workspace.nodeId}
+          localPath={workspace.localPath}
+          branch={workspace.branch}
+          node={workspace.node}
+          sessions={workspace.sessions}
+          full
+          onNewSession={workspace.onNewSession}
+          onOpenSession={workspace.onOpenSession}
+        />
+      {/if}
+    </div>
+
+    {#if newSessionOpen}
+      <div class="bg-background absolute inset-0 z-30 flex min-h-0 flex-col overflow-hidden">
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          {#key newSessionParams}
+            <NewSessionChat initialParams={newSessionParams} />
+          {/key}
+        </div>
+      </div>
     {/if}
   </div>
 

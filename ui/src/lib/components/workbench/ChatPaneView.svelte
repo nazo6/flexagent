@@ -4,6 +4,9 @@
   import type { DockLauncherId } from "#lib/dock/registry.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { timelineItemsFor } from "#lib/sync/timeline-items.ts";
+  import { workbench } from "#lib/workbench/store.svelte.ts";
+  import { findTab } from "#lib/workbench/tree.ts";
+  import { chatTabKey } from "#lib/workbench/types.ts";
 
   interface Props {
     sessionId: string;
@@ -48,6 +51,14 @@
 
   const timeline = $derived(sync.timelineFor(sessionId));
   const items = $derived.by(() => timelineItemsFor(sessionId));
+  const tab = $derived(
+    workbench.root === null ? null : (findTab(workbench.root, chatTabKey(sessionId))?.tab ?? null),
+  );
+  const previewTab = $derived(tab?.kind === "chat" && tab.preview);
+
+  function pinTab(): void {
+    workbench.pinTab(chatTabKey(sessionId));
+  }
 
   $effect(() => {
     const id = sessionId;
@@ -83,4 +94,6 @@
   {compact}
   {activeTool}
   {onToggleTool}
+  {previewTab}
+  onPinTab={pinTab}
 />

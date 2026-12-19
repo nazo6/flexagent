@@ -62,11 +62,6 @@ export function getSharedHighlighter(): Promise<SharedHighlighter> {
   return highlighterPromise;
 }
 
-/** Whether the system color scheme is dark (shares the same check as the UI). */
-export function prefersDarkMode(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
 /** Convert a Unified Diff into highlighted HTML. */
 export async function highlightUnifiedDiff(diff: string, dark: boolean): Promise<string> {
   const highlighter = await getSharedHighlighter();
@@ -159,10 +154,14 @@ function attachCopyButton(pre: HTMLElement, source: string): void {
  * Called every time `{@html}` re-renders and recreates the DOM, so blocks with
  * identical content are reused from the cache.
  */
-export async function enhanceCodeBlocks(root: ParentNode): Promise<void> {
-  const dark = prefersDarkMode();
+export async function enhanceCodeBlocks(
+  root: ParentNode,
+  dark: boolean,
+  isCurrent: () => boolean = () => true,
+): Promise<void> {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre > code"));
   for (const code of blocks) {
+    if (!isCurrent()) return;
     const pre = code.parentElement;
     if (pre === null) continue;
     const lang = /language-([\w+#.-]+)/.exec(code.className)?.[1] ?? "text";
@@ -171,6 +170,7 @@ export async function enhanceCodeBlocks(root: ParentNode): Promise<void> {
     let html = codeHtmlCache.get(key);
     if (html === undefined) {
       html = (await highlightCodeBlock(source, lang, dark)) ?? "";
+      if (!isCurrent()) return;
       if (codeHtmlCache.size >= CODE_CACHE_LIMIT) codeHtmlCache.clear();
       codeHtmlCache.set(key, html);
     }

@@ -31,6 +31,7 @@ import {
   chatTabKey,
   diffTabKey,
   fileTabKey,
+  isPreviewable,
   isWorkbenchPreset,
   isWorkbenchSidebarPanelId,
   terminalTabKey,
@@ -57,6 +58,11 @@ export interface WorkbenchStorage {
 export interface OpenTabOptions {
   /** Target pane; defaults to the active pane. */
   paneId?: string;
+}
+
+export interface OpenChatOptions extends OpenTabOptions {
+  /** `true` (default) opens a temporary preview tab. */
+  preview?: boolean;
 }
 
 export interface OpenFileOptions extends OpenTabOptions {
@@ -95,6 +101,7 @@ const DEFAULT_PANE_ID = "pane-1";
 interface PersistedChatTab {
   kind: "chat";
   sessionId: string;
+  preview: boolean;
 }
 interface PersistedFileTab {
   kind: "file";
@@ -188,6 +195,7 @@ function restoreTab(value: unknown): WorkbenchTab | null {
         kind: "chat",
         key: chatTabKey(value.sessionId),
         sessionId: value.sessionId,
+        preview: value.preview === true,
       };
     }
     case "file": {
@@ -319,7 +327,7 @@ function maxTerminalSeq(node: PaneNode): number {
 function persistTab(tab: WorkbenchTab): PersistedTab {
   switch (tab.kind) {
     case "chat":
-      return { kind: "chat", sessionId: tab.sessionId };
+      return { kind: "chat", sessionId: tab.sessionId, preview: tab.preview };
     case "file":
       return {
         kind: "file",
@@ -493,6 +501,14 @@ export class WorkbenchStore {
   tabOpenVersion = $state(0);
   /** Increments after a workspace file is saved (Changes panel refresh hint). */
   fileChangeVersion = $state(0);
+  /**
+   * Increments when the context moves directly from one workspace to another.
+   * Initial entry, same-workspace updates, and leaving the workbench do not
+   * count, so views can highlight only real workspace switches.
+   */
+  switchVersion = $state(0);
+  /** Wall-clock time of the latest direct switch for remount-safe highlights. */
+  lastSwitchAt = 0;
 
   private storage: WorkbenchStorage | null;
   /** Unsaved editor buffers, keyed by workspace then tab key. Never persisted. */
@@ -553,6 +569,7 @@ export class WorkbenchStore {
       if (this.context === null && this.currentKey === null) return;
       this.context = null;
       this.currentKey = null;
+      this.lastSwitchAt = 0;
       return;
     }
     const key = workspaceWorkbenchKey(context.nodeId, context.localPath);
@@ -560,6 +577,12 @@ export class WorkbenchStore {
     // every call would re-run effects that watch `context` (notably the URL
     // synchronizer) even though nothing changed.
     if (key === this.currentKey) return;
+    if (this.currentKey !== null) {
+      this.switchVersion += 1;
+      this.lastSwitchAt = Date.now();
+    } else {
+      this.lastSwitchAt = 0;
+    }
     this.context = context;
     this.currentKey = key;
     if (this.workspaces[key] === undefined) {
@@ -608,8 +631,16 @@ export class WorkbenchStore {
     return draft !== null && draft.text !== draft.baselineText;
   }
 
-  openChat(sessionId: string, options: OpenTabOptions = {}): void {
-    this.openTab({ kind: "chat", key: chatTabKey(sessionId), sessionId }, options);
+  openChat(sessionId: string, options: OpenChatOptions = {}): void {
+    this.openTab(
+      {
+        kind: "chat",
+        key: chatTabKey(sessionId),
+        sessionId,
+        preview: options.preview ?? true,
+      },
+      options,
+    );
   }
 
   openFile(path: string, options: OpenFileOptions = {}): void {
@@ -698,7 +729,7 @@ export class WorkbenchStore {
     const workspace = this.workspace;
     if (workspace === null) return;
     const root = updateTab(workspace.root, key, (tab) =>
-      tab.kind === "file" || tab.kind === "diff" ? { ...tab, preview: false } : tab,
+      isPreviewable(tab) ? { ...tab, preview: false } : tab,
     );
     if (root === workspace.root) return;
     this.update((current) => ({ ...current, root }));

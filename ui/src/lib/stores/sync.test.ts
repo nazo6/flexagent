@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  NodeSummary,
   ProjectSummary,
   SessionEventEnvelope,
   SessionListResponse,
@@ -146,7 +147,7 @@ function createStore() {
     sessions: sessionsList,
     next_cursor: null,
   }));
-  const nodesFn = vi.fn<() => Promise<never[]>>(async () => []);
+  const nodesFn = vi.fn<() => Promise<NodeSummary[]>>(async () => []);
   const projectsFn = vi.fn<() => Promise<ProjectSummary[]>>(async () => projectsList);
   const sessionEventsFn = vi.fn<
     () => Promise<{
@@ -189,6 +190,7 @@ function createStore() {
   return {
     store,
     sessionsFn,
+    nodesFn,
     projectsFn,
     sessionEventsFn,
     sessionEventsBeforeFn,
@@ -200,6 +202,89 @@ function createStore() {
     },
   };
 }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe("SyncStore refresh races", () => {
+  it("keeps the newest session list response", async () => {
+    const { store, sessionsFn } = createStore();
+    const first = deferred<SessionListResponse>();
+    const second = deferred<SessionListResponse>();
+    sessionsFn.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const firstRun = store.refreshSessions();
+    const secondRun = store.refreshSessions();
+    expect(store.sessionsLoading).toBe(true);
+
+    second.resolve({
+      sessions: [makeSessionSummary("new", 1)],
+      next_cursor: null,
+      project_cursors: [],
+    });
+    await secondRun;
+    expect(store.sessions.map((session) => session.session_id)).toEqual(["new"]);
+    expect(store.sessionsLoading).toBe(false);
+
+    first.resolve({
+      sessions: [makeSessionSummary("old", 1)],
+      next_cursor: null,
+      project_cursors: [],
+    });
+    await firstRun;
+    expect(store.sessions.map((session) => session.session_id)).toEqual(["new"]);
+    expect(store.sessionsLoading).toBe(false);
+  });
+
+  it("keeps the newest nodes response", async () => {
+    const { store, nodesFn } = createStore();
+    const first = deferred<NodeSummary[]>();
+    const second = deferred<NodeSummary[]>();
+    nodesFn.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const oldNode = {
+      node_id: "old",
+      name: "old-node",
+    } as unknown as NodeSummary;
+    const newNode = {
+      node_id: "new",
+      name: "new-node",
+    } as unknown as NodeSummary;
+
+    const firstRun = store.refreshNodes();
+    const secondRun = store.refreshNodes();
+    second.resolve([newNode]);
+    await secondRun;
+    expect(store.nodes.map((node) => node.node_id)).toEqual(["new"]);
+
+    first.resolve([oldNode]);
+    await firstRun;
+    expect(store.nodes.map((node) => node.node_id)).toEqual(["new"]);
+    expect(store.nodesLoading).toBe(false);
+  });
+
+  it("keeps the newest projects response", async () => {
+    const { store, projectsFn } = createStore();
+    const first = deferred<ProjectSummary[]>();
+    const second = deferred<ProjectSummary[]>();
+    projectsFn.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const firstRun = store.refreshProjects();
+    const secondRun = store.refreshProjects();
+    second.resolve([makeProject("new", "new-project")]);
+    await secondRun;
+    expect(store.projects.map((project) => project.project_id)).toEqual(["new"]);
+
+    first.resolve([makeProject("old", "old-project")]);
+    await firstRun;
+    expect(store.projects.map((project) => project.project_id)).toEqual(["new"]);
+    expect(store.projectsLoading).toBe(false);
+  });
+});
 
 describe("SyncStore project refresh triggers", () => {
   const originalWebSocket = globalThis.WebSocket;

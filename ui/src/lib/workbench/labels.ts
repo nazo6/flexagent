@@ -28,3 +28,10 @@ export function sidebarPanelLabel(panel: WorkbenchSidebarPanelId): string {
       return m.workbench_panel_search();
   }
 }
+
+/** Singular / plural session count label shared by sidebar lists. */
+export function sessionCountLabel(count: number): string {
+  return count === 1
+    ? m.project_home_session_count({ count })
+    : m.project_home_sessions_count({ count });
+}

@@ -7,7 +7,12 @@
   import { m } from "#lib/paraglide/messages.js";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
   import { connection, sync } from "#lib/stores/app.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import {
+    closeNewSessionDraft,
+    NEW_SESSION_QUERY,
+    openNewSession,
+    parseNewSessionLaunchParams,
+  } from "#lib/workbench/new-session-draft.ts";
   import {
     decodeProjectId,
     decodeWorkspacePath,
@@ -84,6 +89,14 @@
       null,
   );
   const node = $derived(sync.nodes.find((candidate) => candidate.node_id === nodeId) ?? null);
+  const newSessionOpen = $derived(page.url.searchParams.get(NEW_SESSION_QUERY) === "1");
+  const newSessionParams = $derived(
+    parseNewSessionLaunchParams(page.url.searchParams, {
+      project: projectId ?? "",
+      node: nodeId,
+      path: localPath ?? "",
+    }),
+  );
 
   /**
    * Deep links can arrive before the first list refresh finishes. Refresh once
@@ -259,7 +272,7 @@
   }
 
   function newSession(): void {
-    sessionLauncher.launch({
+    openNewSession({
       project: projectId ?? undefined,
       node: nodeId === "" ? undefined : nodeId,
       path: localPath ?? undefined,
@@ -310,5 +323,8 @@
     sessions={workspaceSessions}
     onNewSession={newSession}
     onOpenSession={openSession}
+    {newSessionOpen}
+    {newSessionParams}
+    onCloseNewSession={closeNewSessionDraft}
   />
 {/if}

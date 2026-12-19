@@ -59,7 +59,7 @@
         {...props}
         type="button"
         class={cn(
-          "text-muted-foreground hover:bg-accent/50 hover:text-foreground flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] font-medium transition-colors",
+          "text-muted-foreground hover:bg-accent/50 hover:text-foreground flex w-auto shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] font-medium transition-colors",
           open && "bg-accent/50 text-foreground",
         )}
         title={m.shell_app_menu()}

@@ -8,6 +8,7 @@
   import { Label } from "#lib/components/ui/label/index.ts";
   import type { AgentManagementSnapshot } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
+  import { LatestRequest } from "#lib/latest-request.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { toast } from "svelte-sonner";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -31,23 +32,34 @@
   let mcpCommand = $state("");
   let mcpUrl = $state("");
 
+  const loadRequests = new LatestRequest();
+  let loadedKey: string | null = null;
+
   $effect(() => {
     if (targetNode === "" || agentId === "") return;
     const node = targetNode;
     const agent = agentId;
     untrack(() => void load(node, agent));
+    return () => loadRequests.cancel();
   });
 
   async function load(node = targetNode, agent = agentId): Promise<void> {
-    if (node === "" || agent === "" || loading) return;
+    if (node === "" || agent === "") return;
+    const key = `${node}\u0000${agent}`;
+    const token = loadRequests.begin();
     loading = true;
     error = null;
+    if (loadedKey !== null && loadedKey !== key) snapshot = null;
     try {
-      snapshot = await sync.connection.client.agentManagement(node, agent);
+      const next = await sync.connection.client.agentManagement(node, agent);
+      if (!token.isCurrent()) return;
+      snapshot = next;
+      loadedKey = key;
     } catch (cause) {
+      if (!token.isCurrent()) return;
       error = errorMessage(cause);
     } finally {
-      loading = false;
+      if (token.isCurrent()) loading = false;
     }
   }
 

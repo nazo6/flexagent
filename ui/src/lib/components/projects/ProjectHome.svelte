@@ -9,7 +9,7 @@
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
   import { createKeyedResource } from "#lib/stores/resource.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
   import { cn } from "#lib/utils.ts";
   import {
     buildProjectHome,
@@ -18,6 +18,7 @@
     type ProjectHomeWorkspace,
   } from "#lib/workbench/project-home.ts";
   import { workspaceRoute } from "#lib/workbench/route.ts";
+  import { sessionCountLabel } from "#lib/workbench/labels.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -99,17 +100,11 @@
   }
 
   function newSession(nodeId?: string, localPath?: string): void {
-    sessionLauncher.launch({
+    openNewSession({
       project: project.project_id,
       node: nodeId,
       path: localPath,
     });
-  }
-
-  function sessionCountLabel(count: number): string {
-    return count === 1
-      ? m.project_home_session_count({ count })
-      : m.project_home_sessions_count({ count });
   }
 
   function refresh(): void {

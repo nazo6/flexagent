@@ -11,6 +11,7 @@
   import { presetLabel } from "#lib/workbench/labels.ts";
   import { PRESET_ORDER } from "#lib/workbench/presets.ts";
   import type { PaneLeaf, WorkbenchPreset, WorkbenchTab } from "#lib/workbench/types.ts";
+  import { isPreviewable } from "#lib/workbench/types.ts";
   import CheckIcon from "@lucide/svelte/icons/check";
   import FileCodeIcon from "@lucide/svelte/icons/file-code";
   import GitCompareIcon from "@lucide/svelte/icons/git-compare";
@@ -112,6 +113,11 @@
     }
   }
 
+  function titleOf(tab: WorkbenchTab): string {
+    const label = tab.kind === "file" ? tab.path : labelOf(tab);
+    return isPreviewable(tab) && tab.preview ? `${label} — ${m.workbench_preview_hint()}` : label;
+  }
+
   function handleKeydown(event: KeyboardEvent, index: number): void {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
@@ -147,27 +153,32 @@
   role="tablist"
   aria-label={m.workbench_workspace()}
 >
-  {#if topLeft && layoutState.sidebarCollapsed}
-    <div class="border-border flex shrink-0 items-center gap-1 border-r px-1.5">
-      <button
-        type="button"
-        class="hover:bg-accent text-muted-foreground hover:text-foreground relative flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors"
-        onclick={() => layoutState.toggleSidebar()}
-        title={m.shell_show_sidebar()}
-        aria-label={m.shell_show_sidebar()}
-      >
-        <PanelLeftOpenIcon class="size-3.5" />
-        {#if attentionCount > 0}
-          <span
-            class="bg-destructive text-destructive-foreground absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-bold"
-          >
-            {attentionCount > 99 ? "99+" : attentionCount}
-          </span>
-        {/if}
-      </button>
+  {#if topLeft}
+    <!-- Keep the workspace identity visible even while the sidebar is open;
+         hiding it left the restored layout without an obvious cause. -->
+    <div class="border-border flex min-w-0 shrink-0 items-center gap-1 border-r px-1.5">
+      {#if layoutState.sidebarCollapsed}
+        <button
+          type="button"
+          class="hover:bg-accent text-muted-foreground hover:text-foreground relative flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors"
+          onclick={() => layoutState.toggleSidebar()}
+          title={m.shell_show_sidebar()}
+          aria-label={m.shell_show_sidebar()}
+        >
+          <PanelLeftOpenIcon class="size-3.5" />
+          {#if attentionCount > 0}
+            <span
+              class="bg-destructive text-destructive-foreground absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-bold"
+            >
+              {attentionCount > 99 ? "99+" : attentionCount}
+            </span>
+          {/if}
+        </button>
+      {/if}
       <WorkspaceSwitcher
         current={{ nodeId: workspace.nodeId, localPath: workspace.localPath }}
         variant="compact"
+        class="max-w-[9rem] xl:max-w-[12rem]"
       />
     </div>
   {/if}
@@ -176,9 +187,13 @@
     {#each pane.tabs as tab, index (tab.key)}
       {@const Icon = iconOf(tab)}
       {@const selected = pane.activeKey === tab.key}
+      {@const preview = isPreviewable(tab) && tab.preview}
       <div
         role="presentation"
-        class="group flex min-w-0 shrink-0 items-stretch"
+        class={cn(
+          "group flex min-w-0 shrink-0 items-stretch border-b",
+          selected ? "border-signal" : "border-transparent",
+        )}
         draggable={tab.kind !== "welcome"}
         ondragstart={(event) => startDrag(event, tab)}
       >
@@ -189,12 +204,10 @@
           aria-selected={selected}
           tabindex={selected ? 0 : -1}
           class={cn(
-            "text-muted-foreground hover:text-foreground flex min-w-0 max-w-[18rem] items-center gap-1.5 border-b px-2.5 text-[12px] transition-colors",
-            selected
-              ? "border-signal text-foreground font-semibold"
-              : "border-transparent hover:bg-accent/40",
+            "text-muted-foreground hover:text-foreground flex min-w-0 max-w-[18rem] items-center gap-1.5 px-2.5 text-[12px] transition-colors",
+            selected ? "text-foreground font-semibold" : "hover:bg-accent/40",
           )}
-          title={tab.kind === "file" ? tab.path : labelOf(tab)}
+          title={titleOf(tab)}
           onclick={() => onactivate(tab.key)}
           ondblclick={() => onpin(tab.key)}
           onkeydown={(event) => handleKeydown(event, index)}
@@ -209,13 +222,9 @@
           }}
         >
           <Icon class="size-3.5 shrink-0" />
-          <span class={cn("truncate", tab.kind === "file" && tab.preview && "italic")}>
+          <span class={cn("truncate", preview && "italic")}>
             {labelOf(tab)}
           </span>
-          {#if (tab.kind === "file" || tab.kind === "diff") && tab.preview}
-            <span class="bg-muted-foreground/50 size-1.5 shrink-0 rounded-full" aria-hidden="true"
-            ></span>
-          {/if}
         </button>
         {#if tab.kind !== "welcome"}
           <button

@@ -164,6 +164,8 @@ export class ComposerDraftStore {
   #contexts = new Map<string, DraftContext>();
   #loaded = new Set<string>();
   #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Serialized save in flight per draft (overlapping autosaves must not race). */
+  #saving = new Map<string, Promise<void>>();
   /** First-draft creation in flight per scope (coalesces early keystrokes). */
   #creating = new Map<string, Promise<void>>();
   /** Newest body typed while that first draft is being created. */
@@ -565,24 +567,67 @@ export class ComposerDraftStore {
   async #save(scope: string, draftId: string): Promise<void> {
     const api = this.#apis.get(scope);
     if (api === undefined) return;
-    const draft = this.list(scope).find((item) => item.draft_id === draftId);
-    if (draft === undefined) return;
 
+    for (;;) {
+      const inFlight = this.#saving.get(draftId);
+      if (inFlight !== undefined) {
+        await inFlight;
+        continue;
+      }
+      const status = this.#status.get(draftId);
+      if (status !== "pending" && status !== "error") return;
+      const draft = this.list(scope).find((item) => item.draft_id === draftId);
+      if (draft === undefined) return;
+
+      const task = this.#saveOnce(scope, draftId, draft, api);
+      this.#saving.set(draftId, task);
+      try {
+        await task;
+      } finally {
+        if (this.#saving.get(draftId) === task) this.#saving.delete(draftId);
+      }
+
+      // An edit arrived while the request was in flight. Save the latest body
+      // immediately instead of waiting for the debounce timer.
+      if (this.#status.get(draftId) === "pending") {
+        this.#cancelSave(draftId);
+        continue;
+      }
+      return;
+    }
+  }
+
+  async #saveOnce(scope: string, draftId: string, snapshot: Draft, api: ApiClient): Promise<void> {
     this.#status.set(draftId, "saving");
     try {
       const updated = await api.updateDraft(draftId, {
-        expected_revision: draft.revision,
-        title: draft.title,
-        body: draft.body,
-        session_id: draft.session_id,
-        project_id: draft.project_id,
-        node_id: draft.node_id,
+        expected_revision: snapshot.revision,
+        title: snapshot.title,
+        body: snapshot.body,
+        session_id: snapshot.session_id,
+        project_id: snapshot.project_id,
+        node_id: snapshot.node_id,
         // Attachment payloads stay on the device; do not persist megabytes in SQLite.
         attachments: [],
         origin_device_id: this.#deviceId,
       });
-      this.#replace(scope, updated);
-      this.#status.set(draftId, "saved");
+      const current = this.list(scope).find((item) => item.draft_id === draftId);
+      if (current === undefined) return;
+
+      const localChanged =
+        current.revision !== snapshot.revision ||
+        current.body !== snapshot.body ||
+        current.title !== snapshot.title;
+      const merged: Draft = {
+        ...updated,
+        title: localChanged ? current.title : updated.title,
+        body: localChanged ? current.body : updated.body,
+        // Attachments are device-local in v1: keep any added during the save.
+        attachments: current.attachments,
+      };
+      this.#replace(scope, merged);
+      const matchesServer = merged.body === updated.body && merged.title === updated.title;
+      this.#status.set(draftId, matchesServer ? "saved" : "pending");
     } catch (error) {
       if (error instanceof ApiError && error.code === "REVISION_MISMATCH") {
         const resolved = await this.#resolveConflict(scope, draftId, api);
@@ -632,7 +677,10 @@ export class ComposerDraftStore {
       return false;
     }
     this.#replace(scope, server);
-    this.#drafts.set(scope, [...this.list(scope), copy]);
+    this.#drafts.set(scope, [
+      ...this.list(scope),
+      { ...copy, attachments: local.attachments ?? [] },
+    ]);
     this.select(scope, copy.draft_id);
     toast.info(m.drafts_conflict_copy());
     return true;

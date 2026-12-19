@@ -1,12 +1,14 @@
 <script lang="ts">
   import * as Popover from "#lib/components/ui/popover/index.ts";
+  import WorkspaceSwitchFlash from "#lib/components/workbench/WorkspaceSwitchFlash.svelte";
   import NodeStatusBadge from "#lib/components/NodeStatusBadge.svelte";
   import { copyPathWithToast } from "#lib/clipboard.ts";
   import { formatRelativeTimeCompact } from "#lib/format.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession } from "#lib/workbench/new-session-draft.ts";
+  import { createWorkspaceSwitchFlash } from "#lib/workbench/switch-flash.svelte.ts";
   import { cn } from "#lib/utils.ts";
   import { buildProjectHome } from "#lib/workbench/project-home.ts";
   import { projectRoute, workspaceRoute } from "#lib/workbench/route.ts";
@@ -35,6 +37,7 @@
 
   let open = $state(false);
   let query = $state("");
+  const switchFlash = createWorkspaceSwitchFlash();
 
   // A filter should not silently persist into the next open.
   $effect(() => {
@@ -56,6 +59,11 @@
     currentEntry === null ? current.localPath : workspaceLabel(currentEntry),
   );
   const subheading = $derived(currentNode?.name ?? current.nodeId);
+  const triggerTitle = $derived(
+    currentEntry === null
+      ? `${m.shell_switch_workspace()} — ${current.localPath}`
+      : `${m.shell_switch_workspace()} — ${currentEntry.projectName} · ${heading} @ ${subheading}`,
+  );
 
   const filteredWorkstreams = $derived.by(() => {
     if (data === null) return [];
@@ -83,7 +91,7 @@
 
   function newSession(): void {
     open = false;
-    sessionLauncher.launch(
+    openNewSession(
       currentProjectId === null
         ? { node: current.nodeId, path: current.localPath }
         : { project: currentProjectId, node: current.nodeId, path: current.localPath },
@@ -98,22 +106,22 @@
         {...props}
         type="button"
         class={cn(
+          "relative isolate",
           variant === "compact"
-            ? "hover:bg-accent text-foreground flex h-6 min-w-0 max-w-[16rem] items-center gap-1 rounded-sm px-1.5 text-left transition-colors"
+            ? "border-border bg-chip/70 hover:bg-accent/50 text-foreground flex h-6 min-w-0 max-w-[16rem] items-center gap-1 rounded-md border px-1.5 text-left transition-colors"
             : "border-border bg-chip/70 hover:bg-accent/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors",
           open && "bg-accent/50",
           className,
         )}
-        title={m.shell_switch_workspace()}
+        title={triggerTitle}
         aria-label={m.shell_switch_workspace()}
       >
+        <WorkspaceSwitchFlash flash={switchFlash} />
         <GitBranchIcon class="text-muted-foreground size-3 shrink-0" />
         {#if variant === "compact"}
-          <span class="truncate text-[12px] font-medium">
-            {currentEntry?.projectName ?? heading}
-          </span>
-          <span class="text-muted-foreground hidden shrink-0 font-mono text-[11px] sm:inline">
-            / {heading}
+          <span class="truncate text-[11px] font-semibold">{heading}</span>
+          <span class="text-muted-foreground min-w-0 truncate font-mono text-[10px]">
+            @ {subheading}
           </span>
         {:else}
           <span class="truncate text-[11px] font-semibold">{heading}</span>

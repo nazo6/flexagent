@@ -10,6 +10,7 @@
   import { sessionWorkspaceRoute } from "#lib/workbench/route.ts";
   import { openSessionById } from "#lib/workbench/session-navigation.ts";
   import { motion } from "#lib/motion.svelte.ts";
+  import { LatestRequest } from "#lib/latest-request.ts";
   import { toast } from "svelte-sonner";
   import { fly } from "svelte/transition";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -28,19 +29,23 @@
   let lastQuery = $state("");
 
   const canShowMore = $derived(hits.length >= limit && limit < SEARCH_MAX);
+  const searches = new LatestRequest();
 
   const scopeLabel = m.search_scope_hub();
 
   async function runSearch(needle: string, nextLimit: number): Promise<void> {
-    if (searching) return;
+    const token = searches.begin();
     searching = true;
     try {
-      hits = await connection.client.search(needle, nextLimit);
+      const next = await connection.client.search(needle, nextLimit);
+      if (!token.isCurrent()) return;
+      hits = next;
       searched = true;
     } catch (error) {
+      if (!token.isCurrent()) return;
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
-      searching = false;
+      if (token.isCurrent()) searching = false;
     }
   }
 

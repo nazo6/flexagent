@@ -13,7 +13,7 @@ import type {
   SessionSummary,
   WorktreeInfo,
 } from "#lib/generated/bindings.ts";
-import { isWaitingSessionStatus } from "#lib/session-status.ts";
+import { isWaitingSessionStatus, shortId } from "#lib/session-status.ts";
 import { workspaceWorkbenchKey, type WorkbenchContext } from "./types.ts";
 
 export interface WorkspaceEntry {
@@ -95,6 +95,23 @@ function basename(path: string): string {
 /** Label for a workspace row: the branch when known, otherwise the folder. */
 export function workspaceLabel(entry: WorkspaceEntry): string {
   return entry.branch ?? basename(entry.localPath);
+}
+
+/**
+ * A workspace context label used by sidebar rows and pickers.
+ *
+ * The machine name is always included so two nodes sharing a path remain
+ * distinguishable while sessions are listed across workspaces.
+ */
+export function formatWorkspaceLabel(
+  branch: string | null,
+  localPath: string,
+  nodeId: string,
+  nodes: readonly Pick<NodeSummary, "node_id" | "name">[],
+): string {
+  const label = branch !== null && branch !== "" ? branch : basename(localPath);
+  const nodeName = nodes.find((node) => node.node_id === nodeId)?.name ?? shortId(nodeId);
+  return `${label} @ ${nodeName}`;
 }
 
 /**

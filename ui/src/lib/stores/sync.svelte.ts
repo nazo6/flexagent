@@ -272,6 +272,9 @@ export class SyncStore {
   #pendingCommands = new Map<string, PendingCommand>();
   #sessionsRefreshQueued = false;
   #projectsRefreshQueued = false;
+  #sessionsGeneration = 0;
+  #nodesGeneration = 0;
+  #projectsGeneration = 0;
   /** Shared first/refresh round trip so concurrent callers do not race. */
   #refreshAllInFlight: Promise<void> | null = null;
   /**
@@ -575,6 +578,7 @@ export class SyncStore {
   }
 
   async refreshSessions(): Promise<void> {
+    const generation = ++this.#sessionsGeneration;
     this.sessionsLoading = true;
     try {
       // Always refresh the newest page. Pages the reader loaded explicitly are
@@ -589,6 +593,7 @@ export class SyncStore {
         archiveState: "all",
         limit: SESSION_PAGE_SIZE,
       });
+      if (generation !== this.#sessionsGeneration) return;
       const firstPageIds = new Set(page.sessions.map((session) => session.session_id));
       const older = this.sessions.filter((session) => !firstPageIds.has(session.session_id));
       this.sessions = sortSessions([...page.sessions, ...older]);
@@ -617,10 +622,11 @@ export class SyncStore {
       }
       this.sessionsError = null;
     } catch (error) {
+      if (generation !== this.#sessionsGeneration) return;
       this.sessionsError = errorMessage(error);
       this.#warn("sessions", error);
     } finally {
-      this.sessionsLoading = false;
+      if (generation === this.#sessionsGeneration) this.sessionsLoading = false;
     }
   }
 
@@ -825,28 +831,36 @@ export class SyncStore {
   }
 
   async refreshNodes(): Promise<void> {
+    const generation = ++this.#nodesGeneration;
     this.nodesLoading = true;
     try {
-      this.nodes = await this.connection.client.nodes();
+      const next = await this.connection.client.nodes();
+      if (generation !== this.#nodesGeneration) return;
+      this.nodes = next;
       this.nodesError = null;
     } catch (error) {
+      if (generation !== this.#nodesGeneration) return;
       this.nodesError = errorMessage(error);
       this.#warn("nodes", error);
     } finally {
-      this.nodesLoading = false;
+      if (generation === this.#nodesGeneration) this.nodesLoading = false;
     }
   }
 
   async refreshProjects(): Promise<void> {
+    const generation = ++this.#projectsGeneration;
     this.projectsLoading = true;
     try {
-      this.projects = await this.connection.client.projects();
+      const next = await this.connection.client.projects();
+      if (generation !== this.#projectsGeneration) return;
+      this.projects = next;
       this.projectsError = null;
     } catch (error) {
+      if (generation !== this.#projectsGeneration) return;
       this.projectsError = errorMessage(error);
       this.#warn("projects", error);
     } finally {
-      this.projectsLoading = false;
+      if (generation === this.#projectsGeneration) this.projectsLoading = false;
     }
   }
 

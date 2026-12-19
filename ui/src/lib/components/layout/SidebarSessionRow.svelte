@@ -16,6 +16,7 @@
   import SessionActionsMenu from "#lib/components/session/SessionActionsMenu.svelte";
   import type { SessionSummary } from "#lib/generated/bindings.ts";
   import { sessionWorkspaceRoute } from "#lib/workbench/route.ts";
+  import { formatWorkspaceLabel } from "#lib/workbench/workspaces.ts";
   import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
@@ -36,6 +37,10 @@
     showNode?: boolean;
     /** Show the git branch (when the project spans multiple worktrees/paths). */
     showBranch?: boolean;
+    /** Show the project badge (cross-project lists). */
+    showProject?: boolean;
+    /** Show the workspace badge (`branch @ node` or folder @ node). */
+    showWorkspace?: boolean;
     onNavigate?: () => void;
   }
 
@@ -45,6 +50,8 @@
     forked = false,
     showNode = false,
     showBranch = false,
+    showProject = false,
+    showWorkspace = false,
     onNavigate,
   }: Props = $props();
 
@@ -56,6 +63,15 @@
     if (showBranch && session.git_branch) parts.push(session.git_branch);
     return parts;
   });
+  const projectLabel = $derived(
+    sync.projects.find((project) => project.project_id === session.project_id)?.name ??
+      session.project_id,
+  );
+  const workspaceBadge = $derived(
+    showWorkspace
+      ? formatWorkspaceLabel(session.git_branch, session.local_path, session.node_id, sync.nodes)
+      : null,
+  );
   const isArchived = $derived(session.archived_at !== null);
   const isWaiting = $derived(isWaitingSessionStatus(session.status));
   const isError = $derived(session.archived_at === null && session.status === "error");
@@ -67,6 +83,14 @@
   );
   const isPinned = $derived(session.pinned_at !== null);
   const isUnread = $derived(sync.hasUnread(session.session_id));
+  const hasStatusIcon = $derived(session.status === "running" || isWaiting || isError);
+  const hasSubline = $derived(
+    showProject ||
+      workspaceBadge !== null ||
+      sublineParts.length > 0 ||
+      attentionLabel !== null ||
+      forked,
+  );
   const href = $derived(sessionWorkspaceRoute(session));
 
   async function toggleArchive(wasArchived: boolean): Promise<void> {
@@ -158,116 +182,146 @@
       </Tooltip.Content>
     </Tooltip.Root>
 
-    {#if !nodeAvail.isAvailable}
-      <span class={cn("size-1.5 shrink-0 rounded-full", nodeAvail.dotColorClass)}></span>
-    {/if}
+    <!-- Single leading status slot keeps a stable title width. -->
+    <span class="relative mt-px flex size-4 shrink-0 items-center justify-center self-start">
+      {#if session.status === "running"}
+        <span
+          class="text-signal"
+          role="img"
+          title={m.status_running()}
+          aria-label={m.status_running()}
+        >
+          <LoaderCircleIcon class="size-3.5 animate-spin" aria-hidden="true" />
+        </span>
+      {:else if isWaiting}
+        <TriangleAlertIcon class="text-warn size-3.5 shrink-0" aria-hidden="true" />
+      {:else if isError}
+        <AlertCircleIcon
+          class={cn("size-3.5 shrink-0", isAttention ? "text-danger" : "text-danger/60")}
+          aria-hidden="true"
+        />
+      {:else if isUnread}
+        <span
+          class="bg-signal size-1.5 shrink-0 rounded-full"
+          role="img"
+          title={m.shell_unread()}
+          aria-label={m.shell_unread()}
+        ></span>
+      {:else if !nodeAvail.isAvailable}
+        <span
+          class={cn("size-1.5 shrink-0 rounded-full", nodeAvail.dotColorClass)}
+          title={nodeAvail.statusText}
+          aria-label={nodeAvail.statusText}
+        ></span>
+      {/if}
+      {#if hasStatusIcon && isUnread}
+        <span
+          class="bg-signal ring-sidebar absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-1"
+          title={m.shell_unread()}
+          aria-label={m.shell_unread()}
+        ></span>
+      {/if}
+    </span>
 
-    {#if isUnread}
-      <span
-        class="bg-signal size-1.5 shrink-0 rounded-full"
-        role="img"
-        title={m.shell_unread()}
-        aria-label={m.shell_unread()}
-      ></span>
-    {/if}
-
-    {#if session.status === "running"}
-      <span
-        class="text-signal shrink-0"
-        role="img"
-        title={m.status_running()}
-        aria-label={m.status_running()}
-      >
-        <LoaderCircleIcon class="size-3.5 animate-spin" aria-hidden="true" />
+    <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+      <!-- The title gets the full row width minus only the status slot and time. -->
+      <span class="flex min-w-0 items-center gap-1.5">
+        <span class="min-w-0 flex-1 truncate">{session.title}</span>
+        <span
+          class="session-row-meta text-muted-foreground flex shrink-0 items-center gap-1 text-[10px] leading-tight tabular-nums"
+        >
+          {#if isPinned}
+            <PinIcon class="text-signal size-3 shrink-0" fill="currentColor" aria-hidden="true" />
+          {/if}
+          <span>{formatRelativeTimeCompact(session.updated_at)}</span>
+        </span>
       </span>
-    {/if}
 
-    {#if isWaiting}
-      <TriangleAlertIcon class="text-warn size-3.5 shrink-0" aria-hidden="true" />
-    {:else if isError}
-      <AlertCircleIcon
-        class={cn("size-3.5 shrink-0", isAttention ? "text-danger" : "text-danger/60")}
-        aria-hidden="true"
-      />
-    {/if}
-
-    {#if forked}
-      <span
-        class="text-muted-foreground shrink-0"
-        title={m.session_details_forked_from()}
-        aria-label={m.session_details_forked_from()}
-      >
-        <GitForkIcon class="size-3" />
-      </span>
-    {/if}
-    <span class="flex min-w-0 flex-1 flex-col">
-      <span class="truncate">{session.title}</span>
-      {#if sublineParts.length > 0}
-        <span class="text-muted-foreground truncate text-[10px] leading-tight font-normal">
-          {sublineParts.join(" · ")}
+      {#if hasSubline}
+        <!-- Badges stay on one truncated line, so narrow rows never wrap or
+             change height while hovering. -->
+        <span
+          class="text-muted-foreground flex min-w-0 items-center gap-1 overflow-hidden text-[10px] leading-tight font-normal whitespace-nowrap"
+        >
+          {#if attentionLabel}
+            <span
+              class={cn(
+                "shrink-0 rounded px-1 py-px text-[9.5px] font-semibold leading-none",
+                isWaiting
+                  ? "bg-warn/15 text-warn"
+                  : isAttention
+                    ? "bg-danger/15 text-danger"
+                    : "bg-danger-soft/50 text-danger/70",
+              )}
+            >
+              {attentionLabel}
+            </span>
+          {/if}
+          {#if forked}
+            <span
+              class="shrink-0"
+              title={m.session_details_forked_from()}
+              aria-label={m.session_details_forked_from()}
+            >
+              <GitForkIcon class="size-2.5" />
+            </span>
+          {/if}
+          {#if showProject}
+            <span
+              class="border-warn/25 bg-warn-soft/50 text-warn inline-flex max-w-[45%] min-w-0 shrink rounded border px-1 py-px text-[9.5px] leading-tight font-semibold"
+            >
+              <span class="truncate">{projectLabel}</span>
+            </span>
+          {/if}
+          {#if workspaceBadge !== null}
+            <span
+              class="border-border bg-chip text-muted-foreground inline-flex min-w-0 max-w-full shrink items-center gap-0.5 rounded border px-1 py-px font-mono text-[9.5px] leading-tight"
+              title={session.local_path}
+            >
+              <GitBranchIcon class="size-2.5 shrink-0" aria-hidden="true" />
+              <span class="min-w-0 truncate">{workspaceBadge}</span>
+            </span>
+          {/if}
+          {#if sublineParts.length > 0}
+            <span class="min-w-0 truncate">{sublineParts.join(" · ")}</span>
+          {/if}
         </span>
       {/if}
     </span>
 
-    {#if attentionLabel}
-      <span
-        class={cn(
-          "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none",
-          isWaiting
-            ? "bg-warn/15 text-warn"
-            : isAttention
-              ? "bg-danger/15 text-danger"
-              : "bg-danger-soft/50 text-danger/70",
-        )}
+    <div
+      class="session-row-actions bg-background/90 border-border text-muted-foreground z-10 flex shrink-0 items-center gap-0.5 rounded-md border px-1 py-0.5 text-[11px] shadow-sm backdrop-blur-sm"
+    >
+      <button
+        type="button"
+        class="hover:text-foreground flex size-[18px] items-center justify-center rounded-md transition-colors"
+        title={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
+        aria-label={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
+        onclick={() => void toggleArchive(isArchived)}
       >
-        {attentionLabel}
-      </span>
-    {/if}
-
-    <div class="text-muted-foreground relative z-10 flex shrink-0 items-center text-[11px]">
-      <span class="session-row-meta flex items-center gap-1.5">
-        {#if isPinned}
-          <PinIcon class="text-signal size-3 shrink-0" fill="currentColor" aria-hidden="true" />
+        {#if isArchived}
+          <ArchiveRestoreIcon class="size-3" />
+        {:else}
+          <ArchiveIcon class="size-3" />
         {/if}
-        <span class="tabular-nums">
-          {formatRelativeTimeCompact(session.updated_at)}
-        </span>
-      </span>
+      </button>
 
-      <div
-        class="session-row-actions flex shrink-0 items-center gap-1 overflow-hidden transition-opacity"
-      >
+      <SessionActionsMenu {session} align="end" buttonClass="size-[18px]" iconClass="size-3.5" />
+
+      {#if !isArchived}
         <button
           type="button"
-          class="hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors"
-          title={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
-          aria-label={isArchived ? m.shell_unarchive_action() : m.shell_archive_action()}
-          onclick={() => void toggleArchive(isArchived)}
+          class={cn(
+            "hover:text-foreground flex size-[18px] items-center justify-center rounded-md transition-colors",
+            isPinned && "text-signal",
+          )}
+          title={isPinned ? m.shell_unpin() : m.shell_pin()}
+          aria-label={isPinned ? m.shell_unpin() : m.shell_pin()}
+          onclick={() => void sync.pinSession(session.session_id, !isPinned)}
         >
-          {#if isArchived}
-            <ArchiveRestoreIcon class="size-3" />
-          {:else}
-            <ArchiveIcon class="size-3" />
-          {/if}
+          <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
         </button>
-
-        <SessionActionsMenu {session} align="end" iconClass="size-3.5" />
-
-        {#if !isArchived}
-          <button
-            type="button"
-            class={cn(
-              "hover:text-foreground flex items-center justify-center rounded-md p-0.5 transition-colors",
-              isPinned && "text-signal",
-            )}
-            title={isPinned ? m.shell_unpin() : m.shell_pin()}
-            aria-label={isPinned ? m.shell_unpin() : m.shell_pin()}
-            onclick={() => void sync.pinSession(session.session_id, !isPinned)}
-          >
-            <PinIcon class="size-3" fill={isPinned ? "currentColor" : "none"} />
-          </button>
-        {/if}
-      </div>
+      {/if}
     </div>
   </div>
 </Tooltip.Provider>

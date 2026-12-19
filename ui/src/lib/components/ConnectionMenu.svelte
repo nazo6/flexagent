@@ -59,7 +59,9 @@
         <button
           {...props}
           class={cn(
-            "group relative block w-full rounded-md text-left outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring/40",
+            variant === "scope-compact"
+              ? "group relative inline-flex w-auto shrink-0 rounded-md text-left outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring/40"
+              : "group relative block w-full rounded-md text-left outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring/40",
             className,
           )}
           title={m.connection_current_target_tooltip({ role: roleLabel, origin: originLabel })}

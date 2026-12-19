@@ -3,12 +3,12 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { m } from "#lib/paraglide/messages.js";
-  import { sessionLauncher } from "#lib/stores/session-launcher.svelte.ts";
+  import { openNewSession, parseNewSessionLaunchParams } from "#lib/workbench/new-session-draft.ts";
 
   /**
-   * `/` is no longer a standalone new-session screen. Deep links that carry
-   * launch parameters open the same dialog the workspace uses, then land on the
-   * project overview.
+   * `/` is a launch-parameter deep-link entry. It resolves the target workspace
+   * draft view (or the global `/new` host) and replaces the URL so Back does not
+   * return to the redirect screen.
    */
   onMount(() => {
     const params = page.url.searchParams;
@@ -17,16 +17,11 @@
         (key) => (params.get(key) ?? "") !== "",
       ) || params.get("fork_upto") !== null;
     if (hasLaunchContext) {
-      const forkUpToRaw = params.get("fork_upto");
-      const forkUpTo = forkUpToRaw === null ? Number.NaN : Number(forkUpToRaw);
-      sessionLauncher.launch({
-        project: params.get("project") ?? undefined,
-        node: params.get("node") ?? undefined,
-        path: params.get("path") ?? undefined,
-        agent: params.get("agent") ?? undefined,
-        forkSession: params.get("fork_session") ?? undefined,
-        forkUpTo: Number.isSafeInteger(forkUpTo) && forkUpTo >= 0 ? forkUpTo : null,
+      openNewSession(parseNewSessionLaunchParams(params), {
+        replace: true,
+        returnTo: "/projects",
       });
+      return;
     }
     void goto("/projects", { replace: true });
   });

@@ -9,6 +9,7 @@ import {
   buildProjectRows,
   buildProjectWorkspaceTree,
   buildWorkspaceEntries,
+  formatWorkspaceLabel,
   groupWorkspaceEntries,
   workspaceLabel,
 } from "./workspaces.ts";
@@ -467,5 +468,16 @@ describe("workspaceLabel", () => {
       [],
     );
     expect(workspaceLabel(withoutBranch)).toBe("feature");
+  });
+
+  it("formats a workspace context with its node name", () => {
+    expect(
+      formatWorkspaceLabel("main", "/repo", "node-1", [{ node_id: "node-1", name: "laptop" }]),
+    ).toBe("main @ laptop");
+    expect(
+      formatWorkspaceLabel(null, "/repo/feature", "node-2", [
+        { node_id: "node-1", name: "laptop" },
+      ]),
+    ).toContain("@ node-2");
   });
 });

@@ -1,16 +1,19 @@
 <script lang="ts">
   import { languageForPath } from "#lib/code-languages.ts";
-  import { FOCUS_LINE_CLASS, highlightCodeBlock, prefersDarkMode } from "#lib/highlight.ts";
+  import { FOCUS_LINE_CLASS, highlightCodeBlock } from "#lib/highlight.ts";
+  import { theme } from "#lib/theme.svelte.ts";
 
   let { path, text, line = null }: { path: string; text: string; line?: number | null } = $props();
 
   let html = $state<string | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
+  const dark = $derived(theme.isDark);
 
   $effect(() => {
     const currentPath = path;
     const currentText = text;
     const currentLine = line;
+    const darkTheme = dark;
     let disposed = false;
     html = null;
     void (async () => {
@@ -18,7 +21,7 @@
         const rendered = await highlightCodeBlock(
           currentText,
           languageForPath(currentPath),
-          prefersDarkMode(),
+          darkTheme,
           currentLine,
         );
         if (!disposed) html = rendered;

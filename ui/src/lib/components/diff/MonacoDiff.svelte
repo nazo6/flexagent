@@ -1,13 +1,18 @@
 <script lang="ts">
   import type { FileDiff } from "#lib/generated/bindings.ts";
   import { languageForPath } from "#lib/code-languages.ts";
+  import { theme } from "#lib/theme.svelte.ts";
   import { m } from "#lib/paraglide/messages.js";
 
   let { file }: { file: FileDiff } = $props();
 
+  type MonacoModule = typeof import("monaco-editor/editor/editor.api");
   let container = $state<HTMLDivElement | null>(null);
   let loading = $state(true);
   let error = $state<string | null>(null);
+  let monacoRef: MonacoModule | null = null;
+  const dark = $derived(theme.isDark);
+  const monacoTheme = $derived(dark ? "vs-dark" : "vs");
 
   $effect(() => {
     const element = container;
@@ -37,11 +42,13 @@
           };
         if (disposed) return;
 
+        monacoRef = monaco;
         const language = languageForPath(path);
         models = [
           monaco.editor.createModel(oldText, language),
           monaco.editor.createModel(newText, language),
         ];
+        monaco.editor.setTheme(theme.isDark ? "vs-dark" : "vs");
         editor = monaco.editor.createDiffEditor(element, {
           automaticLayout: true,
           readOnly: true,
@@ -64,7 +71,12 @@
       disposed = true;
       editor?.dispose();
       for (const model of models) model.dispose();
+      monacoRef = null;
     };
+  });
+
+  $effect(() => {
+    monacoRef?.editor.setTheme(monacoTheme);
   });
 </script>
 

@@ -14,13 +14,15 @@
   - [`docs/proposals/2026-11-28-session-management-overhaul.md`](./2026-11-28-session-management-overhaul.md)
   - [`docs/proposals/2026-11-09-settings-consolidation-and-project-identity.md`](./2026-11-09-settings-consolidation-and-project-identity.md)
 
-> **実装状況（2026-12-05）**: Phase 1（Project ルートの URL 階層、Project Home の骨格、
-> project-first サイドバー、旧 `/workspaces` / `/sessions/[id]` の撤去）、Phase 2
-> （`GET /api/v1/projects/:project_id/overview`、`ProjectSummary` の running / waiting /
-> error 集計、Project Home とサイドバーバッジの API 化）、Phase 3（Workstream の共有
-> グルーピングとレプリカ切替）を実装済み。あわせて Project セレクタと Workspace セレクタを
-> 分離し、Sessions パネルはプロジェクト横断のまま Workspace 切替でリセットしない。
-> サイドバーのパネル選択は端末全体の状態へ移した。Phase 4（Mission Control）は将来。
+> **実装状況（2026-12-16）**: Phase 1〜3 は実装済み。あわせてサイドバーは
+> `Project` / `All projects` の 2 タブ + プロジェクトメニュー + 1 行のワークスペース
+> ピッカーへ再編し、固定 UI を削減してセッション一覧の表示領域を広げた。Project
+> 選択はサイドバーのスコープだけを変え、Project Home はプロジェクトメニューの
+> `Project overview` から明示的に開く。詳細は
+> [`docs/07-web-ui-and-pwa.md`](../07-web-ui-and-pwa.md) §3.2 を正とする。
+> 本文の「Project セレクタが常に Project Home へ遷移する」「Workspace セレクタを
+> 2 段で置く」「Other projects 一覧を下部に出す」という記述は上記の再編で置き換わった。
+> サイドバーに関する記述は [`docs/07-web-ui-and-pwa.md`](../07-web-ui-and-pwa.md) §3.2 を正とする。
 
 ---
 
