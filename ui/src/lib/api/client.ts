@@ -73,6 +73,7 @@ import type {
   HubLinkStatus,
   HubSettingsSnapshot,
   SystemInfoResponse,
+  TerminalsResponse,
   WorkspaceDiffResponse,
   TestPairingRequest,
   UpdateAgentSettingsRequest,
@@ -226,6 +227,11 @@ export class ApiClient {
   }
 
   /** `GET /api/v1/projects/:id/overview` */
+  /** `GET /api/v1/terminals?node_id=...` (running + recently exited terminals). */
+  terminals(nodeId: string): Promise<TerminalsResponse> {
+    return this.#request("GET", "/api/v1/terminals", { query: { node_id: nodeId } });
+  }
+
   projectOverview(projectId: string): Promise<ProjectOverview> {
     return this.#request("GET", `/api/v1/projects/${encodeURIComponent(projectId)}/overview`);
   }

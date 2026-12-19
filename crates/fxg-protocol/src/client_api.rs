@@ -1264,11 +1264,19 @@ pub enum PtyClientMessage {
         rows: u16,
         /// Replace a running terminal with a new shell
         new: bool,
+        /// Open in read-only mode (input is ignored by the server)
+        #[serde(default)]
+        read_only: bool,
     },
     /// Attach to an existing PTY by ID
     Attach {
         /// PTY ID
         pty_id: String,
+    },
+    /// Toggle read-only mode for this connection
+    SetReadOnly {
+        /// Whether input should be ignored
+        read_only: bool,
     },
     /// Send keystrokes
     Input {
@@ -1303,6 +1311,33 @@ pub enum PtyServerMessage {
         cols: u16,
         /// Number of rows
         rows: u16,
+        /// Number of clients currently attached to this terminal
+        attached_clients: u32,
+        /// Whether this connection is in read-only mode
+        read_only: bool,
+        /// Whether the terminal process has already exited
+        #[serde(default)]
+        exited: bool,
+        /// Exit code when `exited` is true
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+    },
+    /// The number of clients attached to this terminal changed
+    Clients {
+        /// Number of attached clients
+        attached_clients: u32,
+    },
+    /// Another client resized the terminal ("last resize wins")
+    Resized {
+        /// Number of columns
+        cols: u16,
+        /// Number of rows
+        rows: u16,
+    },
+    /// Confirmation of this connection's read-only mode
+    ReadOnly {
+        /// Whether input is ignored
+        read_only: bool,
     },
     /// PTY output (a sequence of retained output may precede the live stream)
     Output {
@@ -1328,7 +1363,18 @@ pub enum PtyServerMessage {
     },
 }
 
-/// One running terminal (`GET /api/v1/terminals`).
+/// Whether a workspace terminal process is running or retained after exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+#[specta(collect)]
+pub enum TerminalStatus {
+    /// The shell process is running
+    Running,
+    /// The shell process exited; the last output and exit code are retained
+    Exited,
+}
+
+/// One workspace terminal (`GET /api/v1/terminals`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[specta(collect)]
 pub struct TerminalSummary {
@@ -1338,8 +1384,16 @@ pub struct TerminalSummary {
     pub node_id: NodeId,
     /// Canonical workspace path
     pub path: String,
+    /// Client-side terminal tab identity inside the workspace
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_id: Option<String>,
     /// Session that opened the terminal (origin; may be gone)
     pub session_id: Option<SessionId>,
+    /// Whether the process is running or retained after exit
+    pub status: TerminalStatus,
+    /// Exit code when `status` is `exited`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
     /// OS process ID of the shell
     pub pid: Option<u32>,
     /// Current columns
@@ -2057,6 +2111,7 @@ mod tests {
             cols: 80,
             rows: 24,
             new: false,
+            read_only: false,
         };
         let json = serde_json::to_value(&client).unwrap();
         assert_eq!(json["op"], "open");
@@ -2071,6 +2126,10 @@ mod tests {
             attached: true,
             cols: 80,
             rows: 24,
+            attached_clients: 2,
+            read_only: false,
+            exited: false,
+            exit_code: None,
         };
         let json = serde_json::to_value(&server).unwrap();
         assert_eq!(json["op"], "opened");

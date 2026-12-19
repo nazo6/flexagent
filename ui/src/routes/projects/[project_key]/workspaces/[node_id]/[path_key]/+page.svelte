@@ -17,6 +17,7 @@
     decodeProjectId,
     decodeWorkspacePath,
     projectRoute,
+    TERMINAL_QUERY,
     workspaceRoute,
   } from "#lib/workbench/route.ts";
   import { workbench } from "#lib/workbench/store.svelte.ts";
@@ -167,6 +168,57 @@
       return;
     }
     untrack(() => workbench.setContext({ nodeId, localPath }));
+  });
+
+  /** Opens or focuses the workspace terminal for `?terminal=1` deep links. */
+  let appliedTerminalParam = false;
+  $effect(() => {
+    const want = page.url.searchParams.get(TERMINAL_QUERY) === "1";
+    if (!want) {
+      appliedTerminalParam = false;
+      return;
+    }
+    if (!ready || localPath === null || nodeId === "") return;
+    if (binding === null && workspaceSessions.length === 0 && fallbackSession === null) return;
+    if (workbench.root === null) return;
+    if (appliedTerminalParam) return;
+    appliedTerminalParam = true;
+    untrack(() => workbench.focusOrOpenTerminal());
+    const params = new URLSearchParams(page.url.search);
+    params.delete(TERMINAL_QUERY);
+    replaceWorkspaceUrl(params);
+  });
+
+  /**
+   * Reconcile server-side running / recently exited terminals into the saved
+   * layout (`GET /api/v1/terminals`). Tabs restored from localStorage already
+   * exist and are left untouched; this recovers terminals opened elsewhere.
+   */
+  let syncedTerminalsKey: string | null = null;
+  $effect(() => {
+    if (!ready || !connection.authenticated || nodeId === "" || localPath === null) return;
+    if (binding === null && workspaceSessions.length === 0 && fallbackSession === null) return;
+    if (node === null || !node.is_online) return;
+    if (workbench.root === null) return;
+    const key = `${nodeId}\u0000${localPath}`;
+    if (syncedTerminalsKey === key) return;
+    syncedTerminalsKey = key;
+    const expectedNode = nodeId;
+    const expectedPath = localPath;
+    void connection.client
+      .terminals(expectedNode)
+      .then((response) => {
+        if (nodeId !== expectedNode || localPath !== expectedPath || workbench.root === null) {
+          return;
+        }
+        for (const terminal of response.terminals) {
+          if (terminal.node_id !== expectedNode || terminal.path !== expectedPath) continue;
+          if (terminal.terminal_id) workbench.ensureTerminal(terminal.terminal_id);
+        }
+      })
+      .catch(() => {
+        // The list is opportunistic; a failure must not block the workspace.
+      });
   });
 
   /**

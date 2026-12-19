@@ -71,6 +71,18 @@ pub enum PtyChannelEvent {
         /// Exit code
         exit_code: Option<i32>,
     },
+    /// The number of attached clients changed.
+    Clients {
+        /// Number of clients currently attached
+        attached_clients: u32,
+    },
+    /// A client resized the terminal; all subscribers should follow.
+    Resized {
+        /// Number of columns
+        cols: u16,
+        /// Number of rows
+        rows: u16,
+    },
     /// Asynchronous failure notification (e.g. when a relay node returns `PtyError`).
     ///
     /// The receiving Client WS sends `PtyServerMessage::Error` and discards the PTY state.
@@ -118,6 +130,12 @@ pub struct PtyOpenOutcome {
     pub cols: u16,
     /// Number of rows
     pub rows: u16,
+    /// Number of clients currently attached
+    pub attached_clients: u32,
+    /// Whether the reused terminal already exited
+    pub exited: bool,
+    /// Exit code when `exited` is true
+    pub exit_code: Option<i32>,
 }
 
 /// Wraps a live subscription so the retained output is delivered first.

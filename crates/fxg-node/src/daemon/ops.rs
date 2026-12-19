@@ -746,6 +746,14 @@ impl DaemonState {
             Some(repo) => repo.to_path_buf(),
             None => self.find_repo_for_worktree(target).await?,
         };
+        let killed_terminals = self.pty().kill_workspace_path(target);
+        if !killed_terminals.is_empty() {
+            tracing::info!(
+                path = %target.display(),
+                count = killed_terminals.len(),
+                "killed workspace terminals before removing the worktree"
+            );
+        }
         worktree::remove_worktree(&repo, target, force).await?;
         if let Err(err) = self
             .db()
@@ -766,6 +774,7 @@ impl DaemonState {
                 "action": "remove",
                 "path": target.to_string_lossy(),
                 "force": force,
+                "killed_terminals": killed_terminals,
             }),
         )
         .await;
@@ -1037,6 +1046,9 @@ impl DaemonState {
             attached: opened.attached,
             cols: opened.info.cols,
             rows: opened.info.rows,
+            attached_clients: opened.info.attached,
+            exited: opened.info.exited,
+            exit_code: opened.info.exit_code,
         })
     }
 

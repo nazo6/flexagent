@@ -4,7 +4,11 @@
   import { Button } from "#lib/components/ui/button/index.ts";
   import SidebarSessionRow from "#lib/components/layout/SidebarSessionRow.svelte";
   import { formatRelativeTimeCompact } from "#lib/format.ts";
-  import type { ProjectOverview, ProjectSummary } from "#lib/generated/bindings.ts";
+  import type {
+    ProjectOverview,
+    ProjectSummary,
+    TerminalsResponse,
+  } from "#lib/generated/bindings.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { sync } from "#lib/stores/app.svelte.ts";
@@ -17,7 +21,7 @@
     projectHomeCellKey,
     type ProjectHomeWorkspace,
   } from "#lib/workbench/project-home.ts";
-  import { workspaceRoute } from "#lib/workbench/route.ts";
+  import { workspaceRoute, workspaceTerminalRoute } from "#lib/workbench/route.ts";
   import { sessionCountLabel } from "#lib/workbench/labels.ts";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
@@ -26,6 +30,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import SettingsIcon from "@lucide/svelte/icons/settings";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
 
   interface Props {
@@ -37,6 +42,10 @@
   const overviews = createKeyedResource<string, ProjectOverview>((projectId) =>
     sync.connection.client.projectOverview(projectId),
   );
+  const terminals = createKeyedResource<string, TerminalsResponse>((nodeId) =>
+    sync.connection.client.terminals(nodeId),
+  );
+  let terminalLoadKey = "";
   const overviewEntry = $derived(overviews.entry(project.project_id));
   const data = $derived(
     overviewEntry.data === undefined
@@ -76,6 +85,27 @@
       void overviews.load(project.project_id, options);
     });
   });
+  /** Load terminal summaries for online nodes (used for the Project Home entry). */
+  $effect(() => {
+    if (!sync.connection.authenticated) return;
+    const online = data.nodes.filter((node) => node.online).map((node) => node.nodeId);
+    const key = `${project.project_id}:${online.join(",")}`;
+    if (key === terminalLoadKey) return;
+    terminalLoadKey = key;
+    untrack(() => {
+      for (const nodeId of online) void terminals.load(nodeId, { silent: true });
+    });
+  });
+
+  function terminalCount(entry: ProjectHomeWorkspace): number {
+    const list = terminals.entry(entry.nodeId).data?.terminals ?? [];
+    return list.filter((terminal) => terminal.path === entry.localPath).length;
+  }
+
+  function terminalHref(entry: ProjectHomeWorkspace): string {
+    return workspaceTerminalRoute(project.project_id, entry.nodeId, entry.localPath);
+  }
+
   const showSessionBranch = $derived(data.workstreams.length > 1);
   const hasMoreSessions = $derived(sync.hasMoreSessions(project.project_id));
   const loadingMore = $derived(sync.sessionsLoadingMore(project.project_id));
@@ -110,6 +140,9 @@
   function refresh(): void {
     void sync.refreshAll().finally(() => {
       void overviews.load(project.project_id, { silent: true });
+      for (const node of data.nodes) {
+        if (node.online) void terminals.load(node.nodeId, { silent: true });
+      }
     });
   }
 
@@ -314,6 +347,7 @@
                         {#each entries as entry (entry.key)}
                           {@const latest = entry.latestSession}
                           {@const lastActivity = latest?.updated_at ?? entry.latestUpdatedAt}
+                          {@const openTerminals = terminalCount(entry)}
                           <a
                             href={workspaceHref(entry)}
                             title={entry.localPath}
@@ -371,15 +405,28 @@
                             >
                               {m.project_home_open()}
                             </a>
-                            <button
-                              type="button"
-                              class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-5 items-center justify-center rounded-md transition-colors"
-                              title={m.project_home_new_session_here()}
-                              aria-label={m.project_home_new_session_here()}
-                              onclick={() => newSession(entry.nodeId, entry.localPath)}
-                            >
-                              <PlusIcon class="size-3" />
-                            </button>
+                            <div class="flex items-center gap-0.5">
+                              <a
+                                href={terminalHref(entry)}
+                                class="text-muted-foreground hover:bg-accent hover:text-foreground flex h-5 items-center gap-0.5 rounded-md px-1 text-[10px] transition-colors"
+                                title={m.project_home_open_terminal()}
+                                aria-label={m.project_home_open_terminal()}
+                              >
+                                <SquareTerminalIcon class="size-3" />
+                                {#if openTerminals > 0}
+                                  <span class="tabular-nums">{openTerminals}</span>
+                                {/if}
+                              </a>
+                              <button
+                                type="button"
+                                class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-5 items-center justify-center rounded-md transition-colors"
+                                title={m.project_home_new_session_here()}
+                                aria-label={m.project_home_new_session_here()}
+                                onclick={() => newSession(entry.nodeId, entry.localPath)}
+                              >
+                                <PlusIcon class="size-3" />
+                              </button>
+                            </div>
                           </div>
                         {/each}
                       </div>
@@ -407,41 +454,55 @@
             <div class="mt-1.5 flex flex-col gap-1">
               {#each workstream.entries as entry (entry.key)}
                 {@const node = data.nodes.find((candidate) => candidate.nodeId === entry.nodeId)}
-                <a
-                  href={workspaceHref(entry)}
-                  title={entry.localPath}
-                  class="hover:bg-accent/50 flex min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 transition-colors"
-                >
-                  <span class="flex min-w-0 items-center justify-between gap-2">
-                    <span class="truncate text-[12px] font-medium">
-                      {node?.name ?? entry.nodeId}
-                    </span>
-                    <span
-                      class="text-muted-foreground flex shrink-0 items-center gap-1.5 text-[10px]"
-                    >
-                      {#if entry.runningCount > 0}
-                        <span class="text-signal flex items-center gap-1">
-                          <span class="bg-signal size-1.5 rounded-full"></span>
-                          {entry.runningCount}
+                {@const openTerminals = terminalCount(entry)}
+                <div class="flex items-center gap-1">
+                  <a
+                    href={workspaceHref(entry)}
+                    title={entry.localPath}
+                    class="hover:bg-accent/50 flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-1.5 py-1 transition-colors"
+                  >
+                    <span class="flex min-w-0 items-center justify-between gap-2">
+                      <span class="truncate text-[12px] font-medium">
+                        {node?.name ?? entry.nodeId}
+                      </span>
+                      <span
+                        class="text-muted-foreground flex shrink-0 items-center gap-1.5 text-[10px]"
+                      >
+                        {#if entry.runningCount > 0}
+                          <span class="text-signal flex items-center gap-1">
+                            <span class="bg-signal size-1.5 rounded-full"></span>
+                            {entry.runningCount}
+                          </span>
+                        {/if}
+                        {#if entry.waitingCount + entry.errorCount > 0}
+                          <span
+                            class="bg-warn/15 text-warn rounded px-1 font-semibold"
+                            title={m.shell_needs_attention()}
+                          >
+                            {entry.waitingCount + entry.errorCount}
+                          </span>
+                        {/if}
+                        <span class="tabular-nums">
+                          {sessionCountLabel(entry.sessionCount)}
                         </span>
-                      {/if}
-                      {#if entry.waitingCount + entry.errorCount > 0}
-                        <span
-                          class="bg-warn/15 text-warn rounded px-1 font-semibold"
-                          title={m.shell_needs_attention()}
-                        >
-                          {entry.waitingCount + entry.errorCount}
-                        </span>
-                      {/if}
-                      <span class="tabular-nums">
-                        {sessionCountLabel(entry.sessionCount)}
                       </span>
                     </span>
-                  </span>
-                  <span class="text-muted-foreground truncate text-[10px]">
-                    {entry.latestSession?.title ?? pathBasename(entry.localPath)}
-                  </span>
-                </a>
+                    <span class="text-muted-foreground truncate text-[10px]">
+                      {entry.latestSession?.title ?? pathBasename(entry.localPath)}
+                    </span>
+                  </a>
+                  <a
+                    href={terminalHref(entry)}
+                    class="text-muted-foreground hover:bg-accent hover:text-foreground flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[10px] transition-colors"
+                    title={m.project_home_open_terminal()}
+                    aria-label={m.project_home_open_terminal()}
+                  >
+                    <SquareTerminalIcon class="size-3.5" />
+                    {#if openTerminals > 0}
+                      <span class="tabular-nums">{openTerminals}</span>
+                    {/if}
+                  </a>
+                </div>
               {/each}
             </div>
           </div>

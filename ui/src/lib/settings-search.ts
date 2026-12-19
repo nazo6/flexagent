@@ -143,6 +143,18 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntryDef[] = [
   {
     scope: "node",
     tab: "general",
+    label: m.settings_catalog_terminal_idle_timeout,
+    keywords: "terminal pty idle timeout ttl expire detach",
+  },
+  {
+    scope: "node",
+    tab: "general",
+    label: m.settings_catalog_terminal_scrollback_bytes,
+    keywords: "terminal pty scrollback ring buffer replay size",
+  },
+  {
+    scope: "node",
+    tab: "general",
     label: m.settings_catalog_secrets_title,
     keywords: "secret key value environment env",
   },

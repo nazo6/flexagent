@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{
     AgentManagementSnapshot, ProjectLinkResponse, ProjectScanResponse, ProjectUnlinkResponse,
-    TerminalSummary, TerminalsResponse, WorktreeInfo,
+    TerminalStatus, TerminalSummary, TerminalsResponse, WorktreeInfo,
 };
 use fxg_protocol::common::WorktreeAction;
 use fxg_protocol::node_hub::{NodeRpcOutcome, NodeRpcRequest, NodeRpcResponse};
@@ -346,13 +346,20 @@ async fn execute_inner(
         NodeRpcRequest::ListTerminals => {
             let terminals = state
                 .pty()
-                .list()
+                .list_terminals()
                 .into_iter()
                 .map(|info| TerminalSummary {
                     pty_id: info.pty_id,
                     node_id: state.node_id().into(),
                     path: info.path.to_string_lossy().into_owned(),
+                    terminal_id: info.terminal_id,
                     session_id: info.session_id.map(Into::into),
+                    status: if info.exited {
+                        TerminalStatus::Exited
+                    } else {
+                        TerminalStatus::Running
+                    },
+                    exit_code: info.exit_code,
                     pid: info.pid,
                     cols: info.cols,
                     rows: info.rows,

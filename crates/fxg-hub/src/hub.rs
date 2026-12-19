@@ -79,8 +79,11 @@ struct PtyOpenedReply {
     cols: u16,
     rows: u16,
     attached: bool,
+    exited: bool,
+    exit_code: Option<i32>,
     /// Retained output that seeds the hub replay log
     snapshot: Vec<u8>,
+    scrollback_bytes: u64,
 }
 
 /// Entry for a pending relay.
@@ -118,6 +121,10 @@ struct PtyRoute {
     log: Arc<Mutex<PtyOutputLog>>,
     /// Number of clients currently attached through this hub
     clients: usize,
+    /// Whether the terminal process has exited (retained tombstone)
+    exited: bool,
+    /// Exit code when `exited` is true
+    exit_code: Option<i32>,
 }
 
 struct HubInner {
@@ -609,24 +616,36 @@ impl NodeHub {
                         && route.path == params.path
                         && route.terminal_id == params.terminal_id
                 })
-                .map(|(pty_id, route)| (pty_id.clone(), route.cols, route.rows))
+                .map(|(pty_id, route)| {
+                    (
+                        pty_id.clone(),
+                        route.cols,
+                        route.rows,
+                        route.exited,
+                        route.exit_code,
+                    )
+                })
         };
-        if let Some((pty_id, cols, rows)) = existing {
+        if let Some((pty_id, cols, rows, exited, exit_code)) = existing {
             if !params.new {
-                {
+                let clients = {
                     let mut ptys = self.inner.ptys.lock().await;
                     if let Some(route) = ptys.get_mut(&pty_id) {
                         route.clients = route.clients.saturating_add(1);
+                        route.clients
+                    } else {
+                        1
                     }
-                }
-                if let Err(err) = self
-                    .send(
-                        &params.node_id,
-                        HubToNodeMsg::PtyAttach {
-                            pty_id: pty_id.clone(),
-                        },
-                    )
-                    .await
+                };
+                if !exited
+                    && let Err(err) = self
+                        .send(
+                            &params.node_id,
+                            HubToNodeMsg::PtyAttach {
+                                pty_id: pty_id.clone(),
+                            },
+                        )
+                        .await
                 {
                     let mut ptys = self.inner.ptys.lock().await;
                     if let Some(route) = ptys.get_mut(&pty_id) {
@@ -634,12 +653,16 @@ impl NodeHub {
                     }
                     return Err(PtyChannelError::new(err.code.as_str(), err.message));
                 }
+                self.publish_pty_clients(&pty_id, clients as u32).await;
                 return Ok(PtyOpenOutcome {
                     pty_id,
                     path: params.path,
                     attached: true,
                     cols,
                     rows,
+                    attached_clients: clients as u32,
+                    exited,
+                    exit_code,
                 });
             }
             // A new shell was requested: drop the old route (its clients see the
@@ -691,17 +714,25 @@ impl NodeHub {
             }
         };
 
-        {
-            let log = Arc::new(Mutex::new(PtyOutputLog::with_default_capacity()));
+        let clients = {
+            let mut log = PtyOutputLog::new(
+                usize::try_from(reply.scrollback_bytes)
+                    .unwrap_or(usize::MAX)
+                    .max(1),
+            );
             if !reply.snapshot.is_empty() {
-                log.lock().await.push(&reply.snapshot);
+                log.push(&reply.snapshot);
             }
+            let log = Arc::new(Mutex::new(log));
             let mut ptys = self.inner.ptys.lock().await;
             if let Some(route) = ptys.get_mut(&reply.pty_id) {
                 // The node reused a terminal we already track (the requested
                 // path spelling differed). The node counted this client at
                 // open, so only the hub-side count changes.
                 route.clients = route.clients.saturating_add(1);
+                route.exited = reply.exited;
+                route.exit_code = reply.exit_code;
+                route.clients
             } else {
                 let (tx, _) = broadcast::channel(PTY_CHANNEL_CAPACITY);
                 ptys.insert(
@@ -715,10 +746,15 @@ impl NodeHub {
                         tx,
                         log,
                         clients: 1,
+                        exited: reply.exited,
+                        exit_code: reply.exit_code,
                     },
                 );
+                1
             }
-        }
+        };
+        self.publish_pty_clients(&reply.pty_id, clients as u32)
+            .await;
 
         self.forget_pending_pty_owner(&requested_pty_id).await;
         Ok(PtyOpenOutcome {
@@ -727,6 +763,9 @@ impl NodeHub {
             attached: reply.attached,
             cols: reply.cols,
             rows: reply.rows,
+            attached_clients: clients as u32,
+            exited: reply.exited,
+            exit_code: reply.exit_code,
         })
     }
 
@@ -745,17 +784,21 @@ impl NodeHub {
                 route.path.clone(),
                 route.cols,
                 route.rows,
+                route.clients,
+                route.exited,
+                route.exit_code,
             )
         };
-        let (node_id, path, cols, rows) = outcome;
-        if let Err(err) = self
-            .send(
-                &node_id,
-                HubToNodeMsg::PtyAttach {
-                    pty_id: pty_id.to_owned(),
-                },
-            )
-            .await
+        let (node_id, path, cols, rows, clients, exited, exit_code) = outcome;
+        if !exited
+            && let Err(err) = self
+                .send(
+                    &node_id,
+                    HubToNodeMsg::PtyAttach {
+                        pty_id: pty_id.to_owned(),
+                    },
+                )
+                .await
         {
             let mut ptys = self.inner.ptys.lock().await;
             if let Some(route) = ptys.get_mut(pty_id) {
@@ -763,25 +806,33 @@ impl NodeHub {
             }
             return Err(PtyChannelError::new(err.code.as_str(), err.message));
         }
+        self.publish_pty_clients(pty_id, clients as u32).await;
         Ok(PtyOpenOutcome {
             pty_id: pty_id.to_owned(),
             path,
             attached: true,
             cols,
             rows,
+            attached_clients: clients as u32,
+            exited,
+            exit_code,
         })
     }
 
     /// Detaches a client (the node keeps the shell until its idle timeout).
     pub(crate) async fn pty_detach(&self, pty_id: &str) {
-        let node_id = {
+        let (node_id, clients, exited) = {
             let mut ptys = self.inner.ptys.lock().await;
             let Some(route) = ptys.get_mut(pty_id) else {
                 return;
             };
             route.clients = route.clients.saturating_sub(1);
-            route.node_id.clone()
+            (route.node_id.clone(), route.clients, route.exited)
         };
+        self.publish_pty_clients(pty_id, clients as u32).await;
+        if exited {
+            return;
+        }
         fxg_protocol::discard_with!(
             self.send(
                 &node_id,
@@ -792,6 +843,82 @@ impl NodeHub {
             .await,
             "notify the node that a pty client detached"
         );
+    }
+
+    /// Resizes a terminal, updates the route, and notifies every subscriber.
+    pub(crate) async fn pty_resize(
+        &self,
+        pty_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), PtyChannelError> {
+        let (node_id, tx, exited) = {
+            let mut ptys = self.inner.ptys.lock().await;
+            let Some(route) = ptys.get_mut(pty_id) else {
+                return Err(PtyChannelError::not_found(format!(
+                    "pty session not found: {pty_id}"
+                )));
+            };
+            route.cols = cols;
+            route.rows = rows;
+            (route.node_id.clone(), route.tx.clone(), route.exited)
+        };
+        if exited {
+            return Ok(());
+        }
+        self.send(
+            &node_id,
+            HubToNodeMsg::PtyResize {
+                pty_id: pty_id.to_owned(),
+                cols,
+                rows,
+            },
+        )
+        .await
+        .map_err(|err| PtyChannelError::new(err.code.as_str(), err.message))?;
+        fxg_protocol::discard_with!(
+            tx.send(PtyChannelEvent::Resized { cols, rows }),
+            "publish a pty resize to subscribers"
+        );
+        Ok(())
+    }
+
+    /// Drops relay routes for terminals rooted at or below `path` on `node_id`.
+    pub(crate) async fn close_terminals_under(&self, node_id: &NodeId, path: &str) {
+        let target = std::path::Path::new(path);
+        let removed: Vec<String> = {
+            let mut ptys = self.inner.ptys.lock().await;
+            let ids: Vec<String> = ptys
+                .iter()
+                .filter(|(_, route)| {
+                    &route.node_id == node_id
+                        && (std::path::Path::new(&route.path) == target
+                            || std::path::Path::new(&route.path).starts_with(target))
+                })
+                .map(|(pty_id, _)| pty_id.clone())
+                .collect();
+            for pty_id in &ids {
+                ptys.remove(pty_id);
+            }
+            ids
+        };
+        for pty_id in removed {
+            tracing::debug!(pty_id, "closed terminal relay route after worktree removal");
+        }
+    }
+
+    /// Publishes the updated attached-client count to every subscriber.
+    async fn publish_pty_clients(&self, pty_id: &str, attached_clients: u32) {
+        let tx = {
+            let ptys = self.inner.ptys.lock().await;
+            ptys.get(pty_id).map(|route| route.tx.clone())
+        };
+        if let Some(tx) = tx {
+            fxg_protocol::discard_with!(
+                tx.send(PtyChannelEvent::Clients { attached_clients }),
+                "publish attached pty client count"
+            );
+        }
     }
 
     /// Subscribes to PTY output with the retained output first.
@@ -1355,7 +1482,10 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
             cols,
             rows,
             attached,
+            exited,
+            exit_code,
             snapshot_b64,
+            scrollback_bytes,
         } => {
             use base64::Engine as _;
             let snapshot = base64::engine::general_purpose::STANDARD
@@ -1378,7 +1508,10 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
                         cols,
                         rows,
                         attached,
+                        exited,
+                        exit_code,
                         snapshot,
+                        scrollback_bytes,
                     })),
                 )
                 .await;
@@ -1408,11 +1541,17 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
                 );
                 return;
             }
+            {
+                let mut ptys = state.hub().inner.ptys.lock().await;
+                if let Some(route) = ptys.get_mut(&pty_id) {
+                    route.exited = true;
+                    route.exit_code = exit_code;
+                }
+            }
             state
                 .hub()
                 .publish_pty(&pty_id, PtyChannelEvent::Exit { exit_code })
                 .await;
-            state.hub().remove_pty(&pty_id).await;
         }
         NodeToHubMsg::PtyError {
             pty_id,

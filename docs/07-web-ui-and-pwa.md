@@ -106,6 +106,7 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
    - マトリクスの counts / 最新セッション / node online / Needs attention は `GET /api/v1/projects/:project_id/overview` を正とする。読み込み中・取得失敗時は読み込み済みセッションから組み立てたローカル値でフォールバックし、ページは停止しない。横断セッション一覧は既存の `GET /api/v1/sessions` ページングを使う。
    - 同じ branch の複数ノードは 1 つの Workstream 行にまとめるが、セッション・状態・カウントはマージしない。branch 不明時は `(project_id, local_path)` を Workstream として扱う。
    - モバイル（`< 64rem`）ではマトリクスを Workstream カード + ノード行に転置する。Project Home は閲覧とジャンプに徹し、ペイン分割やファイル編集は行わない。
+   - 各 Workspace には、その workspace のターミナルを開く導線（`?terminal=1`）と、ノード上で実行中または終了済みのターミナル件数（`GET /api/v1/terminals`）を表示する。
    - セッション ID だけを持つ通知・監査ログ・Fork 元リンクは、読み込み済みセッションまたは `GET /api/v1/sessions/:id` から Workspace URL を解決して遷移する。
 
 3. **セッション詳細（チャット & ワークスペース）**:
@@ -173,6 +174,10 @@ Web ターミナルは `ghostty-web`（WASM 版 `libghostty-vt` + Canvas 2D）�
   再度開くと `open` が冪等に attach + replay する。
 - **IME 入力の不変条件**: `ghostty-web` は入力用の隠し `textarea` ではなく `contenteditable` なラッパーにフォーカスし、ラッパーで `beforeinput` を打ち消す（`textarea` からバブリングする分も止まる）上に、変換中 (`isComposing` / `keyCode === 229`) のキーをすべて破棄する。このため `GhosttyWebAdapter` がフォーカスを `textarea` へ移し、`beforeinput` を `textarea` で止めて挿入を許可したうえで、挿入されたテキストを `input`（`compositionend` が先に来る場合の取りこぼしも）から 1 回だけ送る。変換中テキストはカーソルセルに自前で描画する。
 - ウィンドウ幅がデスクトップ / モバイルの境界（`64rem`）をまたいで再マウントされても、dispose は detach のみなので PTY は作り直されません。
+- **共有・read-only・resize 調停**: 複数クライアントが同じ terminal に接続すると `clients` イベントで接続数が届き、1 より多い間は「共有中」バッジを表示します。ツールバーの「Read only」はこの接続だけ入力を抑止します。あるクライアントの resize は最後の 1 件が採用され、`resized` で他の全クライアントへ配信されて表示サイズが追従します。
+- **New shell と終了済み表示**: シェルが終了すると status は `exited` になり、終了コードと直近の scrollback が残ります。ツールバーの「New shell」は `open { new: true }` で既存（終了済みを含む）を置き換えて新しいシェルを起動します。ナビゲーションの「Reconnect」は `open { new: false }` で既存シェル／終了済みスナップショットへ attach します。
+- **一覧からの復元と Project Home**: Workspace を開くと `GET /api/v1/terminals?node_id=...` でノード上の実行中・終了済みターミナルを取得し、保存済みレイアウトにまだ無い `terminal_id` のタブを復元します。Project Home の各 Workspace にはターミナル導線（`?terminal=1`）と端末件数を置き、クリックするとその Workspace のターミナルタブを開いてフォーカスします。
+- **ノード設定**: 無操作 TTL（`terminal_idle_timeout_secs`、既定 1800 秒）とリングバッファ容量（`terminal_scrollback_bytes`、既定 262144 バイト）は Settings > Node > General から変更でき、実行中のターミナルにも即時反映されます。worktree を削除すると、そのパス配下のターミナルは自動的に終了します。
 - モバイル向けに仮想キーバー（`Ctrl`, `Esc`, `Tab`, 矢印キー等）を提供。
 
 ---

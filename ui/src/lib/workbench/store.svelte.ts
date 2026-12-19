@@ -898,6 +898,46 @@ export class WorkbenchStore {
     return id;
   }
 
+  /** Focuses an existing terminal tab or opens a new workspace terminal. */
+  focusOrOpenTerminal(): string | null {
+    const root = this.root;
+    if (root !== null) {
+      const existing = collectTabs(root).find((tab) => tab.kind === "terminal");
+      if (existing !== undefined && this.focusTab(existing.key)) return existing.key;
+    }
+    return this.openNewTerminal();
+  }
+
+  /** Ensures a terminal tab exists for a server-side `terminal_id`. */
+  ensureTerminal(terminalId: string): string | null {
+    const workspace = this.workspace;
+    if (workspace === null) return null;
+    if (findTab(workspace.root, terminalTabKey(terminalId)) !== null) return terminalId;
+    if (
+      collectTabs(workspace.root).filter((tab) => tab.kind === "terminal").length >= MAX_TERMINALS
+    ) {
+      return null;
+    }
+    const match = /^terminal-(\d+)$/.exec(terminalId);
+    const parsed = match === null ? NaN : Number(match[1]);
+    const seq = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : workspace.terminalSeq;
+    const target = findLeaf(workspace.root, workspace.activePaneId) ?? firstLeaf(workspace.root);
+    const tab: WorkbenchTab = {
+      kind: "terminal",
+      key: terminalTabKey(terminalId),
+      terminalId,
+      seq,
+    };
+    const root = addTab(workspace.root, target.id, tab);
+    this.update((current) => ({
+      ...current,
+      root,
+      activePaneId: target.id,
+      terminalSeq: Math.max(current.terminalSeq, seq + 1),
+    }));
+    return terminalId;
+  }
+
   setSplitRatio(splitId: string, ratio: number): void {
     const workspace = this.workspace;
     if (workspace === null) return;

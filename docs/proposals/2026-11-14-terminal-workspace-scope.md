@@ -1,7 +1,7 @@
 # 2026-11-14 ターミナルの workspace スコープ化と寿命分離
 
 - **日付**: 2026-11-14
-- **ステータス**: `Partially Implemented`
+- **ステータス**: `Implemented`
 - **対象パッケージ**: `fxg-protocol`, `fxg-pty`, `fxg-hub`, `fxg-node`, `ui`
 - **対象スクリプト / 設定**: `mise run check` / `mise run fmt` / `mise run types`
 - **関連ドキュメント**:
@@ -210,7 +210,7 @@ Phase 2 でキーを作り直すことになり、得るものが少ない。
 
 ### 6.1 実装状況 (2026-11-14)
 
-Phase 1 は実装済み。Phase 2 / 3 は [`docs/backlog.md`](../backlog.md) に残した。
+Phase 1 は実装済み。Phase 2 / 3 の残項目も 2026-12-19 に完了した。
 
 - `fxg-pty`: workspace レジストリ (`open` / `attach` / `detach`)、参照カウント +
   無操作 TTL (既定 30 分の定数)、リングバッファ (256 KiB) とチャンク
@@ -226,8 +226,11 @@ Phase 1 は実装済み。Phase 2 / 3 は [`docs/backlog.md`](../backlog.md) に
   dispose は detach のみ。attach 後の fit でサイズを合わせ直す。
 - 監査: `pty_spawn` の details に path / attached を追加し、`pty_kill` を追加。
 
-未対応: TTL / バッファ上限の設定化、複数クライアントの resize 調停、
-終了済みターミナルの表示、worktree 削除時の連動 kill、UI の一覧復元。
+Phase 2 / 3 の残項目も 2026-12-19 に完了した（[changelog](../changelog/2026-12/2026-12-19-web-terminal-shared-and-lifecycle.md)）:
+TTL / バッファ上限の `node_settings` 化、複数クライアントの resize 調停と共有中バッジ、
+read-only モード、終了済みターミナルの直近 1 世代保持と表示、worktree 削除時の連動 kill、
+`new: true` の New shell、Project Home からの terminal 導線、`GET /api/v1/terminals` による
+UI 一覧復元。
 
 - **Phase 1: 寿命分離と replay**
   - workspace キー、参照カウント + idle TTL、リングバッファ + replay、

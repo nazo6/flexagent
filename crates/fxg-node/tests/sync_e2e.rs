@@ -1720,6 +1720,7 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
         cols: 80,
         rows: 24,
         new: false,
+        read_only: false,
     })
     .expect("open message");
 
@@ -1820,7 +1821,7 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
         .await
         .expect("reconnect hub pty ws");
     socket
-        .send(WsMessage::Text(open.into()))
+        .send(WsMessage::Text(open.clone().into()))
         .await
         .expect("send open");
     match next_message(&mut socket).await {
@@ -1852,7 +1853,175 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
         "the hub did not replay retained output: {replayed:?}"
     );
 
+    // Resize is broadcast back to the sender as a `resized` event (last resize wins).
+    socket
+        .send(WsMessage::Text(
+            serde_json::to_string(&PtyClientMessage::Resize {
+                cols: 100,
+                rows: 30,
+            })
+            .expect("resize message")
+            .into(),
+        ))
+        .await
+        .expect("send resize");
+    let mut saw_resized = false;
+    for _ in 0..40 {
+        if let PtyServerMessage::Resized { cols, rows } = next_message(&mut socket).await {
+            assert_eq!((cols, rows), (100, 30));
+            saw_resized = true;
+            break;
+        }
+    }
+    assert!(
+        saw_resized,
+        "resize was not broadcast to the pty subscriber"
+    );
+
+    // Let the shell exit naturally: the node keeps the last generation for replay.
+    socket
+        .send(WsMessage::Text(
+            serde_json::to_string(&PtyClientMessage::Input {
+                data_b64: base64::engine::general_purpose::STANDARD.encode(b"exit\n"),
+            })
+            .expect("exit input")
+            .into(),
+        ))
+        .await
+        .expect("send exit");
+    let mut exited = false;
+    for _ in 0..80 {
+        if let PtyServerMessage::Exit { .. } = next_message(&mut socket).await {
+            exited = true;
+            break;
+        }
+    }
+    assert!(exited, "the shell exit was not relayed");
     drop(socket);
+
+    wait_until(
+        "node retained the exited terminal",
+        Duration::from_secs(10),
+        || async {
+            node.state()
+                .pty()
+                .list_terminals()
+                .iter()
+                .any(|info| info.pty_id == pty_id && info.exited)
+        },
+    )
+    .await;
+    let listed = http
+        .get(format!(
+            "http://127.0.0.1:{port}/api/v1/terminals?node_id=node-1"
+        ))
+        .bearer_auth(&client_token)
+        .send()
+        .await
+        .expect("terminals request after exit")
+        .error_for_status()
+        .expect("terminals status after exit")
+        .json::<TerminalsResponse>()
+        .await
+        .expect("terminals body after exit");
+    let exited_summary = listed
+        .terminals
+        .iter()
+        .find(|entry| entry.pty_id == pty_id)
+        .expect("exited terminal listed");
+    assert_eq!(
+        exited_summary.status,
+        fxg_protocol::client_api::TerminalStatus::Exited
+    );
+    assert_eq!(exited_summary.exit_code, Some(0));
+
+    // Re-opening an exited terminal replays its scrollback and reports the exit.
+    let mut request = url.as_str().into_client_request().expect("ws request");
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {client_token}")
+            .parse()
+            .expect("auth header"),
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("connect hub pty ws for exited terminal");
+    socket
+        .send(WsMessage::Text(open.clone().into()))
+        .await
+        .expect("send open exited");
+    let mut replayed_exited = String::new();
+    let mut saw_exited_open = false;
+    for _ in 0..40 {
+        match next_message(&mut socket).await {
+            PtyServerMessage::Opened {
+                pty_id: reused,
+                attached,
+                exited,
+                exit_code,
+                ..
+            } => {
+                assert!(attached, "reopening an exited terminal must attach");
+                assert_eq!(reused, pty_id);
+                assert!(exited);
+                assert_eq!(exit_code, Some(0));
+                saw_exited_open = true;
+            }
+            PtyServerMessage::Output { data_b64, .. } => {
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(data_b64.as_bytes())
+                    .expect("base64");
+                replayed_exited.push_str(&String::from_utf8_lossy(&data));
+            }
+            PtyServerMessage::Exit { exit_code } => {
+                assert_eq!(exit_code, Some(0));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_exited_open, "exited terminal open was not reported");
+    assert!(
+        replayed_exited.contains("hub-marker-7"),
+        "exited terminal scrollback was not replayed: {replayed_exited:?}"
+    );
+
+    // `new: true` replaces the exited terminal with a fresh shell.
+    let mut new_open = serde_json::to_value(&PtyClientMessage::Open {
+        node_id: NodeId::from("node-1"),
+        path: repo.path().to_string_lossy().into_owned(),
+        session_id: None,
+        terminal_id: Some("tab-1".to_owned()),
+        cols: 80,
+        rows: 24,
+        new: true,
+        read_only: false,
+    })
+    .expect("new open json");
+    new_open["new"] = serde_json::Value::Bool(true);
+    socket
+        .send(WsMessage::Text(new_open.to_string().into()))
+        .await
+        .expect("send new shell open");
+    let mut fresh_id = None;
+    for _ in 0..40 {
+        if let PtyServerMessage::Opened {
+            pty_id: next_id,
+            attached,
+            exited,
+            ..
+        } = next_message(&mut socket).await
+        {
+            assert!(!attached, "new shell must spawn a fresh terminal");
+            assert!(!exited);
+            fresh_id = Some(next_id);
+            break;
+        }
+    }
+    let fresh_id = fresh_id.expect("new shell opened");
+    assert_ne!(fresh_id, pty_id);
+    drop(socket);
+
     node.shutdown();
     tokio::time::timeout(Duration::from_secs(10), node.wait())
         .await

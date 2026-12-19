@@ -208,6 +208,29 @@ pub struct HubBootstrapView {
     pub log_no_color: SourcedValue<bool>,
 }
 
+impl NodeSettings {
+    /// Default idle timeout of a detached web terminal (30 minutes).
+    pub const DEFAULT_TERMINAL_IDLE_TIMEOUT_SECS: u64 = 30 * 60;
+    /// Default retained output capacity of a web terminal (256 KiB).
+    pub const DEFAULT_TERMINAL_SCROLLBACK_BYTES: u64 = crate::util::PTY_OUTPUT_LOG_CAPACITY as u64;
+
+    /// Returns the effective idle timeout of a detached web terminal (seconds).
+    pub fn resolved_terminal_idle_timeout_secs(&self) -> u64 {
+        self.terminal_idle_timeout_secs
+            .unwrap_or(Self::DEFAULT_TERMINAL_IDLE_TIMEOUT_SECS)
+    }
+
+    /// Returns the effective retained output capacity of a web terminal (bytes).
+    pub fn resolved_terminal_scrollback_bytes(&self) -> usize {
+        usize::try_from(
+            self.terminal_scrollback_bytes
+                .unwrap_or(Self::DEFAULT_TERMINAL_SCROLLBACK_BYTES),
+        )
+        .unwrap_or(usize::MAX)
+        .max(1)
+    }
+}
+
 /// Node-owned settings stored in `node.db` (`node_settings`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
@@ -216,6 +239,12 @@ pub struct NodeSettings {
     pub name: String,
     /// Directories scanned by `fxg project scan` when no directory is given
     pub project_scan_dirs: Vec<String>,
+    /// Idle timeout of detached web terminals in seconds (`None` = default)
+    #[serde(default)]
+    pub terminal_idle_timeout_secs: Option<u64>,
+    /// Retained output capacity of web terminals in bytes (`None` = default)
+    #[serde(default)]
+    pub terminal_scrollback_bytes: Option<u64>,
     /// Optimistic-lock revision
     pub revision: u64,
     /// Last update time (Unix epoch ms)
@@ -230,6 +259,12 @@ pub struct UpdateNodeSettingsRequest {
     pub name: String,
     /// Default project scan directories
     pub project_scan_dirs: Vec<String>,
+    /// Idle timeout of detached web terminals in seconds (`None` = default)
+    #[serde(default)]
+    pub terminal_idle_timeout_secs: Option<u64>,
+    /// Retained output capacity of web terminals in bytes (`None` = default)
+    #[serde(default)]
+    pub terminal_scrollback_bytes: Option<u64>,
     /// Revision the client observed (`REVISION_MISMATCH` on conflict)
     pub expected_revision: u64,
 }

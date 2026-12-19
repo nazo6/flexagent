@@ -693,8 +693,17 @@ pub enum NodeToHubMsg {
         rows: u16,
         /// Whether an existing terminal was reused
         attached: bool,
+        /// Whether the reused terminal already exited
+        #[serde(default)]
+        exited: bool,
+        /// Exit code when `exited` is true
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
         /// Retained output (Base64)
         snapshot_b64: String,
+        /// Retained output capacity configured on the node (bytes)
+        #[serde(default)]
+        scrollback_bytes: u64,
     },
     /// Failure of [`HubToNodeMsg::PtySpawn`] (before the PTY exists).
     PtyOpenFailed {
@@ -970,7 +979,10 @@ mod tests {
                     cols: 80,
                     rows: 24,
                     attached: true,
+                    exited: false,
+                    exit_code: None,
                     snapshot_b64: "aGk=".into(),
+                    scrollback_bytes: 262_144,
                 },
             ),
             (

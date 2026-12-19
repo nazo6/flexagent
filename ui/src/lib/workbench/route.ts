@@ -65,6 +65,17 @@ export function workspaceRoute(projectId: string, nodeId: string, localPath: str
   return `${projectRoute(projectId)}/workspaces/${encodeURIComponent(nodeId)}/${encodeWorkspacePath(localPath)}`;
 }
 
+export const TERMINAL_QUERY = "terminal";
+
+/** Builds a workspace URL that opens (or focuses) its terminal. */
+export function workspaceTerminalRoute(
+  projectId: string,
+  nodeId: string,
+  localPath: string,
+): string {
+  return `${workspaceRoute(projectId, nodeId, localPath)}?${TERMINAL_QUERY}=1`;
+}
+
 /** The fields needed to address a session's workspace tab. */
 export interface SessionLocation {
   session_id: string;

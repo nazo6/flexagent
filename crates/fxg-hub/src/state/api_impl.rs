@@ -788,6 +788,10 @@ impl HubState {
             },
         )
         .await?;
+        self.inner
+            .hub
+            .close_terminals_under(&request.node_id, &request.path)
+            .await;
         self.record_audit(
             fxg_db::audit::actions::WORKTREE_MANAGE,
             &client,
@@ -917,21 +921,12 @@ impl HubState {
         cols: u16,
         rows: u16,
     ) -> Result<(), PtyChannelError> {
-        self.inner
-            .hub
-            .pty_send(
-                pty_id,
-                HubToNodeMsg::PtyResize {
-                    pty_id: pty_id.to_owned(),
-                    cols,
-                    rows,
-                },
-            )
-            .await
+        self.inner.hub.pty_resize(pty_id, cols, rows).await
     }
 
     pub(crate) async fn pty_kill(&self, pty_id: &str) -> Result<(), PtyChannelError> {
-        self.inner
+        let result = self
+            .inner
             .hub
             .pty_send(
                 pty_id,
@@ -939,7 +934,11 @@ impl HubState {
                     pty_id: pty_id.to_owned(),
                 },
             )
-            .await
+            .await;
+        if result.is_ok() {
+            self.inner.hub.remove_pty(pty_id).await;
+        }
+        result
     }
 
     pub(crate) async fn pty_detach(&self, pty_id: &str) {

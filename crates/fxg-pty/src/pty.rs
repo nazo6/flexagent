@@ -33,7 +33,8 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -80,6 +81,8 @@ pub struct PtySessionInfo {
     pub pty_id: String,
     /// Agent session ID this PTY belongs to (origin, optional)
     pub session_id: Option<String>,
+    /// Client-side terminal tab identity inside the workspace
+    pub terminal_id: Option<String>,
     /// Working directory (canonical workspace path for web terminals)
     pub path: PathBuf,
     /// OS process ID of the child process
@@ -90,6 +93,10 @@ pub struct PtySessionInfo {
     pub rows: u16,
     /// Number of attached clients
     pub attached: u32,
+    /// Whether the shell process exited (retained tombstone)
+    pub exited: bool,
+    /// Exit code when `exited` is true
+    pub exit_code: Option<i32>,
     /// Creation time (Unix epoch ms)
     pub created_at: i64,
 }
@@ -178,6 +185,17 @@ struct PtySession {
     log: Arc<Mutex<PtyOutputLog>>,
     /// When the last client detached (base of the idle timeout)
     detached_at: Option<Instant>,
+    /// Workspace identity for web terminals
+    workspace_key: Option<WorkspaceTerminalKey>,
+    /// Explicit kill / replace: do not retain an exited tombstone
+    discard_on_exit: bool,
+}
+
+/// Retained state of the most recent exited web terminal.
+struct ExitedTerminal {
+    info: PtySessionInfo,
+    workspace_key: WorkspaceTerminalKey,
+    log: Arc<Mutex<PtyOutputLog>>,
 }
 
 /// Terminates a PTY's child process (and its whole tree on Windows).
@@ -202,6 +220,10 @@ struct State {
     sessions: HashMap<String, PtySession>,
     /// Workspace + terminal ID -> PTY ID (web terminals only)
     workspaces: HashMap<WorkspaceTerminalKey, String>,
+    /// Recently exited web terminals by PTY ID (one per workspace terminal)
+    exited: HashMap<String, ExitedTerminal>,
+    /// Workspace + terminal ID -> exited PTY ID
+    exited_workspaces: HashMap<WorkspaceTerminalKey, String>,
 }
 
 /// Identity of a web terminal inside a workspace.
@@ -215,7 +237,10 @@ struct WorkspaceTerminalKey {
 struct Inner {
     state: Mutex<State>,
     events: broadcast::Sender<PtyEvent>,
-    idle_timeout: Duration,
+    /// Idle timeout in milliseconds (configurable at runtime)
+    idle_timeout_ms: AtomicU64,
+    /// Retained output capacity in bytes (configurable at runtime)
+    output_capacity: AtomicUsize,
 }
 
 /// Cursor position query (Device Status Report) that ConPTY sends at startup.
@@ -413,25 +438,72 @@ impl PtySessionManager {
             inner: Arc::new(Inner {
                 state: Mutex::new(State::default()),
                 events,
-                idle_timeout,
+                idle_timeout_ms: AtomicU64::new(
+                    u64::try_from(idle_timeout.as_millis())
+                        .unwrap_or(u64::MAX)
+                        .max(1),
+                ),
+                output_capacity: AtomicUsize::new(
+                    fxg_protocol::util::PTY_OUTPUT_LOG_CAPACITY.max(1),
+                ),
             }),
         };
         manager.start_reaper();
         manager
     }
 
+    /// Updates the runtime idle timeout and retained output capacity.
+    ///
+    /// Existing terminals adopt the new capacity immediately; new terminals
+    /// use the updated settings for their replay log.
+    pub fn configure(&self, idle_timeout: Duration, output_capacity: usize) {
+        self.inner.idle_timeout_ms.store(
+            u64::try_from(idle_timeout.as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1),
+            Ordering::Relaxed,
+        );
+        let capacity = output_capacity.max(1);
+        self.inner
+            .output_capacity
+            .store(capacity, Ordering::Relaxed);
+        let state = self.lock_state();
+        for session in state.sessions.values() {
+            session
+                .log
+                .lock()
+                .expect("pty output log poisoned")
+                .set_capacity(capacity);
+        }
+        for exited in state.exited.values() {
+            exited
+                .log
+                .lock()
+                .expect("pty output log poisoned")
+                .set_capacity(capacity);
+        }
+    }
+
     /// Reaps terminals whose last client detached longer than the idle timeout
     /// ago. The thread holds a weak reference and exits with the manager.
     fn start_reaper(&self) {
         let weak: Weak<Inner> = Arc::downgrade(&self.inner);
-        let tick =
-            (self.inner.idle_timeout / 4).clamp(Duration::from_millis(50), Duration::from_secs(30));
         std::thread::spawn(move || {
             loop {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                let idle_timeout =
+                    Duration::from_millis(inner.idle_timeout_ms.load(Ordering::Relaxed));
+                let tick =
+                    (idle_timeout / 4).clamp(Duration::from_millis(50), Duration::from_secs(1));
+                drop(inner);
                 std::thread::sleep(tick);
                 let Some(inner) = weak.upgrade() else {
                     return;
                 };
+                let idle_timeout =
+                    Duration::from_millis(inner.idle_timeout_ms.load(Ordering::Relaxed));
                 let expired: Vec<String> = {
                     let state = inner.state.lock().expect("pty sessions mutex poisoned");
                     state
@@ -441,7 +513,7 @@ impl PtySessionManager {
                         .filter(|(_, session)| {
                             session
                                 .detached_at
-                                .is_some_and(|at| at.elapsed() >= inner.idle_timeout)
+                                .is_some_and(|at| at.elapsed() >= idle_timeout)
                         })
                         .map(|(pty_id, _)| pty_id.clone())
                         .collect()
@@ -456,6 +528,7 @@ impl PtySessionManager {
                         continue;
                     }
                     tracing::info!(pty_id = %pty_id, "killing idle workspace terminal");
+                    session.discard_on_exit = true;
                     if let Err(err) = terminate_session(session) {
                         tracing::warn!(pty_id = %pty_id, "failed to kill idle terminal: {err}");
                     }
@@ -491,6 +564,17 @@ impl PtySessionManager {
         };
 
         let mut state = self.lock_state();
+        if let Some(exited_id) = state.exited_workspaces.get(&key).cloned() {
+            if !new && let Some(exited) = state.exited.get(&exited_id) {
+                let mut info = exited.info.clone();
+                info.attached = 0;
+                return Ok(PtyOpenOutcome {
+                    info,
+                    attached: true,
+                });
+            }
+            remove_exited_terminal(&mut state, &exited_id);
+        }
         if let Some(existing_id) = state.workspaces.get(&key).cloned() {
             if let Some(session) = state.sessions.get_mut(&existing_id) {
                 if !new {
@@ -503,6 +587,7 @@ impl PtySessionManager {
                 }
                 // Replace the shell: the workspace mapping is released now,
                 // the old session is removed by its exit thread.
+                session.discard_on_exit = true;
                 if let Err(err) = terminate_session(session) {
                     tracing::warn!(pty_id = %existing_id, "failed to replace terminal: {err}");
                 }
@@ -520,13 +605,15 @@ impl PtySessionManager {
     /// Marks one client as attached to the PTY.
     pub fn attach(&self, pty_id: &str) -> Result<PtySessionInfo, PtyError> {
         let mut state = self.lock_state();
-        let session = state
-            .sessions
-            .get_mut(pty_id)
-            .ok_or_else(|| PtyError::NotFound(pty_id.to_owned()))?;
-        session.info.attached = session.info.attached.saturating_add(1);
-        session.detached_at = None;
-        Ok(session.info.clone())
+        if let Some(session) = state.sessions.get_mut(pty_id) {
+            session.info.attached = session.info.attached.saturating_add(1);
+            session.detached_at = None;
+            return Ok(session.info.clone());
+        }
+        if let Some(exited) = state.exited.get(pty_id) {
+            return Ok(exited.info.clone());
+        }
+        Err(PtyError::NotFound(pty_id.to_owned()))
     }
 
     /// Marks one client as detached. The terminal stays alive until the idle
@@ -544,9 +631,11 @@ impl PtySessionManager {
 
     /// Subscribes to output events (no replay).
     pub fn subscribe(&self, pty_id: &str) -> Result<broadcast::Receiver<PtyEvent>, PtyError> {
-        if !self.contains(pty_id) {
+        let state = self.lock_state();
+        if !state.sessions.contains_key(pty_id) && !state.exited.contains_key(pty_id) {
             return Err(PtyError::NotFound(pty_id.to_owned()));
         }
+        drop(state);
         Ok(self.inner.events.subscribe())
     }
 
@@ -560,16 +649,15 @@ impl PtySessionManager {
         pty_id: &str,
     ) -> Result<(broadcast::Receiver<PtyEvent>, PtyReplay), PtyError> {
         let state = self.lock_state();
-        let session = state
-            .sessions
-            .get(pty_id)
-            .ok_or_else(|| PtyError::NotFound(pty_id.to_owned()))?;
+        let log = if let Some(session) = state.sessions.get(pty_id) {
+            Arc::clone(&session.log)
+        } else if let Some(exited) = state.exited.get(pty_id) {
+            Arc::clone(&exited.log)
+        } else {
+            return Err(PtyError::NotFound(pty_id.to_owned()));
+        };
         let receiver = self.inner.events.subscribe();
-        let (data, next_seq) = session
-            .log
-            .lock()
-            .expect("pty output log poisoned")
-            .snapshot();
+        let (data, next_seq) = log.lock().expect("pty output log poisoned").snapshot();
         Ok((receiver, PtyReplay { data, next_seq }))
     }
 
@@ -611,13 +699,17 @@ impl PtySessionManager {
     /// Job Object).
     pub fn kill(&self, pty_id: &str) -> Result<(), PtyError> {
         let mut state = self.lock_state();
-        let session = state
-            .sessions
-            .get_mut(pty_id)
-            .ok_or_else(|| PtyError::NotFound(pty_id.to_owned()))?;
-        terminate_session(session)?;
-        remove_workspace_mapping(&mut state, pty_id);
-        Ok(())
+        if let Some(session) = state.sessions.get_mut(pty_id) {
+            session.discard_on_exit = true;
+            terminate_session(session)?;
+            remove_workspace_mapping(&mut state, pty_id);
+            return Ok(());
+        }
+        if state.exited.contains_key(pty_id) {
+            remove_exited_terminal(&mut state, pty_id);
+            return Ok(());
+        }
+        Err(PtyError::NotFound(pty_id.to_owned()))
     }
 
     /// Terminates all running PTYs (emergency kill switch).
@@ -628,6 +720,7 @@ impl PtySessionManager {
         let mut state = self.lock_state();
         let mut killed = Vec::with_capacity(state.sessions.len());
         for (pty_id, session) in state.sessions.iter_mut() {
+            session.discard_on_exit = true;
             if terminate_session(session).is_ok() {
                 killed.push(pty_id.clone());
             }
@@ -635,6 +728,8 @@ impl PtySessionManager {
         for pty_id in &killed {
             remove_workspace_mapping(&mut state, pty_id);
         }
+        state.exited.clear();
+        state.exited_workspaces.clear();
         killed
     }
 
@@ -645,6 +740,59 @@ impl PtySessionManager {
             .values()
             .map(|session| session.info.clone())
             .collect()
+    }
+
+    /// List of running PTYs plus retained exited workspace terminals.
+    pub fn list_terminals(&self) -> Vec<PtySessionInfo> {
+        let state = self.lock_state();
+        let mut terminals: Vec<PtySessionInfo> = state
+            .sessions
+            .values()
+            .map(|session| session.info.clone())
+            .chain(state.exited.values().map(|exited| exited.info.clone()))
+            .collect();
+        terminals.sort_by_key(|info| info.created_at);
+        terminals
+    }
+
+    /// Kills every workspace terminal rooted at or below `path`.
+    ///
+    /// Used when a worktree is removed so shells holding its directory are
+    /// terminated before the directory disappears.
+    pub fn kill_workspace_path(&self, path: &Path) -> Vec<String> {
+        let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut state = self.lock_state();
+        let session_ids: Vec<String> = state
+            .sessions
+            .iter()
+            .filter(|(_, session)| {
+                session.info.path == target || session.info.path.starts_with(&target)
+            })
+            .map(|(pty_id, _)| pty_id.clone())
+            .collect();
+        let exited_ids: Vec<String> = state
+            .exited
+            .iter()
+            .filter(|(_, exited)| {
+                exited.info.path == target || exited.info.path.starts_with(&target)
+            })
+            .map(|(pty_id, _)| pty_id.clone())
+            .collect();
+        let mut killed = Vec::new();
+        for pty_id in session_ids {
+            if let Some(session) = state.sessions.get_mut(&pty_id) {
+                session.discard_on_exit = true;
+                if terminate_session(session).is_ok() {
+                    killed.push(pty_id.clone());
+                }
+            }
+            remove_workspace_mapping(&mut state, &pty_id);
+        }
+        for pty_id in exited_ids {
+            remove_exited_terminal(&mut state, &pty_id);
+            killed.push(pty_id);
+        }
+        killed
     }
 
     /// Whether the given PTY is running.
@@ -717,15 +865,19 @@ impl PtySessionManager {
         // child process exits
         drop(pair.slave);
 
-        let log = Arc::new(Mutex::new(PtyOutputLog::with_default_capacity()));
+        let capacity = self.inner.output_capacity.load(Ordering::Relaxed).max(1);
+        let log = Arc::new(Mutex::new(PtyOutputLog::new(capacity)));
         let info = PtySessionInfo {
             pty_id: request.pty_id.clone(),
             session_id: request.session_id.clone(),
+            terminal_id: request.terminal_id.clone(),
             path: cwd.clone(),
             pid,
             cols: request.cols,
             rows: request.rows,
             attached: initial_attached,
+            exited: false,
+            exit_code: None,
             created_at: now_ms(),
         };
 
@@ -792,6 +944,9 @@ impl PtySessionManager {
                 terminal_id: request.terminal_id.clone(),
             });
         if let Some(key) = &workspace_key {
+            if let Some(old_exited) = state.exited_workspaces.remove(key) {
+                state.exited.remove(&old_exited);
+            }
             state.workspaces.insert(key.clone(), info.pty_id.clone());
         }
         state.sessions.insert(
@@ -803,8 +958,10 @@ impl PtySessionManager {
                 #[cfg(not(windows))]
                 killer,
                 _guard: guard,
-                log,
+                log: Arc::clone(&log),
                 detached_at: None,
+                workspace_key: workspace_key.clone(),
+                discard_on_exit: false,
             },
         );
 
@@ -839,7 +996,31 @@ impl PtySessionManager {
                 {
                     state.workspaces.remove(key);
                 }
-                state.sessions.remove(&exit_pty_id)
+                let removed = state.sessions.remove(&exit_pty_id);
+                if let Some(session) = &removed
+                    && !session.discard_on_exit
+                    && let Some(key) = session.workspace_key.clone()
+                {
+                    let mut info = session.info.clone();
+                    info.attached = 0;
+                    info.exited = true;
+                    info.exit_code = exit_code;
+                    if let Some(old) = state
+                        .exited_workspaces
+                        .insert(key.clone(), exit_pty_id.clone())
+                    {
+                        state.exited.remove(&old);
+                    }
+                    state.exited.insert(
+                        exit_pty_id.clone(),
+                        ExitedTerminal {
+                            info,
+                            workspace_key: key,
+                            log: Arc::clone(&session.log),
+                        },
+                    );
+                }
+                removed
             };
             drop(removed);
             // Wait for the reader's EOF. A failsafe timeout is used so that Exit
@@ -872,6 +1053,18 @@ impl PtySessionManager {
 /// Removes the workspace mapping that points at `pty_id`.
 fn remove_workspace_mapping(state: &mut State, pty_id: &str) {
     state.workspaces.retain(|_, id| id != pty_id);
+}
+
+/// Removes a retained exited terminal and its workspace lookup entry.
+fn remove_exited_terminal(state: &mut State, pty_id: &str) {
+    if let Some(exited) = state.exited.remove(pty_id)
+        && state
+            .exited_workspaces
+            .get(&exited.workspace_key)
+            .is_some_and(|id| id == pty_id)
+    {
+        state.exited_workspaces.remove(&exited.workspace_key);
+    }
 }
 
 #[cfg(test)]
@@ -1092,6 +1285,163 @@ mod tests {
         assert!(replay.data.len() <= fxg_protocol::util::PTY_OUTPUT_LOG_CAPACITY);
         drop(receiver);
         manager.kill("pty-replay").expect("kill");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configure_updates_idle_timeout_and_replay_capacity() {
+        use std::time::Duration;
+
+        let manager = PtySessionManager::new();
+        let mut request = PtySpawnRequest::new("pty-config");
+        request.shell_cmd = Some("sh".to_owned());
+        manager.spawn(request).expect("spawn");
+        manager
+            .write("pty-config", b"printf '0123456789abcdef0123456789abcdef'\n")
+            .expect("write");
+        wait_until(
+            || {
+                let (_, replay) = manager
+                    .subscribe_with_replay("pty-config")
+                    .expect("snapshot");
+                !replay.data.is_empty()
+            },
+            "output retained",
+        );
+        manager.configure(Duration::from_millis(150), 16);
+        let (_, replay) = manager
+            .subscribe_with_replay("pty-config")
+            .expect("snapshot after reconfigure");
+        assert!(
+            replay.data.len() <= 16,
+            "capacity was not applied to existing logs"
+        );
+
+        manager.attach("pty-config").expect("attach");
+        manager.detach("pty-config");
+        wait_until(
+            || !manager.contains("pty-config"),
+            "reconfigured idle timeout expiry",
+        );
+        assert!(
+            manager.list_terminals().is_empty(),
+            "expired terminals must not leave exited tombstones"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exited_workspace_terminal_keeps_scrollback_until_new_shell() {
+        let manager = PtySessionManager::new();
+        let workspace = std::env::temp_dir();
+        let mut request = PtySpawnRequest::new("pty-exit-1");
+        request.shell_cmd = Some("sh".to_owned());
+        request.args = vec!["-c".to_owned(), "printf 'bye-tombstone'; exit 3".to_owned()];
+        request.workspace = Some(workspace.clone());
+        request.terminal_id = Some("tab-exit".to_owned());
+        let opened = manager.open(request, false).expect("open");
+        let pty_id = opened.info.pty_id.clone();
+
+        wait_until(
+            || {
+                manager
+                    .list_terminals()
+                    .iter()
+                    .any(|info| info.pty_id == pty_id && info.exited)
+            },
+            "exited tombstone retained",
+        );
+        let exited = manager
+            .list_terminals()
+            .into_iter()
+            .find(|info| info.pty_id == pty_id)
+            .expect("tombstone");
+        assert_eq!(exited.exit_code, Some(3));
+        let (_, replay) = manager
+            .subscribe_with_replay(&pty_id)
+            .expect("tombstone replay");
+        assert!(String::from_utf8_lossy(&replay.data).contains("bye-tombstone"));
+
+        let mut reopen = PtySpawnRequest::new("pty-exit-2");
+        reopen.shell_cmd = Some("sh".to_owned());
+        reopen.workspace = Some(workspace.clone());
+        reopen.terminal_id = Some("tab-exit".to_owned());
+        let reused = manager.open(reopen, false).expect("reopen exited");
+        assert!(reused.attached);
+        assert!(reused.info.exited);
+        assert_eq!(reused.info.pty_id, pty_id);
+        assert_eq!(reused.info.exit_code, Some(3));
+
+        let mut fresh = PtySpawnRequest::new("pty-exit-3");
+        fresh.shell_cmd = Some("sh".to_owned());
+        fresh.workspace = Some(workspace.clone());
+        fresh.terminal_id = Some("tab-exit".to_owned());
+        let replaced = manager.open(fresh, true).expect("new shell");
+        assert!(!replaced.attached);
+        assert!(!replaced.info.exited);
+        assert_ne!(replaced.info.pty_id, pty_id);
+
+        manager.kill(&replaced.info.pty_id).expect("kill new shell");
+        wait_until(
+            || {
+                manager
+                    .list_terminals()
+                    .iter()
+                    .all(|info| info.pty_id != replaced.info.pty_id)
+            },
+            "killed shell removed",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_workspace_path_kills_running_and_exited_terminals() {
+        let manager = PtySessionManager::new();
+        let workspace = std::env::temp_dir().join(format!("fxg-pty-kill-{}", now_ms()));
+        std::fs::create_dir_all(&workspace).expect("mkdir");
+
+        let mut running = PtySpawnRequest::new("pty-path-running");
+        running.shell_cmd = Some("sh".to_owned());
+        running.workspace = Some(workspace.clone());
+        running.terminal_id = Some("tab-run".to_owned());
+        let running = manager.open(running, false).expect("open running");
+
+        let mut exiting = PtySpawnRequest::new("pty-path-exited");
+        exiting.shell_cmd = Some("sh".to_owned());
+        exiting.args = vec!["-c".to_owned(), "exit 0".to_owned()];
+        exiting.workspace = Some(workspace.clone());
+        exiting.terminal_id = Some("tab-exit".to_owned());
+        let exiting_id = manager
+            .open(exiting, false)
+            .expect("open exiting")
+            .info
+            .pty_id;
+        wait_until(
+            || {
+                manager
+                    .list_terminals()
+                    .iter()
+                    .any(|info| info.pty_id == exiting_id && info.exited)
+            },
+            "tombstone created",
+        );
+
+        let killed = manager.kill_workspace_path(&workspace);
+        assert!(killed.contains(&running.info.pty_id));
+        assert!(killed.contains(&exiting_id));
+        wait_until(
+            || {
+                manager
+                    .list_terminals()
+                    .iter()
+                    .all(|info| info.pty_id != running.info.pty_id && info.pty_id != exiting_id)
+            },
+            "all terminals under path removed",
+        );
+        fxg_protocol::discard_with!(
+            std::fs::remove_dir_all(&workspace),
+            "clean up the pty test workspace"
+        );
     }
 
     #[cfg(unix)]

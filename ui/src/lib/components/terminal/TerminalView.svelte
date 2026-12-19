@@ -36,6 +36,8 @@
   let status = $state<Status>("disconnected");
   let statusMessage = $state<string | null>(null);
   let container = $state<HTMLDivElement | null>(null);
+  let attachedClients = $state(1);
+  let readOnly = $state(false);
 
   let adapter: GhosttyWebAdapter | null = null;
   let socket: WebSocket | null = null;
@@ -67,6 +69,7 @@
   }
 
   function sendInput(data: string): void {
+    if (readOnly) return;
     if (!send({ op: "input", data_b64: encodeTextToBase64(data) })) {
       status = "disconnected";
       statusMessage = m.terminal_input_not_sent();
@@ -83,8 +86,20 @@
     }
     switch (message.op) {
       case "opened":
-        status = "connected";
-        statusMessage = null;
+        attachedClients = message.attached_clients ?? 1;
+        readOnly = message.read_only ?? readOnly;
+        if (message.exited === true) {
+          status = "exited";
+          statusMessage = m.terminal_process_exited({
+            code:
+              message.exit_code === null || message.exit_code === undefined
+                ? m.terminal_unknown()
+                : String(message.exit_code),
+          });
+        } else {
+          status = "connected";
+          statusMessage = null;
+        }
         // A hidden terminal has no layout to fit against, so it is sized when
         // its tab becomes active (see the effect below).
         if (active) syncViewport();
@@ -92,8 +107,19 @@
       case "output":
         adapter?.write(decodeBase64ToBytes(message.data_b64));
         break;
+      case "clients":
+        attachedClients = message.attached_clients;
+        break;
+      case "resized":
+        // Last resize wins: follow the other client's dimensions.
+        adapter?.resize(message.cols, message.rows);
+        break;
+      case "read_only":
+        readOnly = message.read_only;
+        break;
       case "exit":
         status = "exited";
+        attachedClients = 0;
         statusMessage = m.terminal_process_exited({
           code:
             message.exit_code === null || message.exit_code === undefined
@@ -108,7 +134,7 @@
     }
   }
 
-  function connect(): void {
+  function connect(newShell = false): void {
     if (socket !== null) return;
     status = "connecting";
     statusMessage = null;
@@ -130,7 +156,8 @@
           terminal_id: terminalId,
           cols: dims.cols,
           rows: dims.rows,
-          new: false,
+          new: newShell,
+          read_only: readOnly,
         })
       ) {
         status = "failed";
@@ -182,6 +209,24 @@
       current.close();
     }
     connect();
+  }
+
+  /** Replaces the shell with a new one (`open { new: true }`). */
+  function newShell(): void {
+    adapter?.clear();
+    statusMessage = null;
+    if (socket !== null) {
+      const current = socket;
+      socket = null;
+      current.close();
+    }
+    connect(true);
+  }
+
+  function toggleReadOnly(): void {
+    const next = !readOnly;
+    readOnly = next;
+    send({ op: "set_read_only", read_only: next });
   }
 
   // Reconnect only when the *workspace* changes. Switching between sessions of
@@ -279,16 +324,32 @@
         {m.terminal_status_error()}
       {/if}
     </Badge>
-    <Button
-      variant="ghost"
-      size="sm"
-      class="ml-auto"
-      onclick={reconnect}
-      disabled={status === "connecting"}
-    >
-      <RefreshCwIcon />
-      {m.terminal_reconnect()}
-    </Button>
+    {#if attachedClients > 1}
+      <Badge variant="outline" title={m.terminal_shared({ count: attachedClients })}>
+        {m.terminal_shared({ count: attachedClients })}
+      </Badge>
+    {/if}
+    {#if readOnly}
+      <Badge variant="outline">{m.terminal_read_only()}</Badge>
+    {/if}
+    <div class="ml-auto flex items-center gap-1">
+      <Button
+        variant={readOnly ? "secondary" : "ghost"}
+        size="sm"
+        aria-pressed={readOnly}
+        onclick={toggleReadOnly}
+        title={m.terminal_read_only_hint()}
+      >
+        {m.terminal_read_only()}
+      </Button>
+      <Button variant="ghost" size="sm" onclick={newShell} disabled={status === "connecting"}>
+        {m.terminal_new_shell()}
+      </Button>
+      <Button variant="ghost" size="sm" onclick={reconnect} disabled={status === "connecting"}>
+        <RefreshCwIcon />
+        {m.terminal_reconnect()}
+      </Button>
+    </div>
   </div>
 
   {#if status === "failed" || status === "exited" || status === "disconnected"}
@@ -313,6 +374,7 @@
         variant="outline"
         size="sm"
         class="shrink-0 font-mono"
+        disabled={readOnly}
         onclick={() => sendInput(key.data)}
       >
         {key.label}

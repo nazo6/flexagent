@@ -87,16 +87,16 @@ UI はハブにしかないため、ハブが停止している間は承認・�
 所有者の DB に型付き構造で保存し、`node.toml` / `hub.toml` にはプロセス起動時に
 必要な値だけを残します。
 
-| 設定                                                            | 所有者 / 保存場所                                                | 変更手段                                          |
-| :-------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------ |
-| 待受アドレス・ログ・`[hub]` `allowed_hosts` / `allowed_origins` | `node.toml` / `hub.toml` / `FXG_*` / CLI                         | ファイル編集 + 再起動（Web UI は読み取り専用）    |
-| ハブ接続先・ペアリングトークン                                  | `node.db` (`node_pairing`) + `<data>/node/node_token` (`0600`)   | Client API / Web UI（ハブは対象ノードへプロキシ） |
-| `node.name` / `project_scan_dirs`                               | `node.db` (`node_settings`)                                      | Client API（ハブは対象ノードへプロキシ）          |
-| エージェント既定値・エイリアス・カスタム定義                    | `node.db` (`agent_settings` / `agent_aliases` / `custom_agents`) | Client API                                        |
-| 明示的な `project_key`                                          | `node.db` (`project_path_links`)                                 | Client API / Web UI                               |
-| VAPID subject（ハブ用）・Provisioner                            | `hub.db`                                                         | ハブ Web UI                                       |
-| 秘密の値                                                        | `<data>/{node,hub}/secrets/<id>` (`0600`)                        | Secret API（書き込み専用）                        |
-| 言語・テーマ・ピン留め                                          | ブラウザ `localStorage`                                          | Web UI                                            |
+| 設定                                                                                           | 所有者 / 保存場所                                                | 変更手段                                          |
+| :--------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------ |
+| 待受アドレス・ログ・`[hub]` `allowed_hosts` / `allowed_origins`                                | `node.toml` / `hub.toml` / `FXG_*` / CLI                         | ファイル編集 + 再起動（Web UI は読み取り専用）    |
+| ハブ接続先・ペアリングトークン                                                                 | `node.db` (`node_pairing`) + `<data>/node/node_token` (`0600`)   | Client API / Web UI（ハブは対象ノードへプロキシ） |
+| `node.name` / `project_scan_dirs` / `terminal_idle_timeout_secs` / `terminal_scrollback_bytes` | `node.db` (`node_settings`)                                      | Client API（ハブは対象ノードへプロキシ）          |
+| エージェント既定値・エイリアス・カスタム定義                                                   | `node.db` (`agent_settings` / `agent_aliases` / `custom_agents`) | Client API                                        |
+| 明示的な `project_key`                                                                         | `node.db` (`project_path_links`)                                 | Client API / Web UI                               |
+| VAPID subject（ハブ用）・Provisioner                                                           | `hub.db`                                                         | ハブ Web UI                                       |
+| 秘密の値                                                                                       | `<data>/{node,hub}/secrets/<id>` (`0600`)                        | Secret API（書き込み専用）                        |
+| 言語・テーマ・ピン留め                                                                         | ブラウザ `localStorage`                                          | Web UI                                            |
 
 ### 2.1 データディレクトリ構成
 

@@ -306,6 +306,11 @@ impl DaemonState {
         // Runtime settings are owned by `node.db`; `node.toml` only bootstraps the process.
         let node_settings = db.ensure_node_settings(&config.node_name).await?;
         config.node_name = node_settings.name.clone();
+        let pty = PtySessionManager::new();
+        pty.configure(
+            std::time::Duration::from_secs(node_settings.resolved_terminal_idle_timeout_secs()),
+            node_settings.resolved_terminal_scrollback_bytes(),
+        );
         let agent_settings = db.ensure_agent_settings().await?;
         let catalog = AgentCatalog::new(paths.clone(), &agent_settings, db.custom_agents().await?);
         let sessions = match driver_factory {
@@ -331,7 +336,7 @@ impl DaemonState {
             inner: Arc::new(Inner {
                 db,
                 bus,
-                pty: PtySessionManager::new(),
+                pty,
                 sessions,
                 paths,
                 config,
@@ -421,12 +426,26 @@ impl DaemonState {
         &self,
         request: &fxg_protocol::settings::UpdateNodeSettingsRequest,
     ) -> Result<NodeSettings, NodeError> {
+        if request.terminal_idle_timeout_secs == Some(0) {
+            return Err(NodeError::InvalidState(
+                "terminal_idle_timeout_secs must be at least 1".to_owned(),
+            ));
+        }
+        if request.terminal_scrollback_bytes == Some(0) {
+            return Err(NodeError::InvalidState(
+                "terminal_scrollback_bytes must be at least 1".to_owned(),
+            ));
+        }
         let settings = self.inner.db.update_node_settings(request).await?;
         *self
             .inner
             .node_settings
             .write()
             .expect("node settings lock poisoned") = settings.clone();
+        self.inner.pty.configure(
+            std::time::Duration::from_secs(settings.resolved_terminal_idle_timeout_secs()),
+            settings.resolved_terminal_scrollback_bytes(),
+        );
         self.bump_state_revision().await?;
         Ok(settings)
     }

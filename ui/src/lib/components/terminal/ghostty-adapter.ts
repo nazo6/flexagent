@@ -51,6 +51,7 @@ export class GhosttyWebAdapter implements ITerminalAdapter {
   #pendingWrites: (string | Uint8Array)[] = [];
   #dataListeners = new Set<(data: string) => void>();
   #resizeListeners = new Set<(dims: TerminalDimensions) => void>();
+  #suppressResize = false;
   #disposers: { dispose(): void }[] = [];
 
   mount(element: HTMLElement): void {
@@ -77,6 +78,7 @@ export class GhosttyWebAdapter implements ITerminalAdapter {
           for (const listener of this.#dataListeners) listener(data);
         }),
         terminal.onResize(({ cols, rows }) => {
+          if (this.#suppressResize) return;
           for (const listener of this.#resizeListeners) listener({ cols, rows });
         }),
         ...this.#attachInput(element),
@@ -121,6 +123,16 @@ export class GhosttyWebAdapter implements ITerminalAdapter {
     }
     this.#fitAddon.fit();
     return { cols: this.#terminal.cols, rows: this.#terminal.rows };
+  }
+
+  resize(cols: number, rows: number): void {
+    if (this.#terminal === null) return;
+    this.#suppressResize = true;
+    try {
+      this.#terminal.resize(cols, rows);
+    } finally {
+      this.#suppressResize = false;
+    }
   }
 
   focus(): void {

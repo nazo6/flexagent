@@ -71,7 +71,8 @@ pub async fn ensure_node_settings(
 pub async fn get_node_settings(pool: &SqlitePool) -> Result<Option<NodeSettings>, DbError> {
     let row = sqlx::query!(
         r#"
-        SELECT name, project_scan_dirs_json, revision, updated_at
+        SELECT name, project_scan_dirs_json, terminal_idle_timeout_secs,
+               terminal_scrollback_bytes, revision, updated_at
           FROM node_settings
          WHERE id = 1
         "#,
@@ -83,6 +84,8 @@ pub async fn get_node_settings(pool: &SqlitePool) -> Result<Option<NodeSettings>
     Ok(Some(NodeSettings {
         name: row.name,
         project_scan_dirs,
+        terminal_idle_timeout_secs: non_negative_u64(row.terminal_idle_timeout_secs.unwrap_or(-1)),
+        terminal_scrollback_bytes: non_negative_u64(row.terminal_scrollback_bytes.unwrap_or(-1)),
         revision: revision_u64(row.revision)?,
         updated_at: row.updated_at,
     }))
@@ -100,12 +103,16 @@ pub async fn update_node_settings(
         UPDATE node_settings
            SET name = ?,
                project_scan_dirs_json = ?,
+               terminal_idle_timeout_secs = ?,
+               terminal_scrollback_bytes = ?,
                revision = revision + 1,
                updated_at = ?
          WHERE id = 1 AND revision = ?
         "#,
         request.name,
         scan_dirs_json,
+        request.terminal_idle_timeout_secs.map(|value| value as i64),
+        request.terminal_scrollback_bytes.map(|value| value as i64),
         now_ms(),
         expected,
     )

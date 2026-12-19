@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE node_settings\n           SET name = ?,\n               project_scan_dirs_json = ?,\n               terminal_idle_timeout_secs = ?,\n               terminal_scrollback_bytes = ?,\n               revision = revision + 1,\n               updated_at = ?\n         WHERE id = 1 AND revision = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "3c1ea7cb4593535861faf7ec42689e5bdea2a2b0f3c9b51af289643c79977656"
+}

@@ -460,21 +460,37 @@ Pin 済み (`pinned_at IS NOT NULL`) を先頭に、`updated_at` 降順 → `ses
 `ghostty-web` などのターミナルを、workspace（`(node_id, path)`）と
 クライアント側の terminal ID の組で識別する PTY に接続します。
 
-- クライアント: `open` / `attach` / `input` / `resize` / `kill`。
-- サーバー: `opened` / `output` / `exit` / `error`。
+- クライアント: `open` / `attach` / `set_read_only` / `input` / `resize` / `kill`。
+- サーバー: `opened` / `output` / `clients` / `resized` / `read_only` / `exit` / `error`。
 - `open` は冪等です。同じ workspace + `terminal_id` に既存のシェルがあれば
   attach し、`opened` の `attached = true` で返します。`terminal_id` が違えば
   同じ workspace でも別のシェルになります（`terminal_id` 省略時は既定の
   ワークスペースターミナル）。パスはノードに登録済みのプロジェクト binding（または
   既存セッションの `local_path`）と**完全一致**する必要があり、サブディレクトリは
-  開けません。
+  開けません。`new: true` は既存のシェル（終了済みの保留も含む）を破棄して
+  新しいシェルを起動します（UI の「New shell」）。
+- `set_read_only` は接続単位の入力抑止を切り替えます。サーバーは `read_only` で
+  確認を返し、読み取り専用の接続からの `input` は破棄します。
 - socket を閉じても PTY は kill されません（detach）。無操作 TTL（既定 30 分）の
-  経過、明示 `kill`、プロセス終了、キルスイッチでのみ終了します。UI がタブを
-  閉じたときは `kill` を送ります。
+  経過、明示 `kill`、プロセス終了、キルスイッチ、worktree 削除でのみ終了します。
+  UI がタブを閉じたときは `kill` を送ります。worktree 削除時はノードがそのパス
+  配下の実行中・終了済みターミナルを破棄し、ハブも該当ルートを閉じます。
 - `output` はシーケンス番号を持ち、attach 直後に保持済み出力（リングバッファ）が
   先に届きます。購読が遅れて取りこぼした分はこの snapshot で補われます。
-- 実行中のターミナル一覧は `GET /api/v1/terminals?node_id=...` で取得します。
-  ノードのメモリ上のレジストリが正で、ノード再起動後に空になるのは正常です。
+  リングバッファ容量と無操作 TTL は `node_settings` の
+  `terminal_scrollback_bytes` / `terminal_idle_timeout_secs` で変更できます。
+- シェルが自発的に終了した terminal は、直近 1 世代だけ終了コードと scrollback を
+  保持します（`status = exited`）。同じ workspace + `terminal_id` への `open` は
+  終了済みの出力を replay して `exit` を返し、`new: true` で新しいシェルに
+  置き換わります。明示 `kill` や TTL 満了で終了した場合は保持しません。
+- 複数クライアントが同じ terminal に attach できます。接続数は `opened` の
+  `attached_clients` と `clients` で通知され、UI は共有中バッジを表示します。
+  `resize` は「最後に送ったクライアント」のサイズを採用し、サーバーは
+  `resized` を全購読者へ配信します（送信元も含む。UI は自身の resize で
+  ループしないよう再通知を抑止します）。
+- 実行中および終了済み（直近 1 世代）のターミナル一覧は
+  `GET /api/v1/terminals?node_id=...` で取得します。ノードのメモリ上の
+  レジストリが正で、ノード再起動後に空になるのは正常です。
 
 ---
 

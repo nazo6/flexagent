@@ -33,6 +33,8 @@
   let nodeForm = $state({
     name: "",
     project_scan_dirs: "",
+    terminal_idle_timeout_secs: "",
+    terminal_scrollback_bytes: "",
     revision: 0,
   });
 
@@ -116,6 +118,14 @@
     nodeForm = {
       name: nodeSnapshot.node.name,
       project_scan_dirs: nodeSnapshot.node.project_scan_dirs.join("\n"),
+      terminal_idle_timeout_secs:
+        nodeSnapshot.node.terminal_idle_timeout_secs != null
+          ? String(nodeSnapshot.node.terminal_idle_timeout_secs)
+          : "",
+      terminal_scrollback_bytes:
+        nodeSnapshot.node.terminal_scrollback_bytes != null
+          ? String(nodeSnapshot.node.terminal_scrollback_bytes)
+          : "",
       revision: nodeSnapshot.node.revision,
     };
   }
@@ -135,12 +145,20 @@
     }
     const node = targetNode;
     const key = currentLoadKey;
+    const parseOptional = (raw: string): number | null => {
+      const trimmed = raw.trim();
+      if (trimmed === "") return null;
+      const value = Number(trimmed);
+      return Number.isSafeInteger(value) && value > 0 ? value : null;
+    };
     const request = {
       name: nodeForm.name.trim(),
       project_scan_dirs: nodeForm.project_scan_dirs
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => line !== ""),
+      terminal_idle_timeout_secs: parseOptional(nodeForm.terminal_idle_timeout_secs),
+      terminal_scrollback_bytes: parseOptional(nodeForm.terminal_scrollback_bytes),
       expected_revision: nodeForm.revision,
     };
     try {
@@ -435,6 +453,34 @@
               id="node-scan"
               class="border-input bg-surface-raised min-h-24 rounded-md border p-2 font-mono text-[13px]"
               bind:value={nodeForm.project_scan_dirs}></textarea>
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="node-terminal-idle">{m.settings_catalog_terminal_idle_timeout()}</Label>
+            <Input
+              id="node-terminal-idle"
+              type="number"
+              min="1"
+              placeholder="1800"
+              bind:value={nodeForm.terminal_idle_timeout_secs}
+            />
+            <p class="text-muted-foreground text-[12px]">
+              {m.settings_catalog_terminal_idle_timeout_hint()}
+            </p>
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="node-terminal-scrollback"
+              >{m.settings_catalog_terminal_scrollback_bytes()}</Label
+            >
+            <Input
+              id="node-terminal-scrollback"
+              type="number"
+              min="1"
+              placeholder="262144"
+              bind:value={nodeForm.terminal_scrollback_bytes}
+            />
+            <p class="text-muted-foreground text-[12px]">
+              {m.settings_catalog_terminal_scrollback_bytes_hint()}
+            </p>
           </div>
         </div>
         <div class="flex items-center gap-2">

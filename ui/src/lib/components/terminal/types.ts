@@ -21,6 +21,8 @@ export interface ITerminalAdapter {
     dispose: () => void;
   };
   fit(): TerminalDimensions;
+  /** Apply a remote resize without emitting a local resize event. */
+  resize(cols: number, rows: number): void;
   focus(): void;
   dispose(): void;
 }

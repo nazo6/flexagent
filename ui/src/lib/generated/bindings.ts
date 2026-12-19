@@ -1352,6 +1352,10 @@ export type NodeSettings = {
 	name: string,
 	/**  Directories scanned by `fxg project scan` when no directory is given */
 	project_scan_dirs: string[],
+	/**  Idle timeout of detached web terminals in seconds (`None` = default) */
+	terminal_idle_timeout_secs?: number | null,
+	/**  Retained output capacity of web terminals in bytes (`None` = default) */
+	terminal_scrollback_bytes?: number | null,
 	/**  Optimistic-lock revision */
 	revision: number,
 	/**  Last update time (Unix epoch ms) */
@@ -1840,11 +1844,17 @@ cols: number;
 /**  Number of rows */
 rows: number;
 /**  Replace a running terminal with a new shell */
-new: boolean } |
+new: boolean;
+/**  Open in read-only mode (input is ignored by the server) */
+read_only?: boolean } |
 /**  Attach to an existing PTY by ID */
 { op: "attach";
 /**  PTY ID */
 pty_id: string } |
+/**  Toggle read-only mode for this connection */
+{ op: "set_read_only";
+/**  Whether input should be ignored */
+read_only: boolean } |
 /**  Send keystrokes */
 { op: "input";
 /**  Input bytes (Base64) */
@@ -1871,7 +1881,29 @@ attached: boolean;
 /**  Number of columns */
 cols: number;
 /**  Number of rows */
+rows: number;
+/**  Number of clients currently attached to this terminal */
+attached_clients: number;
+/**  Whether this connection is in read-only mode */
+read_only: boolean;
+/**  Whether the terminal process has already exited */
+exited?: boolean;
+/**  Exit code when `exited` is true */
+exit_code?: number | null } |
+/**  The number of clients attached to this terminal changed */
+{ op: "clients";
+/**  Number of attached clients */
+attached_clients: number } |
+/**  Another client resized the terminal ("last resize wins") */
+{ op: "resized";
+/**  Number of columns */
+cols: number;
+/**  Number of rows */
 rows: number } |
+/**  Confirmation of this connection's read-only mode */
+{ op: "read_only";
+/**  Whether input is ignored */
+read_only: boolean } |
 /**  PTY output (a sequence of retained output may precede the live stream) */
 { op: "output";
 /**  Output bytes (Base64) */
@@ -2597,7 +2629,14 @@ export type SystemStatus = {
 	counters: DropCounters,
 };
 
-/**  One running terminal (`GET /api/v1/terminals`). */
+/**  Whether a workspace terminal process is running or retained after exit. */
+export type TerminalStatus =
+/**  The shell process is running */
+"running" |
+/**  The shell process exited; the last output and exit code are retained */
+"exited";
+
+/**  One workspace terminal (`GET /api/v1/terminals`). */
 export type TerminalSummary = {
 	/**  PTY ID */
 	pty_id: string,
@@ -2605,8 +2644,14 @@ export type TerminalSummary = {
 	node_id: NodeId,
 	/**  Canonical workspace path */
 	path: string,
+	/**  Client-side terminal tab identity inside the workspace */
+	terminal_id?: string | null,
 	/**  Session that opened the terminal (origin; may be gone) */
 	session_id: SessionId | null,
+	/**  Whether the process is running or retained after exit */
+	status: TerminalStatus,
+	/**  Exit code when `status` is `exited` */
+	exit_code?: number | null,
 	/**  OS process ID of the shell */
 	pid: number | null,
 	/**  Current columns */
@@ -3099,6 +3144,10 @@ export type UpdateNodeSettingsRequest = {
 	name: string,
 	/**  Default project scan directories */
 	project_scan_dirs: string[],
+	/**  Idle timeout of detached web terminals in seconds (`None` = default) */
+	terminal_idle_timeout_secs?: number | null,
+	/**  Retained output capacity of web terminals in bytes (`None` = default) */
+	terminal_scrollback_bytes?: number | null,
 	/**  Revision the client observed (`REVISION_MISMATCH` on conflict) */
 	expected_revision: number,
 };

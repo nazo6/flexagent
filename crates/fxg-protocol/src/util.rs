@@ -79,6 +79,15 @@ impl PtyOutputLog {
     pub fn capacity(&self) -> usize {
         self.capacity
     }
+
+    /// Changes the retained byte capacity, trimming the oldest bytes when needed.
+    pub fn set_capacity(&mut self, capacity: usize) {
+        self.capacity = capacity.max(1);
+        let excess = self.data.len().saturating_sub(self.capacity);
+        if excess > 0 {
+            self.data.drain(..excess);
+        }
+    }
 }
 
 /// Returns the current time as Unix epoch milliseconds.

@@ -17,6 +17,8 @@ fn node_settings_request(revision: u64, name: &str) -> UpdateNodeSettingsRequest
     UpdateNodeSettingsRequest {
         name: name.to_owned(),
         project_scan_dirs: vec!["/src".to_owned()],
+        terminal_idle_timeout_secs: None,
+        terminal_scrollback_bytes: None,
         expected_revision: revision,
     }
 }

@@ -942,13 +942,17 @@ async fn handle_remote_pty_spawn(
             return;
         }
     };
-    state.track_hub_pty_attach(&outcome.pty_id);
+    if !outcome.exited {
+        state.track_hub_pty_attach(&outcome.pty_id);
+    }
 
     let (events, replay) = match state.pty().subscribe_with_replay(&outcome.pty_id) {
         Ok(subscription) => subscription,
         Err(err) => {
-            state.pty().detach(&outcome.pty_id);
-            state.track_hub_pty_detach(&outcome.pty_id);
+            if !outcome.exited {
+                state.pty().detach(&outcome.pty_id);
+                state.track_hub_pty_detach(&outcome.pty_id);
+            }
             fxg_protocol::discard_with!(
                 out.send(NodeToHubMsg::PtyOpenFailed {
                     request_id,
@@ -973,12 +977,25 @@ async fn handle_remote_pty_spawn(
             cols: outcome.cols,
             rows: outcome.rows,
             attached: outcome.attached,
+            exited: outcome.exited,
+            exit_code: outcome.exit_code,
             snapshot_b64: BASE64.encode(&replay.data),
+            scrollback_bytes: u64::try_from(
+                state.node_settings().resolved_terminal_scrollback_bytes(),
+            )
+            .unwrap_or(u64::MAX),
         })
         .await
         .is_err()
     {
-        state.pty().detach(&outcome.pty_id);
+        if !outcome.exited {
+            state.pty().detach(&outcome.pty_id);
+            state.track_hub_pty_detach(&outcome.pty_id);
+        }
+        return;
+    }
+
+    if outcome.exited {
         return;
     }
 
