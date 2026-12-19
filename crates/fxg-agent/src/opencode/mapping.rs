@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_types,
-    reason = "OpenCode v2 event/capability payloads are parsed at this external boundary"
-)]
-
 use base64::Engine;
 use fxg_protocol::common::AttachmentMeta;
 

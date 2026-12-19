@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_types,
-    reason = "OpenCode v2 SSE/service.json payloads are parsed at this external boundary"
-)]
-
 use super::*;
 use eventsource_stream::Eventsource;
 

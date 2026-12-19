@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_types,
-    reason = "OpenCode v2 HTTP payloads are parsed at this external boundary"
-)]
-
 use super::*;
 use fxg_protocol::common::{
     AgentUsageLimits, UsageGroup, UsageSource, UsageWindow, UsageWindowKind,

@@ -8,6 +8,10 @@
   `ui/.oxlintrc.json`, `ui/src/lib/generated/bindings.ts`（生成物）,
   `docs/troubleshooting.md`（新規）
 
+> **追記 (2026-12-04)**: `clippy.toml` と `disallowed_methods` は削除した。
+> `let_underscore_must_use` / `map_err_ignore` は `Cargo.toml` の
+> `[workspace.lints.clippy]` で引き続き有効化している。
+
 ---
 
 ## 1. 背景と目的

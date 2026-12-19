@@ -1,10 +1,5 @@
 //! End-to-end tests for `fxg up` and `fxg node pair --local`.
 
-#![allow(
-    clippy::disallowed_types,
-    reason = "test assertions inspect JSON responses directly"
-)]
-
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};

@@ -1,10 +1,5 @@
 //! Control API tests: only the lifecycle routes exist, and they require auth.
 
-#![allow(
-    clippy::disallowed_types,
-    reason = "tests inspect raw JSON responses; see docs/06-type-safety.md"
-)]
-
 use std::net::SocketAddr;
 
 use axum::body::Body;

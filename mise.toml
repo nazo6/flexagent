@@ -1,37 +1,30 @@
-# Toolchain is pinned here; MSRV is Cargo.toml's `rust-version`.
-
 [tools]
 rust = "stable"
 node = "24.21.0"
 pnpm = "12.8.1"
-# sqlx-cli only needs sqlite + rustls for `.sqlx` generation.
 "cargo:sqlx-cli" = { version = "0.9.0", default-features = "false", features = "sqlite,rustls" }
-# Process orchestrator and hot restart for `mise run dev`.
 mprocs = "0.10.3"
-watchexec = "2.8.0"
 tombi = "1.5.8"
+watchexec = "latest"
 
 [env]
-# Portable home used by `dev*` tasks. Development runs keep an isolated
-# database, tokens, secrets, worktrees and ports, while leaving the installed
-# `fxg` binary targeting the production OS directories and 7860 / 8080.
-# See `docs/development.md` §5.
 FXG_DEV_HOME = "{{env.HOME | default(value=env.USERPROFILE)}}/.local/share/flexagent-dev"
 
 [shell_alias]
-# The debug binary with the isolated dev home. `fxg` itself is left untouched
-# so the installed production binary works from this repository as usual.
 fxg-dev = "mise run -q dev:cli --"
 
-[tasks.dev]
-description = "Start the isolated dev backend (hub + node via fxg up) and Vite UI dev server"
-env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_NODE_LISTEN_ADDR = "127.0.0.1:7861", FXG_HUB_LISTEN_ADDR = "127.0.0.1:8081", FXG_DEV_PROXY = "http://127.0.0.1:8081" }
-run = "dekit mprocs"
+# Dev
 
 [tasks."dev:cli"]
 description = "Run the debug `fxg` against the isolated dev home (e.g. `fxg-dev doctor`)"
 env = { FXG_HOME = "{{env.FXG_DEV_HOME}}", FXG_NODE_LISTEN_ADDR = "127.0.0.1:7861", FXG_HUB_LISTEN_ADDR = "127.0.0.1:8081" }
 run = "cargo run -p fxg-cli --"
+
+[tasks.dev]
+description = "Start the isolated dev backend (hub + node via fxg up) and Vite UI dev server"
+run = "dekit mprocs"
+
+# Formatting
 
 [tasks.fmt]
 description = "Format all languages (Rust / TOML / Markdown / JSON / YAML / UI)"
@@ -48,6 +41,8 @@ run = [
   "tombi format --check",
   "node ui/node_modules/oxfmt/bin/oxfmt -c .oxfmtrc.json --check .",
 ]
+
+# Check / Lint
 
 [tasks."check:rust"]
 description = "Run Rust clippy, TOML lint, and workspace tests"
@@ -71,6 +66,8 @@ description = "Pre-commit full check (fmt:check + check:rust + check:ui)"
 # Sequential: parallel runs would contend on cargo's build directory lock.
 run = [{ task = "fmt:check" }, { task = "check:rust" }, { task = "check:ui" }]
 
+# Codegen
+
 [tasks.types]
 description = "Generate TypeScript types from fxg-protocol (ui/src/lib/generated/bindings.ts)"
 run = "cargo test -p fxg-protocol export_bindings"
@@ -87,16 +84,14 @@ sqlx migrate run --source crates/fxg-db/migrations
 cargo sqlx prepare --workspace -- --all-targets
 """
 
+# Build
+
 [tasks.build]
 description = "Build the UI and compile the `fxg` binary in release mode"
 run = ["pnpm --dir ui run build", "cargo build --release -p fxg-cli"]
 
 [tasks."install:prod"]
 description = "Build the UI, then compile and install the production `fxg` (cargo install --locked)"
-# `ui/build` is embedded by `rust-embed`, so it must exist before the release
-# build; otherwise the binary ships the "UI not built" placeholder.
-# `cargo install` copies the binary to ~/.cargo/bin, so later dev rebuilds never
-# touch the installed production binary (see `docs/development.md` §5.6).
 run = [
   "pnpm --dir ui run build",
   "cargo install --path crates/fxg-cli --locked --force",
