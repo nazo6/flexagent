@@ -13,8 +13,8 @@
 | `mise run dev`                 | `dekit mprocs` で隔離された dev バックエンド (`fxg up`: hub `:8081` + node `:7861`、Rust 変更で自動リビルド) と Vite dev server (`:5173` → `:8081`) を並列起動 |
 | `mise run dev:cli` (`fxg-dev`) | デバッグバイナリを隔離された dev home に対して実行（例: `fxg-dev doctor`、§5.3）                                                                               |
 | `mise run fmt` / `fmt:check`   | Rust (`rustfmt`), TOML (`tombi`), Markdown/JSON/YAML/TS/Svelte (`oxfmt`) の一括整形・検査                                                                      |
-| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` のエラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                                       |
-| `mise run check:ui`            | UI の `ESLint`, `svelte-check`, `Vitest`, 本番ビルドを一括実行                                                                                                 |
+| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` の型安全・エラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                               |
+| `mise run check:ui`            | UI の `ESLint`, `svelte-check`, `Vitest`（アーキテクチャガード含む）, 本番ビルドを一括実行                                                                     |
 | `mise run check`               | コミット前の全検証（`fmt:check` + `check:rust` + `check:ui`）                                                                                                  |
 | `mise run types`               | `fxg-protocol` から `specta` で `ui/src/lib/generated/bindings.ts` を再生成                                                                                    |
 | `mise run sqlx:prepare`        | `crates/fxg-db/migrations/` を適用し `.sqlx` オフラインキャッシュを更新                                                                                        |
@@ -54,7 +54,7 @@ CI は領域ごとに 3 つのワークフローへ分割している。目的�
 
 - `.github/workflows/ci-fmt.yml`: 整形チェック (rustfmt / tombi / oxfmt)。`docs/` の Markdown も整形対象なので常時実行する。
 - `.github/workflows/ci-rust.yml`: `crates/**`、TOML マニフェスト、`.sqlx/**`、生成 TS 型などの変更時に clippy / 3 OS テスト / specta 型同期を実行する。
-- `.github/workflows/ci-ui.yml`: `ui/**` の変更時に ESLint / svelte-check / Vitest / ビルドを実行する。
+- `.github/workflows/ci-ui.yml`: `ui/**` の変更時に ESLint / svelte-check / Vitest / ビルドを実行する。Vitest には `ui/src/lib/architecture.test.ts`（直接の viewport API 参照・生のカラー値・静的 UI 文言の検出）が含まれ、ESLint は `svelte/no-at-html-tags` を許可された 4 ファイル以外で禁止し、`window.innerWidth` / `window.matchMedia` の直接参照を共有ヘルパー外でエラーにする。
 
 不変条件:
 

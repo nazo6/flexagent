@@ -69,7 +69,7 @@ export function formatRelativeTimeCompact(
 ): string {
   if (ms == null) return "-";
   const diffSec = Math.floor((now - ms) / 1000);
-  if (diffSec < 10) return "now";
+  if (diffSec < 10) return m.lib_relative_now_short();
   if (diffSec < 60) return `${diffSec}s`;
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return `${diffMin}m`;

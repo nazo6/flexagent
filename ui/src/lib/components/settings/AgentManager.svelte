@@ -665,7 +665,7 @@
         <Input
           id="custom-description"
           bind:value={customForm.description}
-          placeholder="Short description shown in the agent list"
+          placeholder={m.settings_agent_description_placeholder()}
           class="text-[13px]"
         />
       </div>

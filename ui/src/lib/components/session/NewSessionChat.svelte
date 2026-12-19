@@ -19,6 +19,7 @@
   import PickerItem from "#lib/components/composer/PickerItem.svelte";
   import PickerPill from "#lib/components/composer/PickerPill.svelte";
   import { createComposerAttachments } from "#lib/composer-attachments.svelte.ts";
+  import { createComposerDraftBinding } from "#lib/composer-draft-binding.svelte.ts";
   import { agentHint, agentsAvailableOn } from "#lib/agents.ts";
   import type {
     AgentCapabilitiesPreview,
@@ -161,10 +162,6 @@
   let branch = $state("");
   let baseBranch = $state("");
   const draftScope = NEW_SESSION_SCOPE;
-  const activeDraft = $derived(composerDrafts.activeDraft(draftScope));
-  let promptText = $state("");
-  let editingDraftId = $state<string | null>(null);
-  let loadedRevision = $state(0);
   let busy = $state(false);
   let browserOpen = $state(false);
   let fileBrowserOpen = $state(false);
@@ -172,62 +169,25 @@
 
   const composer = createComposerAttachments({
     onchange: (next) => {
-      if (editingDraftId !== null) composerDrafts.setAttachments(draftScope, editingDraftId, next);
+      const draftId = draftBinding.draftId;
+      if (draftId !== null) composerDrafts.setAttachments(draftScope, draftId, next);
     },
+  });
+  const draftBinding = createComposerDraftBinding({
+    scope: () => draftScope,
+    sessionId: () => null,
+    api: () => sync.connection.client,
+    onAttachmentsRestored: (next) => composer.replace(next, false),
+    onError: (error) => problems.report("load drafts", error),
   });
   const attachments = $derived(composer.attachments);
 
-  /** Replace the prompt and mirror it into the active draft. */
-  function setPrompt(value: string): void {
-    promptText = value;
-    composerDrafts.setText(draftScope, editingDraftId, value);
-  }
-
-  $effect(() => {
-    void composerDrafts
-      .ensure(draftScope, null, sync.connection.client)
-      .catch((error) => problems.report("load drafts", error));
-  });
-
-  // Load the selected draft into the textarea (switching drafts replaces it).
-  // A revision bump for the same draft is a remote update; the store does not
-  // apply it while local edits are pending.
-  $effect(() => {
-    const draft = activeDraft;
-    if (draft === null) {
-      // The active draft was deleted elsewhere: keep the text, but let the
-      // next edit create a fresh draft instead of writing into a ghost.
-      if (editingDraftId !== null) {
-        editingDraftId = null;
-        loadedRevision = 0;
-      }
-      return;
-    }
-    if (draft.draft_id !== editingDraftId) {
-      editingDraftId = draft.draft_id;
-      loadedRevision = draft.revision;
-      promptText = draft.body;
-      // Restoring a draft is not a user edit; do not mirror it back.
-      composer.replace(draft.attachments ?? [], false);
-      return;
-    }
-    if (draft.revision !== loadedRevision) {
-      loadedRevision = draft.revision;
-      promptText = draft.body;
-    }
-  });
-
   function flushDraft(): void {
-    composerDrafts.setText(draftScope, editingDraftId, promptText);
-    if (editingDraftId !== null) void composerDrafts.flush(draftScope, editingDraftId);
+    draftBinding.flush();
   }
 
-  /** Leaves the current draft and starts a blank editor. */
   function startNewDraft(): void {
-    composerDrafts.clearActive(draftScope);
-    editingDraftId = null;
-    loadedRevision = 0;
-    promptText = "";
+    draftBinding.startNew();
     composer.clear(false);
   }
 
@@ -745,7 +705,7 @@
   const startTitle = $derived(
     blockingHint !== ""
       ? blockingHint
-      : promptText.trim() === ""
+      : draftBinding.text.trim() === ""
         ? m.new_session_start_empty_title()
         : m.new_session_start_title(),
   );
@@ -807,8 +767,9 @@
     if (!canSubmit || !selectedProject) return;
     busy = true;
     // Capture before the request: the draft may be created by this send's text.
-    const draftId = editingDraftId ?? composerDrafts.activeDraft(draftScope)?.draft_id ?? null;
-    const promptToSend = (initialPrompt ?? promptText).trim();
+    const draftId =
+      draftBinding.draftId ?? composerDrafts.activeDraft(draftScope)?.draft_id ?? null;
+    const promptToSend = (initialPrompt ?? draftBinding.text).trim();
     const useProvisioner = isProvisionerMode && selectedProvisioner !== null;
     const extraArgs = extraArgsText.trim() ? extraArgsText.trim().split(/\s+/) : null;
     // Remember on the local device for the next new session
@@ -863,7 +824,7 @@
         replace: true,
       });
       if (!navigated) return;
-      promptText = "";
+      draftBinding.text = "";
       // The draft is discarded below, so there is nothing to mirror.
       composer.clear(false);
       // A first draft may have finished saving while the session was being created.
@@ -1439,8 +1400,8 @@
       {/snippet}
 
       <ComposerTextarea
-        bind:value={promptText}
-        onvaluechange={setPrompt}
+        bind:value={draftBinding.text}
+        onvaluechange={(value) => draftBinding.setText(value)}
         onkeydown={onKeydown}
         onpaste={composer.onPaste}
         ondrop={composer.onDrop}

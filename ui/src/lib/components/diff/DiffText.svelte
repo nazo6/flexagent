@@ -13,7 +13,7 @@
     if (line.startsWith("+++") || line.startsWith("---")) {
       return "text-muted-foreground";
     }
-    if (line.startsWith("@@")) return "text-sky-500";
+    if (line.startsWith("@@")) return "text-muted-foreground";
     if (line.startsWith("+")) return "bg-ok-soft/50 text-ok";
     if (line.startsWith("-")) return "bg-danger-soft/50 text-danger";
     return "";

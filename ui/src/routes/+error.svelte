@@ -37,7 +37,7 @@
         {m.error_page_details()}
       </summary>
       <div class="text-muted-foreground mt-1 flex flex-col gap-1 text-[11px]">
-        <p class="font-mono">status {page.status}</p>
+        <p class="font-mono">{m.error_page_status({ status: page.status })}</p>
         {#if page.error?.message}
           <p class="font-mono break-words">{page.error.message}</p>
         {/if}

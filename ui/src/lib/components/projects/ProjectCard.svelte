@@ -119,10 +119,10 @@
   </span>
   <span class="truncate text-[11px] font-medium">{workspaceLabel(row)}</span>
   {#if row.isMain}
-    <Badge variant="secondary" class="hidden sm:inline-flex">main</Badge>
+    <Badge variant="secondary" class="hidden sm:inline-flex">{m.projects_badge_main()}</Badge>
   {/if}
   {#if row.isWorktree}
-    <Badge variant="outline" class="hidden sm:inline-flex">worktree</Badge>
+    <Badge variant="outline" class="hidden sm:inline-flex">{m.projects_badge_worktree()}</Badge>
   {/if}
   {#if !row.bound}
     <Badge class="border-warn/35 bg-warn-soft text-warn gap-1">
@@ -250,7 +250,8 @@
             ></span>
             <span class="text-[11px] font-semibold">{group.name}</span>
             {#if group.isEphemeral}
-              <span class="text-muted-foreground text-[9px] uppercase">VM</span>
+              <span class="text-muted-foreground text-[9px] uppercase">{m.projects_badge_vm()}</span
+              >
             {/if}
             <span class="text-muted-foreground text-[10px] tabular-nums">
               {m.projects_workspaces_count({ count: group.workspaces.length })}

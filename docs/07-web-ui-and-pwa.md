@@ -22,6 +22,16 @@ PC ブラウザと Android スマートフォン（ホーム画面追加 PWA）�
   - prop をローカル state に写す、既定値を選ぶ、URL パラメータを反映するといった「値から値を作る」処理は `$derived` と明示的な上書き状態で表す。effect で「適用済みフラグ」を立てる初期化も行わない。
   - effect が読んだ state を同じ effect で書かない。避けられない場合は `untrack` で読み取り依存を切る。ストアのアクション（`setActiveSession` など）は内部で `untrack` し、呼び出し元の effect に意図しない依存を作らない。
   - ESLint の `svelte/prefer-writable-derived` が「`$state` + 単一代入の `$effect`」を検出する。prop のリセットやストアへのミラーのようにルールで表せない形は、上の原則とレビューで防ぐ（lint は [`docs/development.md`](development.md) を参照）。
+- **非同期リクエストの latest-wins**:
+  - 再トリガーされ得る読み込み（検索、対象ノード・Agent・section の切替、diff スコープ、一覧更新）は `LatestRequest` で世代を持ち、古い応答を捨てる。表示用の `loading` boolean を新要求のガードに使わない。
+  - 保存中に追加編集が来た下書きは、送信時のスナップショットと応答時のローカル状態を比較して新しい本文・タイトル・添付を保持し、draft ごとに保存を直列化する（`composer-drafts.ts`）。
+- **テーマ追従のコードハイライト**:
+  - Shiki / Monaco の light / dark は OS の `prefers-color-scheme` ではなくアプリの解決済みテーマ（`theme.isDark`）から選び、テーマ切替時に再描画する。
+- **UI 文言・色・ブレークポイントの単一ソース**:
+  - 静的文言は `messages/en.json` + `m.*`（paraglide）のみを使う。ソースに UI 文言を直書きしない。
+  - 色は `app.css` のセマンティックトークン経由で指定する。ターミナル固定パレット・ブランド SVG・CSS mask の `#000` など限定された例外のみ許可する。
+  - ビューポート幅・ポインタの分岐は `ui-traits.svelte.ts` / `media.svelte.ts` / `pointer.ts` / `viewport.ts` に閉じ込め、コンポーネント内で `window.innerWidth` / `window.matchMedia` を直接読まない。
+  - `ui/src/lib/architecture.test.ts` と ESLint が上記の再混入を検出する。
 
 ---
 
@@ -47,7 +57,7 @@ PC ブラウザと PWA を単一 SPA で提供するため、レイアウトの�
 - **構造（何をどこにマウントするか）**: `AppShell` が `uiTraits.overlayNav` で chrome だけを切り替え、ページ本文は単一の `<main>` に残す（再マウントさせない）。ワークベンチも `WorkbenchTabContent`（中身）と `DesktopWorkbench` / `MobileWorkbench`（外枠）に分け、`mobile` boolean を渡さない。PTY のようにマウント自体が副作用を持つものだけが JS 分岐の対象。
 - **操作モデル（ドロワー / シート / ジェスチャー）**: 能力名の trait（`overlayNav` / `overlayPanels` / `sheetPickers`）で選び、プリミティブ（`AppShell`、`ResponsivePicker`、`Workbench*`）の内側に閉じ込める。`FilesPanel` / `ChangesPanel` はサイドバー幅でも全画面シート幅でも同じツリー・一覧を使う。ドロワーのドラッグ判定は `edge-drawer.ts` の純関数と `edge-drawer.svelte.ts` の controller に分離する。
 - **状態（開閉・折りたたみ）**: 描画に使う値は trait との論理積で派生させる。モードが変わったときのフラグ正規化は `AppShell` の 1 箇所だけ。
-- **ブレークポイントの正**: `ui/src/lib/ui-traits.svelte.ts`。`64rem` は Tailwind の `lg` と一致させ、JS 側は `(width < 64rem)` の完全な補集合を使う。画面やヘッダーで `window.innerWidth` / `matchMedia` を直接読まない。
+- **ブレークポイントの正**: `ui/src/lib/ui-traits.svelte.ts`。`64rem` は Tailwind の `lg` と一致させ、JS 側は `(width < 64rem)` の完全な補集合を使う。画面やヘッダーで `window.innerWidth` / `matchMedia` を直接読まない（Diff エディタの切替も `uiTraits.richDiff` を使う）。
 
 ---
 

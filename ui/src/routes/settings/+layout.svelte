@@ -29,8 +29,8 @@
   } from "#lib/settings-routes.ts";
   import {
     searchSettings,
-    SETTINGS_SCOPE_LABELS,
-    SETTINGS_TAB_LABELS,
+    settingsScopeLabel,
+    settingsTabLabel,
     type SettingsSearchEntry,
   } from "#lib/settings-search.ts";
   import { sync } from "#lib/stores/app.svelte.ts";
@@ -197,8 +197,8 @@
   }
 
   function searchResultTarget(entry: SettingsSearchEntry): string {
-    const scope = SETTINGS_SCOPE_LABELS[resolveSettingsScope(entry.scope)];
-    return `${scope} · ${SETTINGS_TAB_LABELS[entry.tab]}`;
+    const scope = settingsScopeLabel(resolveSettingsScope(entry.scope));
+    return `${scope} · ${settingsTabLabel(entry.tab)}`;
   }
 
   const fallbackNodeTab: NodeSettingsTab = $derived(

@@ -16,6 +16,7 @@
  */
 
 import { version } from "$app/env";
+import { m } from "#lib/paraglide/messages.js";
 import { assets, immutable } from "$app/manifest";
 import { urlBase64ToUint8Array } from "#lib/push-keys.ts";
 import { sessionWorkspaceRoute } from "#lib/workbench/route.ts";
@@ -126,8 +127,8 @@ self.addEventListener("push", (event) => {
   }
 
   const actions: NotificationAction[] = [];
-  if (payload.allow_option_id) actions.push({ action: "approve", title: "Approve" });
-  if (payload.reject_option_id) actions.push({ action: "reject", title: "Reject" });
+  if (payload.allow_option_id) actions.push({ action: "approve", title: m.push_action_approve() });
+  if (payload.reject_option_id) actions.push({ action: "reject", title: m.push_action_reject() });
 
   event.waitUntil(
     self.registration.showNotification(payload.title, {
@@ -183,7 +184,7 @@ async function respondToPermission(payload: PushPayload, optionId: string): Prom
     });
     if (response.ok || response.status === 409) {
       // 409 = ALREADY_RESOLVED (idempotent: another client resolved it) is a success
-      await self.registration.showNotification("Approval sent", {
+      await self.registration.showNotification(m.push_approval_sent_title(), {
         body: payload.body,
         tag: payload.tag,
         icon: "/icon-192.png",
@@ -191,21 +192,21 @@ async function respondToPermission(payload: PushPayload, optionId: string): Prom
       });
       return;
     }
-    await showFailure(payload, `Response failed (HTTP ${response.status})`);
+    await showFailure(payload, m.push_response_failed({ status: response.status }));
   } catch {
-    await showFailure(payload, "Could not reach the network. Open the app and try again.");
+    await showFailure(payload, m.push_network_unreachable());
   }
 }
 
 async function showFailure(payload: PushPayload, message: string): Promise<void> {
-  await self.registration.showNotification("Failed to send approval", {
+  await self.registration.showNotification(m.push_approval_failed_title(), {
     body: message,
     tag: payload.tag,
     icon: "/icon-192.png",
     data: payload,
     actions: [
-      ...(payload.allow_option_id ? [{ action: "approve", title: "Approve" }] : []),
-      ...(payload.reject_option_id ? [{ action: "reject", title: "Reject" }] : []),
+      ...(payload.allow_option_id ? [{ action: "approve", title: m.push_action_approve() }] : []),
+      ...(payload.reject_option_id ? [{ action: "reject", title: m.push_action_reject() }] : []),
     ],
   });
 }

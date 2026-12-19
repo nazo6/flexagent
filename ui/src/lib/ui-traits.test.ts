@@ -52,6 +52,7 @@ describe("uiTraits", () => {
     expect(traits.overlayPanels).toBe(true);
     expect(traits.sheetPickers).toBe(true);
     expect(traits.roomyHeader).toBe(false);
+    expect(traits.richDiff).toBe(false);
   });
 
   it("keeps popovers on a narrow desktop window", async () => {
@@ -73,5 +74,6 @@ describe("uiTraits", () => {
     expect(traits.overlayPanels).toBe(false);
     expect(traits.sheetPickers).toBe(false);
     expect(traits.roomyHeader).toBe(true);
+    expect(traits.richDiff).toBe(true);
   });
 });

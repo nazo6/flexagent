@@ -1,26 +1,15 @@
 <script lang="ts">
   import type { FileDiff } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
+  import { uiTraits } from "#lib/ui-traits.svelte.ts";
   import MonacoDiff from "./MonacoDiff.svelte";
   import ShikiDiff from "./ShikiDiff.svelte";
 
   let { file }: { file: FileDiff | null } = $props();
 
-  /** Desktop (>= 768px) uses the Monaco diff editor; mobile uses a shiki unified diff. */
-  let viewportWidth = $state(typeof window === "undefined" ? 0 : window.innerWidth);
-
-  function updateViewportWidth() {
-    viewportWidth = window.innerWidth;
-  }
-
-  $effect(() => {
-    if (typeof window === "undefined") return;
-    window.addEventListener("resize", updateViewportWidth);
-    return () => window.removeEventListener("resize", updateViewportWidth);
-  });
-
+  /** Desktop viewports use the Monaco diff editor; mobile uses a shiki unified diff. */
   const canUseMonaco = $derived(
-    viewportWidth >= 768 && file !== null && file.old_text !== null && file.new_text !== null,
+    uiTraits.richDiff && file !== null && file.old_text !== null && file.new_text !== null,
   );
 </script>
 

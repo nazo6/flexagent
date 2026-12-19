@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FileDiff, WorkspaceDiffResponse } from "#lib/generated/bindings.ts";
+import { m } from "#lib/paraglide/messages.js";
 import { sync } from "#lib/stores/app.svelte.ts";
 import DiffPane from "./DiffPane.svelte";
 
@@ -57,8 +58,8 @@ describe("DiffPane", () => {
     });
     try {
       flushSync();
-      const base = scopeButton(target, "vs Base");
-      const head = scopeButton(target, "vs HEAD");
+      const base = scopeButton(target, m.diff_scope_worktree_base());
+      const head = scopeButton(target, m.diff_scope_worktree_head());
       if (base === null || head === null) throw new Error("scope buttons missing");
 
       base.click();
