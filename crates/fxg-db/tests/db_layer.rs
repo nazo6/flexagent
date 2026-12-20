@@ -1096,9 +1096,9 @@ async fn fts_search_matches_text_and_excludes_binary_events() {
     // Queries shorter than 3 characters use the LIKE fallback
     let hits = fixture
         .db
-        .search("認証", 10, None)
+        .search("認証", 10, None) // allow-japanese: CJK short-query test
         .await
-        .expect("short query"); // allow-japanese: CJK short-query test
+        .expect("short query");
     assert_eq!(hits.len(), 1);
     assert!(hits[0].snippet.contains("認証")); // allow-japanese: CJK short-query test
 

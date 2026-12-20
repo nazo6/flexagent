@@ -776,6 +776,7 @@ new file mode 100644\n\
 
     #[test]
     fn parse_unified_diff_strips_path_tabs_and_keeps_non_ascii() {
+        // allow-japanese: multi-byte git diff path test
         let diff = "diff --git a/日本語 ファイル.txt b/日本語 ファイル.txt\n\
 index 1234567..89abcde 100644\n\
 --- a/日本語 ファイル.txt\t\n\
@@ -785,7 +786,7 @@ index 1234567..89abcde 100644\n\
 +two\n";
         let files = parse_unified_diff(diff);
         assert_eq!(files.len(), 1);
-        assert_eq!(files[0].path, "日本語 ファイル.txt");
+        assert_eq!(files[0].path, "日本語 ファイル.txt"); // allow-japanese: multi-byte git diff path test
         assert_eq!(files[0].additions, 1);
         assert_eq!(files[0].deletions, 0);
     }
@@ -801,7 +802,7 @@ index 1234567..89abcde 100644\n\
 +two\n";
         let files = parse_unified_diff(diff);
         assert_eq!(files.len(), 1);
-        assert_eq!(files[0].path, "日.txt");
+        assert_eq!(files[0].path, "日.txt"); // allow-japanese: octal-escaped multi-byte git path test
         assert_eq!(files[0].additions, 1);
     }
 
@@ -830,7 +831,7 @@ Binary files a/with space.bin and b/with space.bin differ\n";
         let quoted = "diff --git \"a/\\346\\227\\245.bin\" \"b/\\346\\227\\245.bin\"\n\
 Binary files \"a/\\346\\227\\245.bin\" and \"b/\\346\\227\\245.bin\" differ\n";
         let files = parse_unified_diff(quoted);
-        assert_eq!(files[0].path, "日.bin");
+        assert_eq!(files[0].path, "日.bin"); // allow-japanese: octal-escaped multi-byte binary git path test
     }
 
     #[tokio::test]
@@ -866,7 +867,7 @@ Binary files \"a/\\346\\227\\245.bin\" and \"b/\\346\\227\\245.bin\" differ\n";
     async fn workspace_diff_reports_paths_with_spaces_and_non_ascii() {
         let dir = tempfile::tempdir().expect("tempdir");
         init_test_repo(dir.path()).await;
-        let names = ["with space.txt", "日本語 ファイル.txt"];
+        let names = ["with space.txt", "日本語 ファイル.txt"]; // allow-japanese: multi-byte workspace diff path test
         for name in names {
             std::fs::write(dir.path().join(name), "one\n").expect("write");
         }

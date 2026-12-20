@@ -1549,7 +1549,7 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0";
         assert_eq!(capped.len(), MAX_GREP_LINE_BYTES + '…'.len_utf8());
 
         // Multi-byte text must not be split in the middle of a character.
-        let unicode = "あ".repeat(MAX_GREP_LINE_BYTES);
+        let unicode = "あ".repeat(MAX_GREP_LINE_BYTES); // allow-japanese: multi-byte grep boundary test
         let capped = cap_line(unicode.as_bytes());
         assert!(capped.ends_with('…'));
         assert!(capped.len() <= MAX_GREP_LINE_BYTES + '…'.len_utf8());

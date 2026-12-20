@@ -84,9 +84,9 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
-    const PATH: &str = "/tmp/日本語 ファイル.txt";
+    const PATH: &str = "/tmp/日本語 ファイル.txt"; // allow-japanese: multi-byte file URI roundtrip test
     #[cfg(windows)]
-    const PATH: &str = r"C:\tmp\日本語 ファイル.txt";
+    const PATH: &str = r"C:\tmp\日本語 ファイル.txt"; // allow-japanese: multi-byte file URI roundtrip test
 
     #[test]
     fn round_trips_spaces_and_non_ascii() {
@@ -94,7 +94,10 @@ mod tests {
         assert!(uri.starts_with("file:"));
         assert!(!uri.contains(' '), "path must be percent-encoded: {uri}");
         assert_eq!(to_path(&uri).as_deref(), Some(PATH));
-        assert_eq!(file_name(&uri).as_deref(), Some("日本語 ファイル.txt"));
+        assert_eq!(
+            file_name(&uri).as_deref(),
+            Some("日本語 ファイル.txt") // allow-japanese: multi-byte file URI roundtrip test
+        );
     }
 
     #[test]

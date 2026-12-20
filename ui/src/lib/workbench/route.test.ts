@@ -15,7 +15,7 @@ describe("workspace route encoding", () => {
       "/home/ubuntu/ghq/github.com/nazo6/flexagent",
       "C:\\Users\\nazo6\\repo",
       "\\\\server\\share\\repo",
-      "/home/ユーザー/リポジトリ",
+      "/home/ユーザー/リポジトリ", // allow-japanese: non-ASCII path encoding test
     ];
     for (const path of paths) {
       expect(decodeWorkspacePath(encodeWorkspacePath(path))).toBe(path);
@@ -48,7 +48,7 @@ describe("project route encoding", () => {
       "github.com/nazo6/flexagent",
       "user:shared-project",
       "local:node-1:deadbeef",
-      "例え/プロジェクト",
+      "例え/プロジェクト", // allow-japanese: non-ASCII project ID encoding test
     ];
     for (const projectId of projectIds) {
       expect(decodeProjectId(encodeProjectId(projectId))).toBe(projectId);
