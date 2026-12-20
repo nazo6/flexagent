@@ -760,22 +760,24 @@ impl PtySessionManager {
     /// Used when a worktree is removed so shells holding its directory are
     /// terminated before the directory disappears.
     pub fn kill_workspace_path(&self, path: &Path) -> Vec<String> {
-        let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canonical =
+            |path: &Path| crate::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let target = canonical(path);
+        let is_under_target = |path: &Path| {
+            let path = canonical(path);
+            path == target || path.starts_with(&target)
+        };
         let mut state = self.lock_state();
         let session_ids: Vec<String> = state
             .sessions
             .iter()
-            .filter(|(_, session)| {
-                session.info.path == target || session.info.path.starts_with(&target)
-            })
+            .filter(|(_, session)| is_under_target(&session.info.path))
             .map(|(pty_id, _)| pty_id.clone())
             .collect();
         let exited_ids: Vec<String> = state
             .exited
             .iter()
-            .filter(|(_, exited)| {
-                exited.info.path == target || exited.info.path.starts_with(&target)
-            })
+            .filter(|(_, exited)| is_under_target(&exited.info.path))
             .map(|(pty_id, _)| pty_id.clone())
             .collect();
         let mut killed = Vec::new();

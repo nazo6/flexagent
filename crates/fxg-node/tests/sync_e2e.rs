@@ -1749,11 +1749,14 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
         other => panic!("expected opened, got {other:?}"),
     };
 
+    // Enter is CR on Windows ConPTY and LF on Unix PTYs.
+    let enter = if cfg!(windows) { "\r" } else { "\n" };
+
     socket
         .send(WsMessage::Text(
             serde_json::to_string(&PtyClientMessage::Input {
                 data_b64: base64::engine::general_purpose::STANDARD
-                    .encode(b"printf 'hub-marker-7\\n'\n"),
+                    .encode(format!("echo hub-marker-7{enter}")),
             })
             .expect("input message")
             .into(),
@@ -1882,7 +1885,8 @@ async fn hub_relays_workspace_terminal_and_replays_output() {
     socket
         .send(WsMessage::Text(
             serde_json::to_string(&PtyClientMessage::Input {
-                data_b64: base64::engine::general_purpose::STANDARD.encode(b"exit\n"),
+                data_b64: base64::engine::general_purpose::STANDARD
+                    .encode(format!("exit 0{enter}")),
             })
             .expect("exit input")
             .into(),
