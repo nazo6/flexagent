@@ -142,22 +142,20 @@ sequenceDiagram
     participant Agent as ACP Agent
     participant Node as fxg node
     participant NodeDB as node.db (SQLite)
-    participant LocalClient as Local CLI / Local UI
     participant Hub as fxg hub
     participant RemotePWA as Android / Web PWA
 
     Agent->>Node: SessionUpdate (ストリーミング出力)
     Node->>NodeDB: INSERT session_events (node_seq=N) + sessions 更新
-    Node->>LocalClient: 即座にLocal WSへ配信 (遅延ゼロ)
 
     alt ハブ接続中 (Online)
-        Node->>Hub: WS: EventBatchPush (synced_up_to_node_seq より後のイベント)
+        Node->>Hub: WS: LiveStreamDelta (遅延ゼロのメモリ配信) / EventBatchPush (node_seq > synced_up_to_node_seq)
         Hub->>Hub: INSERT OR IGNORE into hub.db (cursor採番)<br/>+ sessions / permission_requests 投影を同一Txで更新
         Hub->>RemotePWA: WS Broadcast (または Web Push通知)
         Hub-->>Node: WS: EventBatchAck (session_id, acked_up_to_node_seq=N)
         Node->>NodeDB: UPDATE sessions SET synced_up_to_node_seq = N
     else ハブ停止・オフライン (Offline)
-        Note over Node,NodeDB: 未ACK分は node.db に蓄積<br/>ローカルCLI / localhost:7860 は通常通り稼働
+        Note over Node,NodeDB: 未ACK分は node.db に蓄積<br/>制御API (localhost:7860) は通常通り稼働
     end
 
     Note over Node,Hub: --- ハブ復旧・WebSocket再接続 ---
@@ -183,8 +181,7 @@ sequenceDiagram
 は「配信」と「永続化」を分離して処理します：
 
 1. **メモリ上のリアルタイム配信（全チャンク）**:
-   チャンクが到着した瞬間、メモリ上のブロードキャストチャネルを通じて Local
-   WS（CLI・ローカルUI）およびハブWebSocket（`LiveStreamDelta`）へ**リアルタイム（遅延なし）**でそのまま流します。この経路はDBを経由しません。
+   チャンクが到着した瞬間、ノードからハブ WebSocket（`LiveStreamDelta`）および接続中クライアントのブロードキャストチャネルへ**リアルタイム（遅延なし）**でそのまま流します。この経路はDBを経由しません。
 2. **SQLiteへの永続化（ストリーム境界またはターン完了時）**:
    ストリーミング途中（`is_complete = false`）の中間状態は永続化しません。
    思考からメッセージへの切り替えや `message_id` / `thought_id` の変更など、

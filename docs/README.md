@@ -62,13 +62,11 @@ Protocol）対応コーディングエージェントを「好きな場所から
 | **[03-protocol-and-api.md](./03-protocol-and-api.md)**                   | プロトコルの境界・不変条件、Node⇔Hub間通信 (WS & Stdio)、Client API（型の正は `crates/fxg-protocol/`）                 |
 | **[04-agent-drivers-and-windows.md](./04-agent-drivers-and-windows.md)** | `AgentDriver` トレイト、エージェント実装の3層モデル、ACP Registry・PATH探索、ACPネイティブFork/Resume、Windows固有実装 |
 | **[05-cli-and-config.md](./05-cli-and-config.md)**                       | `fxg` CLI の設計原則（コマンドの正は `fxg --help`）、設定所有権、ディレクトリ構成、`node.toml` / `hub.toml`            |
-| **[06-type-safety.md](./06-type-safety.md)**                             | 型安全性ガイド (`open_string_enum!` / `RawJson` / 文字列判定の禁止 / `lint:errors`)                                    |
+| **[06-type-safety.md](./06-type-safety.md)**                             | 型安全性ガイド (`open_string_enum!` / `RawJson` / 文字列判定の禁止 / `check:rust`)                                     |
 | **[07-web-ui-and-pwa.md](./07-web-ui-and-pwa.md)**                       | Web UI / Desk デザインシステム・URL ルーティング・統一コンポーザー・Web ターミナル・Android PWA & Web Push             |
 | **[troubleshooting.md](./troubleshooting.md)**                           | 診断・ヘルス基盤および `ErrorCode` ごとの対処リファレンス                                                              |
 | **[development.md](./development.md)**                                   | 開発ワークフロー（`mise` タスク）・型/DB スキーマ同期・言語ポリシー・i18n (`paraglide-js`)                             |
-| **[backlog.md](./backlog.md)**                                           | 過去の計画から抽出した未完了タスク・技術的負債の一覧                                                                   |
-| **[proposals/](./proposals/README.md)**                                  | 複数クレートに跨がる設計提案・計画・ADR・調査メモ                                                                      |
-| **[changelog/](./changelog/README.md)**                                  | 月別（`YYYY-MM/`）の設計判断・移行の記録（記載基準は README）                                                          |
+| **[proposals/](./proposals/README.md)**                                  | 複数クレートに跨がる設計提案・計画・ADR・調査メモ（残タスクは GitHub Issues で管理）                                   |
 
 ---
 
@@ -90,7 +88,7 @@ flexagent/
 │   ├── fxg-node/               # ノード実装 (loopback 制御 API・Outbox同期・Project解決)
 │   ├── fxg-hub/                # ハブ実装 (Axum Client REST/WS/PTY WS/Push・静的UI配信・ノード管理・イベント集約・プロビジョナー)
 │   ├── fxg-ui-assets/          # `ui/build` を rust-embed でバイナリに同梱
-│   └── fxg-cli/                # `fxg` バイナリエントリポイント (CLI / node / hub サブコマンド・Web UI自動オープン)
+│   └── fxg-cli/                # `fxg` バイナリエントリポイント (CLI / node / hub サブコマンド・`fxg hub web` でUI表示)
 └── ui/                         # 共通フロントエンド (SvelteKit / Svelte 5 SPA + TypeScript + Tailwind v4 + shadcn-svelte)
     ├── package.json            # パッケージ管理: pnpm / 品質管理: ESLint, oxfmt, svelte-check, Vitest
     ├── pnpm-lock.yaml

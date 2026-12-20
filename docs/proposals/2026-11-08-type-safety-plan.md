@@ -456,7 +456,6 @@ pub enum ConfigOptionValue {
 
 - [ ] `docs/06-type-safety.md` の allow 状況を更新
 - [ ] `AGENTS.md` に「新しい String フィールド追加時のチェックリスト」を追記
-- [ ] `docs/changelog/2026-11-08-type-safety-plan.md` の進捗メモを更新
 - [ ] レビュー観点の明文化
   - [ ] `String` は「自由入力 ID / 表示名 / 外部識別子 / enum」のどれか
   - [ ] `_ =>` で既定値に丸めていないか

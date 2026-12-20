@@ -74,6 +74,7 @@ UsageUpdated          → sessions.usage_json (最新の used / size / cost。
                         sessions.updated_at = 最新イベントの created_at
 PermissionRequest     → permission_requests 行を upsert (status = 'pending')
 PermissionResolved    → permission_requests.status / resolved_by / resolved_at
+                        (details_json に該当選択肢が無い場合は DbError::InvalidPayload で拒否。文字列フォールバックなし)
 ElicitationRequest    → elicitation_requests 行を upsert (status = 'pending')
 ElicitationResolved   → elicitation_requests.status / content_json / resolved_by /
                         resolved_at
@@ -98,6 +99,7 @@ SessionDeleted        → sessions.deleted_at = tombstone イベントの create
   再送や停止処理との競合で、パージ済みの会話内容が復活するのを防ぐ）。
   未知セッションへの `SessionDeleted`（Resync 由来）は FK 制約違反にせず
   no-op とします。
+- **SQLite WAL の単一文 / `BEGIN IMMEDIATE` 原則**: deferred トランザクション内で `SELECT` の後に `INSERT` / `UPDATE` を行うと、読み取りスナップショットから書き込みロックへの昇格に失敗して `SQLITE_BUSY_SNAPSHOT` (517) を起こし、`busy_timeout` でも回復しない。イベント追記のガードは単一の `INSERT ... SELECT ... WHERE EXISTS (...)` に埋め込み、`session_organization` のような Read-then-Write 操作は必ず `BEGIN IMMEDIATE` で開始する。
 
 ### 0.4 同期の水位（ACK）とカーソル
 
@@ -147,7 +149,10 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 - `sessions.deleted_at` は tombstone。行は残し、本文イベントと承認 / 質問をパージする。
 - `sessions.permission_policy` は `ask` / `auto_allow_all`。
 - 整理メタデータ（Archive / Pin）は `session_organization` にあり、
-  `session_events` の投影ではない（イベント再生で変化しない）。
+  `session_events` の投影ではない（イベント再生で変化しない）。自動アンアーカイブは
+  (1) ハブが受理した `SendPrompt`、(2) ノードから受信した `UserMessage` のうち
+  `created_at > archived_at` を満たすもの、の 2 経路のみで発生し、`ResyncRequest`
+  による過去イベント再送では発動しない。
 
 ### 1.2 設定の所有者
 

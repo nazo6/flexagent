@@ -1,7 +1,7 @@
 # 2026-12-03 ADE ワークベンチ UI 設計提案（Workspace 中心・柔軟ペイン構成）
 
 - **日付**: 2026-12-03
-- **ステータス**: `Implemented`（Phase 1・2 完了 / Phase 3 は未着手）
+- **ステータス**: `Partially Implemented`（Phase 1・2 完了 / Phase 3 は GitHub Issue #52 で管理）
 - **対象パッケージ**: `ui`, `fxg-protocol`, `fxg-node`, `fxg-hub`
 - **対象スクリプト / 設定**: `mise run check` / `mise run fmt` / `mise run types` / `pnpm --dir ui test`
 - **関連ドキュメント**:
@@ -9,7 +9,6 @@
   - [`docs/03-protocol-and-api.md`](../03-protocol-and-api.md)
   - [`docs/06-type-safety.md`](../06-type-safety.md)
   - [`docs/07-web-ui-and-pwa.md`](../07-web-ui-and-pwa.md)
-  - [`docs/backlog.md`](../backlog.md)（§5, §6）
   - [`docs/proposals/2026-11-14-workspace-dock.md`](./2026-11-14-workspace-dock.md)
   - [`docs/proposals/2026-11-14-terminal-workspace-scope.md`](./2026-11-14-terminal-workspace-scope.md)
   - [`docs/proposals/2026-12-04-project-rooted-navigation.md`](./2026-12-04-project-rooted-navigation.md)
@@ -83,7 +82,7 @@
 一方で、AI ネイティブな開発環境（ADE）として日常開発を完結させるうえでは、次の構造的な制約が残っている。
 
 1. **Session 従属の固定レイアウト**: `/sessions/[id]` が主役で、Files / Changes / Terminal は常に右側の補助ドックに押し込められている。Diff を大きく開いて横にチャットを置く、2 つのチャットを並べる、ファイルとターミナルを上下に並べるといった構成が取れない。
-2. **読み取り専用・探索力の不足**: Files は閲覧のみでちょっとした手修正ができず（[`docs/backlog.md`](../backlog.md) §6）、ワークスペース全体のコード全文検索（grep）やキーボード主導のコマンドパレットがない。
+2. **読み取り専用・探索力の不足**: Files は閲覧のみでちょっとした手修正ができず、ワークスペース全体のコード全文検索（grep）やキーボード主導のコマンドパレットがない。
 3. **チャット ⇔ ツール間のフィードバックループが弱い**: チャットのファイルリンクからプレビューを開く片道導線はあるが、Diff 上で複数箇所にレビューコメントを付けて一括で修正依頼する、ターミナルのエラーをそのままエージェントに渡す、エージェントの編集に横ペインを追従させるといった双方向連携が未整備。
 4. **拡張境界が固定**: `DOCK_TOOLS`（`ui/src/lib/dock/registry.ts`）は外側 3 ツール固定の前提で組まれており、将来ツールやビューを追加する際の自然な受け皿になっていない。
 
@@ -242,7 +241,7 @@
 
 ### 4.1 ファイル閲覧・軽量編集エディタ（Monaco + 原子的保存）
 
-**実装済み（Phase 2、追補 2026-12-11）**。[`docs/backlog.md`](../backlog.md) §6 の要件を ADE ワークベンチの `FileView` へ統合する。
+**実装済み（Phase 2、追補 2026-12-11）**。File タブの編集要件を ADE ワークベンチの `FileView` へ統合する。
 
 - **バックエンド API（`fxg-protocol` / `fxg-node` / `fxg-hub`）**:
   - `POST /api/v1/nodes/:node_id/workspace/fs/write`（ハブ経由で対象ノードへ中継）。
@@ -302,7 +301,7 @@
    - 選択すると入力欄にチップ（または相対パス＋行範囲参照 `@src/foo.rs#L12-L34`）として挿入し、エージェントが正確な箇所を参照できるようにする。
 2. **ターミナル → エージェント送信**:
    - `TerminalView` 上でテキストを選択した際のフローティングアクション（またはツールバーの「Send to Agent」ボタン）により、選択テキストや直近出力をコードブロック＋実行元 workspace/terminal 情報付きでアクティブセッションのコンポーザーへ送る。
-   - 将来的にエージェント端末管理（[`docs/backlog.md`](../backlog.md) §7）と連携し、非ゼロ終了コードのコマンド出力をワンクリックで送れるようにする。
+   - 将来的にエージェント端末管理と連携し、非ゼロ終了コードのコマンド出力をワンクリックで送れるようにする。
 3. **Follow モード（エージェント編集追従）**:
    - ワークベンチ単位のトグル（トップバー／コマンドパレットから切替、既定 OFF またはプリセット連動）。
    - ON の間、アクティブセッションが `ToolCall` 等でファイル編集・Diff を生成したタイミングで、対象ファイルを**現在のチャットとは別のペイン**（なければ自動分割、既存ペインがあればそのプレビュータブ枠）へ Diff または View で自動表示する。
@@ -359,9 +358,7 @@
 
 ### Phase 2: 開発コアツール整備（編集・コード全文検索・コマンドパレット）
 
-**実装済み（2026-12-03、追補 2026-12-11）**。変更履歴は
-[`docs/changelog/2026-12/2026-12-03-workspace-edit-and-grep.md`](../changelog/2026-12/2026-12-03-workspace-edit-and-grep.md)
-を参照する。追補では `fs/write` の直列化・rename 直前再検証と `fs/grep` の blocking 実行・隠しファイル検索、
+**実装済み（2026-12-03、追補 2026-12-11）**。仕様は [`docs/03-protocol-and-api.md`](../03-protocol-and-api.md) §3.1 と [`docs/07-web-ui-and-pwa.md`](../07-web-ui-and-pwa.md) §3.2 へ昇格済み。追補では `fs/write` の直列化・rename 直前再検証と `fs/grep` の blocking 実行・隠しファイル検索、
 未保存バッファの保存・ペイン移動保持を反映した。
 
 - **目的**: 閲覧専用ツールから「編集・検索・キーボード操作が完結する開発環境」へ引き上げる。

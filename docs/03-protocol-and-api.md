@@ -38,8 +38,8 @@ Client ⇔ Hub（HTTP / WebSocket）、およびノードの制御 API で共有
 
 - ユーザーメッセージ、ツール呼び出し、承認 / 質問、状態変化などの離散イベントは
   発生時に永続化する。
-- `AgentMessage` / `AgentThought` はストリーミング中に `LiveStreamDelta` として
-  メモリ配信し、完成した `is_complete = true` のイベントだけを永続化する。
+- `AgentMessage` / `AgentThought` はストリーミング中に `LiveStreamDelta`（テキストのみ）として
+  メモリ配信し、完成した `is_complete = true` のイベントだけを永続化する。非テキストの `Image` / `Audio` / `Resource(blob)` は 10 MiB を超える場合メタデータ（ファイル名・MIME・サイズ）のみを保持し、`Resource(text)` は本文にインライン展開する（そのため添付は完了イベント確定時にのみタイムラインに現れる）。
 - `TerminalInput` はエフェメラルで、イベントログには永続化しない。
 - `TerminalOutput` は 1 つのターミナルにつき複数回記録する。各イベントは
   **前回のイベント以降に増えたバイト列だけ**を持ち、UI は追記する。
@@ -55,29 +55,29 @@ Client ⇔ Hub（HTTP / WebSocket）、およびノードの制御 API で共有
 `crates/fxg-protocol/src/common/audit.rs` の `EventType` です。主なイベントは
 次のとおりです。
 
-| イベント                                     | 用途 / ハブ側の投影                                                                                     |
-| :------------------------------------------- | :------------------------------------------------------------------------------------------------------ |
-| `SessionCreated`                             | セッション生成（`node_seq = 1`）。`sessions` 行の生成源。                                               |
-| `SessionTitleChanged`                        | タイトル変更。`sessions.title`。                                                                        |
-| `SessionPermissionPolicyChanged`             | 承認ポリシー変更。`sessions.permission_policy`。                                                        |
-| `SessionAgentBound`                          | ACP セッション確立。`sessions.agent_session_id`。                                                       |
-| `UserMessage`                                | ユーザーのプロンプト（添付・`client_source` を含む）。                                                  |
-| `AgentMessage` / `AgentThought`              | エージェントの返答 / 思考。完成イベントだけを永続化し、画像などの非 Text ブロックは添付として同梱する。 |
-| `ToolCall`                                   | ツール呼び出しと Diff。同一 `tool_call_id` の追記で状態更新。                                           |
-| `PlanUpdate`                                 | 実行計画（ACP Plan）。                                                                                  |
-| `PermissionRequest` / `PermissionResolved`   | 承認リクエストと解決。`permission_requests` の投影。                                                    |
-| `ElicitationRequest` / `ElicitationResolved` | 構造化入力と解決。`elicitation_requests` の投影。                                                       |
-| `TerminalOutput`                             | ターミナル出力。FTS の `searchable_text` からは除外。                                                   |
-| `CapabilitiesUpdated`                        | モード・コマンド・設定。`sessions.current_mode` などの投影。                                            |
-| `ProvisioningLog`                            | 一時VMのプロビジョニングログ。                                                                          |
-| `UsageUpdated`                               | コンテキスト使用量・コスト。`sessions.usage_json`（最新値）。                                           |
-| `SubagentUpdated`                            | 子セッションの作成・状態更新。`sessions` 行は作らない。                                                 |
-| `SubagentMessage`                            | 親子間メッセージ。送信元 / 宛先で方向を保持する。                                                       |
-| `TurnEnded`                                  | 正常終了以外のターン終了理由。                                                                          |
-| `CompactionUpdated`                          | コンテキスト圧縮の進行状況。                                                                            |
-| `StatusChanged`                              | セッション状態。`sessions.status`。                                                                     |
-| `SessionReverted`                            | 会話を戻した境界（`up_to_node_seq` / `files`）。UI は境界以降を非表示にする。                           |
-| `SessionDeleted`                             | 削除 tombstone。本文イベントと承認 / 質問をパージする。                                                 |
+| イベント                                     | 用途 / ハブ側の投影                                                                                                                                  |
+| :------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SessionCreated`                             | セッション生成（`node_seq = 1`）。`sessions` 行の生成源。                                                                                            |
+| `SessionTitleChanged`                        | タイトル変更。`sessions.title`。                                                                                                                     |
+| `SessionPermissionPolicyChanged`             | 承認ポリシー変更。`sessions.permission_policy`。                                                                                                     |
+| `SessionAgentBound`                          | ACP セッション確立。`sessions.agent_session_id`。                                                                                                    |
+| `UserMessage`                                | ユーザーのプロンプト（添付・`client_source` を含む）。                                                                                               |
+| `AgentMessage` / `AgentThought`              | エージェントの返答 / 思考。完成イベントだけを永続化し、画像などの非 Text ブロックは添付として同梱する。                                              |
+| `ToolCall`                                   | ツール呼び出しと Diff。同一 `tool_call_id` の追記で状態更新。                                                                                        |
+| `PlanUpdate`                                 | 実行計画（ACP Plan）。                                                                                                                               |
+| `PermissionRequest` / `PermissionResolved`   | 承認リクエストと解決。`permission_requests` の投影（同一セッションに複数の未解決承認/質問がある間は、1件解決しても他が残る限り待ち状態を維持する）。 |
+| `ElicitationRequest` / `ElicitationResolved` | 構造化入力と解決。`elicitation_requests` の投影。                                                                                                    |
+| `TerminalOutput`                             | ターミナル出力。FTS の `searchable_text` からは除外。                                                                                                |
+| `CapabilitiesUpdated`                        | モード・コマンド・設定。`sessions.current_mode` などの投影。                                                                                         |
+| `ProvisioningLog`                            | 一時VMのプロビジョニングログ。                                                                                                                       |
+| `UsageUpdated`                               | コンテキスト使用量・コスト。`sessions.usage_json`（最新値）。                                                                                        |
+| `SubagentUpdated`                            | 子セッションの作成・状態更新。`sessions` 行は作らない。                                                                                              |
+| `SubagentMessage`                            | 親子間メッセージ。送信元 / 宛先で方向を保持する。                                                                                                    |
+| `TurnEnded`                                  | 正常終了以外のターン終了理由。                                                                                                                       |
+| `CompactionUpdated`                          | コンテキスト圧縮の進行状況。                                                                                                                         |
+| `StatusChanged`                              | セッション状態。`sessions.status`。                                                                                                                  |
+| `SessionReverted`                            | 会話を戻した境界（`up_to_node_seq` / `files`）。UI は境界以降を非表示にする。                                                                        |
+| `SessionDeleted`                             | 削除 tombstone。本文イベントと承認 / 質問をパージする。                                                                                              |
 
 ### 1.4 制御アクション
 
@@ -199,15 +199,19 @@ prune します。`sessions` は最大 1000 件で、超過時は
 `NodeRpcRequest` は操作ごとの個別メソッドを増やさず、カテゴリごとにまとめています。
 タイムアウトは `NodeRpcRequest::timeout()` が正です。
 
-| カテゴリ       | 主な操作                                                                                                            |
-| :------------- | :------------------------------------------------------------------------------------------------------------------ |
-| Git / Worktree | `GetGitDiff` / `ManageWorktree`（add / remove / prune）                                                             |
-| プロジェクト   | `InspectProject` / `AddProject` / `ProjectScan` / `ProjectLink` / `UnlinkProject`                                   |
-| エージェント   | `ListAgents` / `ProbeAgentConfig` / `ManageAgent` / `ImportSession`                                                 |
-| 設定           | `GetNodeSettings` / `UpdateNodeSettings` / `UpdateAgentSettings` / `UpdatePairing` / `ClearPairing` / `TestPairing` |
-| 秘密           | `GetSecrets` / `UpsertSecret` / `DeleteSecret`                                                                      |
-| セッション     | `ResumeSession` / `RenameSession` / `DeleteSession`                                                                 |
-| ターミナル     | `ListTerminals`                                                                                                     |
+| カテゴリ       | 主な操作                                                                                                                                                                                                          |
+| :------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace      | `WorkspaceFsList` / `WorkspaceFsFile` / `WorkspaceFsWrite` / `WorkspaceFsGrep` / `WorkspaceFsSearch` / `WorkspaceGitStatus` / `WorkspaceGitDiff` / `WorkspaceGitCommit` / `WorkspaceGitPull` / `WorkspaceGitPush` |
+| Git / Worktree | `GetGitDiff` / `ManageWorktree`（add / remove / prune）                                                                                                                                                           |
+| プロジェクト   | `InspectProject` / `AddProject` / `ProjectScan` / `ProjectLink` / `UnlinkProject`                                                                                                                                 |
+| エージェント   | `ListAgents` / `ProbeAgentConfig` / `ManageAgent` / `AgentManagement` / `AgentUsage` / `ImportSession` / `ListExternalSessions`                                                                                   |
+| 設定           | `GetNodeSettings` / `UpdateNodeSettings` / `UpdateAgentSettings` / `UpdatePairing` / `ClearPairing` / `TestPairing`                                                                                               |
+| 秘密           | `GetSecrets` / `UpsertSecret` / `DeleteSecret`                                                                                                                                                                    |
+| セッション     | `ResumeSession` / `RenameSession` / `DeleteSession`                                                                                                                                                               |
+| ターミナル     | `ListTerminals`                                                                                                                                                                                                   |
+| 診断・管理     | `Diagnostics` / `ListAuditLogs` / `Shutdown`                                                                                                                                                                      |
+
+`NodeRpcRequest::Shutdown` は RPC 応答をハブへ返した後に WS を閉じるため `request_shutdown()` を 500ms 遅延させる。`POST .../agents/:agent_id/login` は OAuth などの `authenticate` 完了を待つため最大 120 秒の同期ブロッキングとなる。
 
 成功時は `NodeRpcOutcome::Ok { response }`、失敗時は
 `NodeRpcOutcome::Err { error: ErrorInfo }` を返します。ハブは `ErrorCode` を
@@ -305,11 +309,14 @@ overview には含めず、必要時に worktree API で取得する。
 解決した access root（Git の worktree toplevel、非 Git ならそのディレクトリ）の
 配下だけを許可し、`.git` とシンボリックリンク経由の脱出を拒否します。
 読み取りは UTF-8 / 2 MiB までで、バイナリと超過は正常系の列挙として返します。
-保存は同じ 2 MiB までの UTF-8 テキストに限り、`expected_content_hash` が
+画像プレビューは拡張子判定のみで（MIME スニッフィングなし）、スクリプト実行 (XSS) を避けるため SVG は除外しテキストとして扱います。
+`workspace/fs/list` は `.git` を除外しディレクトリ優先で最大 2,000 件、`workspace/fs/search` は 200 件（Git リポジトリは `git ls-files -z --cached --others --exclude-standard`、非 Git は `.git` / `node_modules` / `target` を除外し `..` を拒否）、`workspace/git/status` は最大 5,000 件で打ち切ります。
+保存 (`workspace/fs/write`) は同じ 2 MiB までの UTF-8 テキスト（NUL バイト拒否）に限り、`expected_content_hash` が
 最後に読んだ内容と一致するときだけ受理します（新規作成は `null`、既存パスなら
-競合）。書き込みは同一ディレクトリの一時ファイル + rename で原子的に置換し、
-シンボリックリンクのターゲットへは書き込みません。テキスト検索はリテラル一致で、
-リポジトリの ignore 規則に従いつつ 200 行 / 20,000 ファイルで打ち切ります。
+競合）。書き込みは同一ディレクトリの一時ファイル + rename で原子的に置換し（既存ファイルのパーミッションを引き継ぎ）、
+シンボリックリンクのターゲットへは書き込みません。テキスト検索 (`workspace/fs/grep`) はリテラル一致で、
+リポジトリの ignore 規則に従いつつバイナリと 2 MiB 超を除外し 1 行 400 バイト・200 行 / 20,000 ファイルで打ち切ります。
+`workspace/git/commit` は空・NUL・64 KiB 超のメッセージと変更なし (`INVALID_STATE`) を拒否し（hook を考慮し 120 秒タイムアウト）、`pull` / `push` は `GIT_TERMINAL_PROMPT=0` + `kill_on_drop(true)`（120 秒タイムアウト）を強制し、監査ログにはコミット本文やリモート URL / 資格情報を残しません。
 ハブの認証トークンは全ノードの workspace を読み書きできるため、ハブは
 信頼できるネットワーク（LAN / Tailscale 等）に置いてください。
 
@@ -435,7 +442,8 @@ tombstone はハブの定期メンテナンス（6 時間間隔）が回収す�
 
 - 上り: `Subscribe` / `SendPrompt` / `ControlSession` / `Ping`。
 - 下り: `EventBatch` / `LiveStreamDelta` / `ProvisioningLog` / `CommandResult` /
-  `SystemStatus` / `ProjectsUpdated` / `DraftChanged` / `Error` / `Pong`。
+  `ProjectsUpdated` / `SessionOrganizationChanged` / `SessionsInvalidated` /
+  `DraftChanged` / `Error` / `Pong`（正は `crates/fxg-protocol/src/client_api.rs` の `ServerWsMessage`）。
 
 `DraftChanged` は下書きの作成・更新・削除を通知する。本文は含めず、
 `revision` が手元より新しい場合にクライアントが `GET /api/v1/drafts/:id` で

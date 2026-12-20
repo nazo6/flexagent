@@ -32,12 +32,12 @@ FlexAgent は Node ⇔ Hub ⇔ Client の3経路で同じイベントと REST �
 
 許される `String` は次のいずれかである。
 
-| 種類          | 例                                     | 扱い                                                                                   |
-| :------------ | :------------------------------------- | :------------------------------------------------------------------------------------- |
-| 自由入力の ID | `session_id`, `agent_id`, `project_id` | 主要 ID (`SessionId`, `NodeId`, `EventId`, `ProjectId`, `CommandId`) は newtype 化済み |
-| 表示名・説明  | `title`, `name`, `message`             | `String` のまま                                                                        |
-| 外部識別子    | `mode_id`, `providerID`                | エージェント定義の値なので `String`                                                    |
-| 列挙値        | `status`, `kind`, `role`               | enum（未知値は `Unknown`）                                                             |
+| 種類          | 例                                     | 扱い                                                                                                          |
+| :------------ | :------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| 自由入力の ID | `session_id`, `agent_id`, `project_id` | 主要 ID (`SessionId`, `NodeId`, `EventId`, `DraftId`, `ProjectId`, `CommandId`, `SecretId`) は newtype 化済み |
+| 表示名・説明  | `title`, `name`, `message`             | `String` のまま                                                                                               |
+| 外部識別子    | `mode_id`, `providerID`                | エージェント定義の値なので `String`                                                                           |
+| 列挙値        | `status`, `kind`, `role`               | enum（未知値は `Unknown`）                                                                                    |
 
 ### 2.2 未知値を既定値に丸めない
 
@@ -246,4 +246,4 @@ UI 側で `status: string` のような独自型を作らず、生成型を使�
 
 ## 7. 適用状況と残課題
 
-`PermissionOptionKind` / `ToolCallKind` / `ToolCallStatus` / `AuditAction` / `EventType` 等の主要ドメイン値は `open_string_enum!` で型化済み（未知値は `Unknown(String)` 保持）、非構造化ペイロードは `RawJson`、主要 ID（`CommandId` / `NodeId` / `SessionId` / `EventId` / `ProjectId`）は newtype 化済みです。残る ID newtype 化は [`docs/backlog.md`](./backlog.md) で管理します。
+`PermissionOptionKind` / `ToolCallKind` / `ToolCallStatus` / `AuditAction` / `EventType` 等の主要ドメイン値は `open_string_enum!` で型化済み（未知値は `Unknown(String)` 保持）、非構造化ペイロードは `RawJson`、主要 ID（`CommandId` / `NodeId` / `SessionId` / `EventId` / `DraftId` / `ProjectId` / `SecretId`）は newtype 化済みです。残る ID newtype 化は GitHub Issues で管理します。

@@ -9,7 +9,6 @@
   - [`docs/03-protocol-and-api.md`](../03-protocol-and-api.md) §3.3 (`/api/v1/pty/ws`)
   - [`docs/04-agent-drivers-and-windows.md`](../04-agent-drivers-and-windows.md) §5 (ConPTY / Job Object)
   - [`docs/07-web-ui-and-pwa.md`](../07-web-ui-and-pwa.md) §4 (Web ターミナル)
-  - [`docs/changelog/2026-11/2026-11-14-web-terminal-ime-and-duplicate-pty.md`](../changelog/2026-11/2026-11-14-web-terminal-ime-and-duplicate-pty.md)
 
 ---
 
@@ -226,7 +225,7 @@ Phase 1 は実装済み。Phase 2 / 3 の残項目も 2026-12-19 に完了した
   dispose は detach のみ。attach 後の fit でサイズを合わせ直す。
 - 監査: `pty_spawn` の details に path / attached を追加し、`pty_kill` を追加。
 
-Phase 2 / 3 の残項目も 2026-12-19 に完了した（[changelog](../changelog/2026-12/2026-12-19-web-terminal-shared-and-lifecycle.md)）:
+Phase 2 / 3 の残項目も 2026-12-19 に完了した（仕様は [`docs/03-protocol-and-api.md`](../03-protocol-and-api.md) §3.3 と [`docs/07-web-ui-and-pwa.md`](../07-web-ui-and-pwa.md) §4 へ昇格済み）:
 TTL / バッファ上限の `node_settings` 化、複数クライアントの resize 調停と共有中バッジ、
 read-only モード、終了済みターミナルの直近 1 世代保持と表示、worktree 削除時の連動 kill、
 `new: true` の New shell、Project Home からの terminal 導線、`GET /api/v1/terminals` による

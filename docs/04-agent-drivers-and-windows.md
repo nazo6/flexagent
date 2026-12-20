@@ -68,8 +68,9 @@ Tier 3 (`impl AgentDriver`) を持ち、`opencode` は Tier 3
   などは UI の汎用処理で行う。
 - OpenCode の子セッションは native ドライバが `/api/event` の
   `session.created` / `session.renamed` / `session.execution.*` から
-  `SubagentUpdated` に正規化する。子の権限要求・フォーム・ツール呼び出しには
+  `SubagentUpdated` に正規化する（`session.execution.succeeded` と `session.idle` 間の重複 `Completed` は抑止し、`session.renamed` / `session.title.updated` のタイトルは後続のステータス更新で上書きしない）。子の権限要求・フォーム・ツール呼び出しには
   `subagent_id` を付ける。ACP 経路の vendor 通知は使わない。
+- `OpenCodeNativeDriver` のサーバー検出順は `injected → discovered → spawn` で固定し、環境変数による URL / パスワード上書きは持たない。専用 `opencode serve` の終了時は Unix ではプロセスグループへ `SIGTERM` を送り、Windows では Job Object を使う。
 - 利用上限 (`AgentExtension::usage_limits`) はセッション外の best-effort
   読み取りで、上限を持たないエージェントは `None` を返す。組み込みの
   `antigravity` extension は `agy -p /usage --output-format json` の
@@ -168,8 +169,8 @@ Tier 3 (`impl AgentDriver`) を持ち、`opencode` は Tier 3
       を使うため ACP preset の対象外。
    - Registry のエージェントを直接起動することはない。`npx` / `uvx` で
      使いたい場合は、先に import して custom 定義にする。
-   - 代表例: `fxg session new opencode` は OpenCode v2 のネイティブドライバ
-     （`opencode serve`）を使い、`fxg session new agy` は `agy acp` として起動する。
+   - 代表例: `opencode` は OpenCode v2 のネイティブドライバ
+     （`opencode serve`）を使い、`agy` は `agy acp` として起動する。
 3. **import 時のコマンド変換**:
    - `binary`: `PATH` 上の CLI が見つかればそのコマンドを使う。`PATH` に無く
      npx / uvx 配布があれば、その配布形態で起動する。binary のみで `PATH` に
@@ -242,8 +243,9 @@ ACPでは、エディタやオーケストレータ側が **`acp::Client` トレ
     `logout` を送る。
 - **`read_text_file` / `write_text_file`**:
   - セッションの `local_path`
-    基準でファイルを読み書き。書き込み時は変更前後の内容からUnified
-    Diffを計算してイベントに添付。
+    基準でファイルを読み書き（テキストサイズは最大 8 MiB。超過はエラーを返し、書き込み時に既存ファイルが 8 MiB 超なら Unified Diff 計算をスキップして書き込む）。書き込み時は変更前後の内容から Unified
+    Diff を計算してイベントに添付。
+  - 同一セッション上に複数の承認 / 質問が同時に未解決の間は、1 件を解決しても全件解決するまで待ち状態を維持する。
 - **`terminal_create` / `terminal_output` / `terminal_wait_for_exit` /
   `terminal_kill`**:
   - `fxg-pty` クレートを呼び出し、ConPTY (Windows) または Unix PTY
@@ -386,9 +388,9 @@ fxg 側で履歴を組み立て直す Replay フォールバックは行いま�
 
 ### 4.1 セッションのレジューム (Resume)
 
-停止したセッション (`fxg node restart`・`fxg session kill`・エージェントプロセス
-異常終了) を、**同一 `session_id` のまま**会話コンテキストを維持して再開します
-(CLI `fxg session resume` / REST `POST /api/v1/sessions/:id/resume` / Web UI)。
+停止したセッション（`fxg node restart`・UI の Kill・エージェントプロセス
+異常終了）を、**同一 `session_id` のまま**会話コンテキストを維持して再開します
+（REST `POST /api/v1/sessions/:id/resume` / Web UI）。
 
 1. **再開可否の判定**: `SessionManager` の active 一覧 (実際の稼働状況) を正と
    します。強制終了時は `stopped` への遷移イベントが書かれないため、DB の
@@ -537,9 +539,7 @@ ACP は `initialize` ではモデル一覧を返さず、`session/new` のレス
   イベントとして記録する。`messages` が空でもエージェント側にセッションが
   存在するため、取り込み自体は成功させる。
 - **再同期**: `needs_sync` のセッションは `replace_session_id` 付きの import で
-  現在のエージェント状態を新しい fxg セッションへ取り込み、成功後に旧
-  セッションをアーカイブする。取り込みに失敗した場合は旧セッションを
-  アンアーカイブして残す。ACP の replay には安定したメッセージ ID が無いため、
+  現在のエージェント状態を新しい fxg セッションへ取り込み、ノード側は旧セッションの停止のみを行う（アーカイブ等の整理状態はハブ Web UI / `session_organization` が管理する）。ACP の replay には安定したメッセージ ID が無いため、
   履歴の差分マージはせず、新しいセッション ID を発行する方式にしている。
 - **重複排除とロールバック**: 取り込みの起動に失敗した行は `SessionDeleted`
   でロールバックし、幽霊セッションを残さない。取り込みはノード内で直列化し、
@@ -613,8 +613,8 @@ GUI (Web UI / スマホPWA)
 
 ### 5.4 バックグラウンド常駐化 (`fxg service`)
 
-`fxg service install [node|hub]` コマンドにより、各OS標準のユーザー権限バックグラウンドサービスとして
-ノードまたはハブを登録します（既定は `node`）。`service` は **OS への登録・解除**を担当します。
+`fxg service install [all|node|hub]` コマンドにより、各OS標準のユーザー権限バックグラウンドサービスとして
+ハブとノード（または片方）を登録します（既定は `all`）。`service` は **OS への登録・解除**を担当します。
 Linux / macOS は登録時に起動し、Windows は次回ログオン時に起動します。
 起動・停止・再起動は `fxg node start|stop|restart` / `fxg hub start|stop|restart`
 が行い、unit が登録済みの場合は systemd / launchd / Task Scheduler に委譲します。
@@ -639,4 +639,4 @@ Linux / macOS は登録時に起動し、Windows は次回ログオン時に起�
 `fxg service install` で登録し、状態は `fxg node status` / `fxg hub status` と
 ハブの Web UI で確認します（設計:
 [`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §7）。
-`node_settings.tray` は互換のため残しますが読みません。
+`node_settings.tray` カラムは DB マイグレーション `0009` で削除済みです。

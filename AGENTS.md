@@ -24,10 +24,10 @@
 - **一時VM (`fxg internal stdio`) の出力分離**: 環境構築・プロビジョナー
   ログはすべて `stderr` (`>&2`) に出力し、`stdout`
   はプロトコル通信 (JSON Lines) 専用として保護する。
-- **CLI はライフサイクルのみ**: CLI (`fxg`) は `up` / `hub` / `node` / `service` /
-  `logs` / `doctor` と隠し `internal` だけを提供する。ノード操作は制御 API
+- **CLI はライフサイクルとエージェント認証のみ**: CLI (`fxg`) は `up` / `hub` / `node` / `service` /
+  `agents` / `logs` / `doctor` と隠し `internal` だけを提供する。ノード操作は制御 API
   (`node.addr`、既定 `127.0.0.1:7860`) の loopback HTTP を使い、Local IPC
-  (Named Pipe / UDS) は持たない。セッション・エージェント・Worktree の操作は
+  (Named Pipe / UDS) は持たない。セッション・Worktree の操作は
   ハブ Web UI で行う。
 - **Windows ファーストクラス対応**:
   - PTY とプロビジョナーの子プロセスは **Windows Job Object (`win32job`)**
@@ -79,7 +79,7 @@
     Worktree 管理、ACP ネイティブ Fork/Resume)
   - `fxg-hub`: ハブ (Axum Client REST/WS/PTY WS・静的UI配信・Node Hub・VAPID Web Push・Stdio
     Provisioner・監査ログ)
-  - `fxg-cli`: `fxg` バイナリエントリポイント (セッション開始時に Web UI
+  - `fxg-cli`: `fxg` バイナリエントリポイント (`fxg hub web` で Web UI
     をブラウザで自動オープン)
 - **Frontend (`ui/`)**:
   - SvelteKit (Svelte 5 Runes + `@sveltejs/adapter-static` SPA) + TypeScript +
@@ -113,12 +113,11 @@
   (open enum / `RawJson` / 文字列判定の禁止 / clippy による境界検査)
 - [`docs/07-web-ui-and-pwa.md`](docs/07-web-ui-and-pwa.md): Web UI / Desk
   デザインシステム、URL ルーティング、Web ターミナル、PWA / Web Push 設計
-- [`docs/troubleshooting.md`](docs/troubleshooting.md): 診断・インシデント基盤と
+- [`docs/troubleshooting.md`](docs/troubleshooting.md): 診断・ヘルス基盤と
   `ErrorCode` ごとの対処リファレンス
 - [`docs/development.md`](docs/development.md): 開発ワークフロー (`mise` タスク)・
   型/DB スキーマ同期・言語ポリシー・i18n
-- [`docs/proposals/README.md`](docs/proposals/README.md): 設計提案・実装計画
-- [`docs/changelog/README.md`](docs/changelog/README.md): 設計判断・移行の記録（記載基準）
+- [`docs/proposals/README.md`](docs/proposals/README.md): 設計提案・実装計画（ADR）
 
 ### 3.1 ドキュメントにコードを複製しない
 
@@ -152,7 +151,7 @@
   - `fxg-protocol` の doc コメントは `specta` 経由で
     `ui/src/lib/generated/bindings.ts` に出力されるため、英語化の効果は UI
     側の型ドキュメントにも及ぶ (生成物は直接編集しない)。
-  - `docs/` 配下全体（ステート docs・`proposals/`・`changelog/`）は**日本語のまま維持**する。
+  - `docs/` 配下全体（ステート docs・`proposals/`）は**日本語のまま維持**する。
   - 多バイト境界のテストなど意図的に日本語を残す行には
     `// allow-japanese: <理由>` を付ける。
   - UI の多言語化は **`paraglide-js`** を前提とする。Rust 側の API エラーは
@@ -184,15 +183,11 @@
     enum のメソッド (`is_always()` など) を使う。
   - `cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) を通す。
   - 詳細: [`docs/06-type-safety.md`](docs/06-type-safety.md)
-- **変更履歴 (Changelog) と設計提案 (Proposal) の記録**:
-  - 複数クレートに跨がる設計変更や複数フェーズの実装計画は `docs/proposals/YYYY-MM-DD-title.md`
-    に記録し、完了時にステート docs へ仕様を昇格させてステータスを `Implemented` にする。
-  - changelog (`docs/changelog/YYYY-MM/YYYY-MM-DD-title.md`) は、次のいずれかに該当する場合だけ作成する:
-    - DB マイグレーション、またはプロトコル / API の型・互換性を変える変更
-    - 複数クレートに跨がる構造変更、新しい抽象化・クレートの導入
-    - 後から参照する設計判断・不変条件・トレードオフ（ステート docs に書くほどでないもの）
-  - 次は作成しない（Git コミットメッセージで十分）: 単一画面・単一コンポーネントの UI 調整
-    (レイアウト・配色・文言・i18n・コピー)、単発のバグ修正、リファクタ・リネーム、
-    依存・ツールチェイン・CI の更新、既存挙動の小さな改善。
-  - 1 機能 = 1 ファイル。コミットごとに増やさない。該当するか迷う場合は作成しない。
-    作成する場合は冒頭に **日付・対象パッケージ・対象スクリプト** を明記すること。
+- **タスク管理・設計提案 (Proposal)・変更記録の運用**:
+  - 残タスク・技術的負債・未完了フェーズは **GitHub Issues** で管理し、リポジトリ内に `backlog.md` のような手動タスクリストを作らない。
+  - 複数クレートに跨がる設計変更や複数フェーズの設計提案は `docs/proposals/YYYY-MM-DD-title.md`
+    に記録し、完了時にステート docs（`docs/01`〜`07`, `development.md`, `troubleshooting.md`）へ
+    仕様・不変条件を昇格させて凍結（ADR 化）する。残る未実装フェーズは GitHub Issues に切り出す。
+  - 変更履歴の専用ファイル（`docs/changelog/`）は作成しない。変更サマリは Conventional Commits と
+    GitHub PR / Releases に委ね、設計上の不変条件・境界・トレードオフは対応するステート docs と
+    コードのコメントに直接記載する。

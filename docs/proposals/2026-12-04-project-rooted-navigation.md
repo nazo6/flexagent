@@ -1,7 +1,7 @@
 # Project をルートにした画面・URL 構成とマシン横断一覧（Project Home）
 
 - **日付**: 2026-12-04
-- **ステータス**: `Implemented`（Phase 1〜3 完了 / Phase 4 は将来）
+- **ステータス**: `Partially Implemented`（Phase 1〜3 完了 / 残項目は GitHub Issue #51、Phase 4 は将来）
 - **対象パッケージ**: `ui`, `fxg-hub`, `fxg-protocol`, `fxg-db`（Phase 2 の集計クエリ）
 - **対象スクリプト / 設定**: `mise run fmt` / `mise run check` /
   `mise run types` / `mise run sqlx:prepare`

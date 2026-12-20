@@ -33,7 +33,8 @@ UI のエラーバナー「Details」からは、このページの対応する�
    型とレビューで扱う。意図的に無視する場合は `fxg_protocol::discard_with!` に理由を書く。
 2. ユーザーに影響する失敗は、ログだけでなく状態（`StatusChanged(Error)` / エラー応答）として表面化する。
 3. バックグラウンドタスクは `spawn_logged!`（`Result` を返す）または
-   `spawn_guarded!`（`()` を返す）を使い、panic と `Err` を必ず記録する。
+   `spawn_guarded!`（`()` を返す）を使い、panic と `Err` を必ず記録する。どちらも内部の
+   `tokio::spawn` を `Drop` abort ガードで包むため、外側の `JoinHandle` を abort すると内部 future もキャンセルされる。
 4. 新しい `ErrorCode` を追加したら、同じコミットで
    `ui/messages/en.json` の `error_<code>` と、このファイルの `## CODE` を追加する
    （`cargo test -p fxg-protocol` の契約テストが検査する）。
@@ -43,8 +44,8 @@ UI のエラーバナー「Details」からは、このページの対応する�
 ## UNAUTHORIZED
 
 - **原因**: トークンが無い・失効した・別の接続先のトークンを使っている。
-- **確認**: 接続先のロールの `<data>/<role>/auth_token` と、URL の `?token=` /
-  Cookie `fxg_session_node` / `fxg_session_hub`。
+- **確認**: 接続先の `<data>/hub/auth_token` と、URL の `?token=` /
+  Cookie `fxg_session_hub`（ノードの制御 API は `<data>/node/auth_token` の `Bearer` のみで Cookie を持たない）。
 - **復旧**: 接続メニューからトークンを入れ直す。接続先でトークンを再生成した場合は
   すべてのクライアントで再ログインが必要。
 
@@ -84,8 +85,7 @@ UI のエラーバナー「Details」からは、このページの対応する�
 
 - **原因**: 使用中のエージェントが ACP ネイティブの `session/fork` +
   `session/load` に対応していない。fxg は履歴 Replay による Fork を行わない。
-- **確認**: Web UI の Fork ボタンは対応エージェントでのみ表示される。CLI では
-  `fxg session fork` のエラー詳細を確認する。
+- **確認**: Web UI の Fork ボタンは対応エージェントでのみ表示される。エラー詳細はハブの応答 `details` や `fxg logs` を確認する。
 - **復旧**: Fork を使わずに新しいセッションを開始する。同じ会話を続けたい場合は
   同一セッション内でプロンプトを送る。
 

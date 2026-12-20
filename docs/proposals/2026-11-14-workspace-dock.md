@@ -23,7 +23,7 @@
   - 現在の `activePanel = null` リセットを廃止する。
 - ツールは **Files / Changes / Terminal**。File プレビューは Files の中にあり、Changes の行やチャットの tool diff から Files のプレビューにファイルを開く。プレビュー内で `View | Diff` を切り替える。
 - ファイルアクセスの境界は **workspace の git toplevel（worktree ならその worktree）配下**。worktree / メイン repo / 別 worktree をまたがない。
-- Phase 1 のファイル API は **ローカル接続のみ**（2026-11-18 に方針変更: ハブは対象ノードへ中継する。[changelog](../changelog/2026-11/2026-11-18-hub-node-feature-parity.md)）。
+- Phase 1 のファイル API は **ローカル接続のみ**（2026-11-18 に方針変更: ハブは対象ノードへ中継する）。
 - 段階は Phase 0（UI 基盤）→ Phase 1（閲覧と連携）→ Phase 2（編集）→ Phase 3（更新検知・追加ツール）。
 
 ## 1. 現状と課題
@@ -333,9 +333,8 @@ Phase 1 では **ローカル接続（ループバック）からのみ** ファ
 - `TerminalView` に `active` を追加し、非アクティブ時は hidden でマウントを維持、
   再アクティブ時に fit / resize、ドックを閉じたときだけ detach する。
 - Terminal ツールに複数シェルタブを追加した。PTY は workspace + `terminal_id` で
-  一意になり、`+` で追加、× / 中クリックで kill する。詳細は
-  [`2026-11-14-terminal-tabs.md`](../changelog/2026-11/2026-11-14-terminal-tabs.md)。
-- `docs/07` §3.2 / §4 と changelog に Phase 0 の確定仕様を反映した。
+  一意になり、`+` で追加、× / 中クリックで kill する。
+- `docs/07` §3.2 / §4 に Phase 0 の確定仕様を反映した。
 
 > 当初は外側も可変タブ（Files / Changes / Terminal / File）にしていたが、
 > ファイルが増えるとツール切替が埋もれるため、外側を固定し、可変ファイルタブを
@@ -369,6 +368,6 @@ Phase 1 では **ローカル接続（ループバック）からのみ** ファ
 
 Phase 2 以降（エディタ・保存・競合検出）は未着手。
 今回のマージ範囲は **読み取り専用の Files / Changes と Terminal タブ** までとし、
-編集の残タスクは [`docs/backlog.md`](../backlog.md) §6 に切り出した。
+編集の残タスクは後に ADE ワークベンチ（`2026-12-03-ade-workbench-ui.md` Phase 2）として実装された。
 実装が進んだ時点で、確定した仕様を `docs/07` / `docs/03` / `docs/01` に昇格し、
 この Proposal のステータスを更新する。

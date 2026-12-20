@@ -654,7 +654,7 @@ Phase 1・2・2.5 は完了。以下は未着手で、Phase 3 以降で対応す
 
 ## 7. 参照
 
-- [`docs/changelog/2026-09-30-implementation-plan.md`](2026-09-30-implementation-plan.md):
+- [`2026-09-30-implementation-plan.md`](2026-09-30-implementation-plan.md):
   Phase 1〜6 の実装プランと進捗
 - [`docs/01-architecture-and-sync.md`](../01-architecture-and-sync.md):
   Outbox 同期・再同期・セキュリティ

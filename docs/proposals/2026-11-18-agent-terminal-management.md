@@ -10,7 +10,6 @@
   - [`docs/07-web-ui-and-pwa.md`](../07-web-ui-and-pwa.md) §3.2 (チャットタイムライン), §4 (Web ターミナル)
   - [`docs/proposals/2026-11-14-terminal-workspace-scope.md`](./2026-11-14-terminal-workspace-scope.md) (workspace 端末の寿命)
   - [`docs/proposals/2026-11-14-opencode-native-driver.md`](./2026-11-14-opencode-native-driver.md) (Tier 3 ドライバ)
-  - [`docs/changelog/2026-11/2026-11-18-agent-terminal-cards.md`](../changelog/2026-11/2026-11-18-agent-terminal-cards.md)
 
 ---
 
@@ -66,7 +65,7 @@ fxg には用途の異なる 3 系統の端末がある。混同すると「な�
   `terminal/output` を呼ばなければ、モデルには何も渡らない。
 - **ツールカードとの関係**: ACP には `ToolCallContent::Terminal`（ツール
   コールに端末を埋め込む）があるが、fxg はまだ `tool_call_id` と
-  `terminal_id` を関連付けていない（[`docs/backlog.md`](../backlog.md) §4）。
+  `terminal_id` を関連付けていない（後に実装済み）。
 
 ### 1.3 OpenCode ネイティブの現状
 
@@ -274,10 +273,8 @@ v2 では端末はエージェントが所有し、クライアントは表示�
 
 ## 10. 実装状況 (2026-11-18)
 
-Phase 0 のみ実装済み。Phase 1〜3 は [`docs/backlog.md`](../backlog.md) §7 に残す。
+Phase 0 のみ実装済み。残項目は GitHub Issues (#50, #56) に残す。
 
 - 実装: `TerminalOutput.running`、開始/スナップショット/終了イベント、
   `SessionStatus::is_busy`、`KillTerminal`、`kill_terminal`、
   `snapshot_terminals`、端末カードの停止ボタン、Windows の Job Object 終了経路。
-- 変更履歴:
-  [`docs/changelog/2026-11/2026-11-18-agent-terminal-cards.md`](../changelog/2026-11/2026-11-18-agent-terminal-cards.md)

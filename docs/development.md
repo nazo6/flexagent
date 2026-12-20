@@ -8,18 +8,18 @@
 
 ツールバージョンは [`mise.toml`](../mise.toml) で固定しています（`rust`, `node`, `pnpm`, `sqlx-cli`, `mprocs`, `watchexec`, `tombi`）。
 
-| タスク                         | 用途                                                                                                                                                           |
-| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mise run dev`                 | `dekit mprocs` で隔離された dev バックエンド (`fxg up`: hub `:8081` + node `:7861`、Rust 変更で自動リビルド) と Vite dev server (`:5173` → `:8081`) を並列起動 |
-| `mise run dev:cli` (`fxg-dev`) | デバッグバイナリを隔離された dev home に対して実行（例: `fxg-dev doctor`、§5.3）                                                                               |
-| `mise run fmt` / `fmt:check`   | Rust (`rustfmt`), TOML (`tombi`), Markdown/JSON/YAML/TS/Svelte (`oxfmt`) の一括整形・検査                                                                      |
-| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` の型安全・エラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                               |
-| `mise run check:ui`            | UI の `ESLint`, `svelte-check`, `Vitest`（アーキテクチャガード含む）, 本番ビルドを一括実行                                                                     |
-| `mise run check`               | コミット前の全検証（`fmt:check` + `check:rust` + `check:ui`）                                                                                                  |
-| `mise run types`               | `fxg-protocol` から `specta` で `ui/src/lib/generated/bindings.ts` を再生成                                                                                    |
-| `mise run sqlx:prepare`        | `crates/fxg-db/migrations/` を適用し `.sqlx` オフラインキャッシュを更新                                                                                        |
-| `mise run build`               | UI と `fxg` リリースバイナリをビルド                                                                                                                           |
-| `mise run install:prod`        | UI をビルドしてリリースバイナリを `cargo install --locked`（運用用、§5.6）                                                                                     |
+| タスク                         | 用途                                                                                                                                                                                                                                                                               |
+| :----------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mise run dev`                 | `dekit mprocs` で隔離された dev バックエンド (`fxg up`: hub `:8081` + node `:7861`、Rust 変更で自動リビルド) と Vite dev server (`:5173` → `:8081`) を並列起動                                                                                                                     |
+| `mise run dev:cli` (`fxg-dev`) | デバッグバイナリを隔離された dev home に対して実行（例: `fxg-dev doctor`、§5.3）                                                                                                                                                                                                   |
+| `mise run fmt` / `fmt:check`   | Rust (`rustfmt`), TOML (`tombi`), Markdown/JSON/YAML/TS/Svelte (`oxfmt`) の一括整形・検査（`oxfmt` は `ui/package.json` に置き `embeddedLanguageFormatting: "off"` を `**/*.md` のみに限定・`**/*.toml` は除外。Windows 互換のため `node ui/node_modules/oxfmt/bin/oxfmt` で実行） |
+| `mise run check:rust`          | Rust の `clippy` (`Cargo.toml` の型安全・エラー握りつぶし検査含む), `tombi lint`, ワークスペーステストを一括実行                                                                                                                                                                   |
+| `mise run check:ui`            | UI の `ESLint`, `svelte-check`, `Vitest`（アーキテクチャガード含む）, 本番ビルドを一括実行                                                                                                                                                                                         |
+| `mise run check`               | コミット前の全検証（`fmt:check` + `check:rust` + `check:ui`）                                                                                                                                                                                                                      |
+| `mise run types`               | `fxg-protocol` から `specta` で `ui/src/lib/generated/bindings.ts` を再生成                                                                                                                                                                                                        |
+| `mise run sqlx:prepare`        | `crates/fxg-db/migrations/` を適用し `.sqlx` オフラインキャッシュを更新                                                                                                                                                                                                            |
+| `mise run build`               | UI と `fxg` リリースバイナリをビルド                                                                                                                                                                                                                                               |
+| `mise run install:prod`        | UI をビルドしてリリースバイナリを `cargo install --locked`（運用用、§5.6）                                                                                                                                                                                                         |
 
 デバッグビルドは `Cargo.toml` の `[profile.dev]` でワークスペースの line tables だけを残し、
 依存クレートの debuginfo を落としています（`fxg` は約 200 MB。以前は依存の DWARF で 577 MB
@@ -33,7 +33,7 @@ GC 設定に依存します。
 
 ## 2. 型生成・DB スキーマ変更時の手順
 
-- **`crates/fxg-protocol` の型を変更した場合**: `mise run types` を実行し、`ui/src/lib/generated/bindings.ts` の差分をコミットする（生成物は直接編集しない）。
+- **`crates/fxg-protocol` の型を変更した場合**: `mise run types` を実行し、`ui/src/lib/generated/bindings.ts` の差分をコミットする（生成物は直接編集しない）。`specta::collect()` はリンカセクション登録を使うため、`export_bindings` テストは `tests/` ではなく `fxg-protocol` ライブラリクレート内の `#[cfg(test)]` モジュールに置くこと（`i64`/`u64`/`f64` は TS `number`、`serde_json::Value` は `JsonValue` へ変換される）。
 - **`crates/fxg-db/migrations/` を追加・変更した場合**: `mise run sqlx:prepare` を実行し、`.sqlx/` の更新をコミットする。
 - **`sqlx::query!` 系マクロを追加・変更した場合**: 同じく `mise run sqlx:prepare` で `.sqlx/` を更新する。CI は欠落のみをコンパイル時に検出するため、古いメタデータのまま整合しているケースはローカルで防ぐ。
 - **`ErrorCode` を追加・変更した場合**: `ui/messages/en.json` の対応キーと [`docs/troubleshooting.md`](./troubleshooting.md) の `## <ERROR_CODE>` セクションを追加する（`fxg-protocol` の契約テストで検証される）。
@@ -43,16 +43,17 @@ GC 設定に依存します。
 ## 3. 言語ポリシーと i18n (`paraglide-js`)
 
 - **コードは英語**: Rust / TypeScript / Svelte のコメント、doc コメント、ログ、CLI 出力、エラーメッセージ、UI 文言はすべて英語で記述する（多バイト境界テスト等の例外には `// allow-japanese: <理由>` を付記）。
-- **ドキュメントは日本語**: `docs/` 配下（ステート docs・`proposals/`・`changelog/`）は日本語で維持する。
+- **ドキュメントは日本語**: `docs/` 配下（ステート docs・`proposals/`）は日本語で維持する。変更履歴は Conventional Commits と GitHub PR / Releases に委ね、`docs/changelog/` は持たない。
 - **UI 多言語化**: `paraglide-js` を前提とし、Rust 側の API エラーは `ErrorCode` を i18n キーとして扱い、`message` は英語フォールバックとして返す（サーバー側でロケール交渉は行わない）。
 
 ---
 
 ## 4. CI (GitHub Actions)
 
-CI は領域ごとに 3 つのワークフローへ分割している。目的は「変更していない領域のジョブを走らせない」こと。
+CI は領域ごとに 4 つのワークフローへ分割している。目的は「変更していない領域のジョブを走らせない」こと。
 
 - `.github/workflows/ci-fmt.yml`: 整形チェック (rustfmt / tombi / oxfmt)。`docs/` の Markdown も整形対象なので常時実行する。
+- `.github/workflows/ci-docs.yml`: `AGENTS.md`・`docs/*.md`・`docs/proposals/README.md` の相対リンク切れや廃止済みコマンド参照を検査する。
 - `.github/workflows/ci-rust.yml`: `crates/**`、TOML マニフェスト、`.sqlx/**`、生成 TS 型などの変更時に clippy / 3 OS テスト / specta 型同期を実行する。
 - `.github/workflows/ci-ui.yml`: `ui/**` の変更時に ESLint / svelte-check / Vitest / ビルドを実行する。Vitest には `ui/src/lib/architecture.test.ts`（直接の viewport API 参照・生のカラー値・静的 UI 文言の検出）が含まれ、ESLint は `svelte/no-at-html-tags` を許可された 4 ファイル以外で禁止し、`window.innerWidth` / `window.matchMedia` の直接参照を共有ヘルパー外でエラーにする。
 
