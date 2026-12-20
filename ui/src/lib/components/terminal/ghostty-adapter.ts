@@ -52,41 +52,52 @@ export class GhosttyWebAdapter implements ITerminalAdapter {
   #dataListeners = new Set<(data: string) => void>();
   #resizeListeners = new Set<(dims: TerminalDimensions) => void>();
   #suppressResize = false;
+  #mounting = false;
+  #mountGeneration = 0;
   #disposers: { dispose(): void }[] = [];
 
   mount(element: HTMLElement): void {
-    if (this.#terminal !== null) return;
+    if (this.#terminal !== null || this.#mounting) return;
+    this.#mounting = true;
+    const generation = ++this.#mountGeneration;
     // WASM initialization is async, so writes are buffered until it completes
     void (async () => {
-      await init();
-      const terminal = new Terminal({
-        fontSize: FONT_SIZE,
-        cursorBlink: true,
-        scrollback: 5_000,
-        theme: TERMINAL_THEME,
-        fontFamily: FONT_FAMILY,
-      });
-      const fitAddon = new FitAddon();
-      terminal.loadAddon(fitAddon);
-      terminal.open(element);
-      this.#terminal = terminal;
-      this.#fitAddon = fitAddon;
-      this.#element = element;
-      this.#input = element.querySelector<HTMLTextAreaElement>("textarea");
-      this.#disposers.push(
-        terminal.onData((data) => {
-          for (const listener of this.#dataListeners) listener(data);
-        }),
-        terminal.onResize(({ cols, rows }) => {
-          if (this.#suppressResize) return;
-          for (const listener of this.#resizeListeners) listener({ cols, rows });
-        }),
-        ...this.#attachInput(element),
-      );
-      fitAddon.observeResize();
-      fitAddon.fit();
-      for (const chunk of this.#pendingWrites.splice(0)) terminal.write(chunk);
-      this.focus();
+      try {
+        await init();
+        if (this.#mountGeneration !== generation) return;
+        const terminal = new Terminal({
+          fontSize: FONT_SIZE,
+          cursorBlink: true,
+          scrollback: 5_000,
+          theme: TERMINAL_THEME,
+          fontFamily: FONT_FAMILY,
+        });
+        const fitAddon = new FitAddon();
+        terminal.loadAddon(fitAddon);
+        terminal.open(element);
+        this.#terminal = terminal;
+        this.#fitAddon = fitAddon;
+        this.#element = element;
+        this.#input = element.querySelector<HTMLTextAreaElement>("textarea");
+        this.#disposers.push(
+          terminal.onData((data) => {
+            for (const listener of this.#dataListeners) listener(data);
+          }),
+          terminal.onResize(({ cols, rows }) => {
+            if (this.#suppressResize) return;
+            for (const listener of this.#resizeListeners) listener({ cols, rows });
+          }),
+          ...this.#attachInput(element),
+        );
+        fitAddon.observeResize();
+        fitAddon.fit();
+        for (const chunk of this.#pendingWrites.splice(0)) terminal.write(chunk);
+        this.focus();
+      } finally {
+        if (this.#mountGeneration === generation) {
+          this.#mounting = false;
+        }
+      }
     })();
   }
 
@@ -146,6 +157,8 @@ export class GhosttyWebAdapter implements ITerminalAdapter {
   }
 
   dispose(): void {
+    this.#mountGeneration++;
+    this.#mounting = false;
     for (const disposer of this.#disposers.splice(0)) disposer.dispose();
     this.#fitAddon?.dispose();
     this.#terminal?.dispose();

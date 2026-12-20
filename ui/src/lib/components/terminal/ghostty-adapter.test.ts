@@ -117,13 +117,13 @@ describe("GhosttyWebAdapter input target", () => {
     expect(input.style.opacity).toBe("1");
     expect(input.style.clipPath).toBe("none");
 
-    input.value = "にほ";
+    input.value = "にほ"; // allow-japanese: IME composition preedit test
     input.dispatchEvent(insertedText(true));
     expect(sent).toEqual([]);
-    expect(input.value).toBe("にほ");
+    expect(input.value).toBe("にほ"); // allow-japanese: IME composition preedit test
 
-    input.value = "にほん";
-    input.dispatchEvent(composition("compositionend", "にほん"));
+    input.value = "にほん"; // allow-japanese: IME composition preedit test
+    input.dispatchEvent(composition("compositionend", "にほん")); // allow-japanese: IME composition preedit test
     expect(input.style.opacity).toBe("0");
     expect(input.style.clipPath).toBe("inset(50%)");
   });
@@ -134,17 +134,17 @@ describe("GhosttyWebAdapter input target", () => {
     adapter.onData((data) => sent.push(data));
 
     // `input` first (the usual browser order), then `compositionend`.
-    input.value = "日本";
+    input.value = "日本"; // allow-japanese: IME commit order test
     input.dispatchEvent(insertedText());
-    input.dispatchEvent(composition("compositionend", "日本"));
+    input.dispatchEvent(composition("compositionend", "日本")); // allow-japanese: IME commit order test
     await Promise.resolve();
-    expect(sent).toEqual(["日本"]);
+    expect(sent).toEqual(["日本"]); // allow-japanese: IME commit order test
 
     // `compositionend` first: the commit is picked up from the field.
-    input.value = "かん";
-    input.dispatchEvent(composition("compositionend", "かん"));
+    input.value = "かん"; // allow-japanese: IME commit order test
+    input.dispatchEvent(composition("compositionend", "かん")); // allow-japanese: IME commit order test
     await Promise.resolve();
-    expect(sent).toEqual(["日本", "かん"]);
+    expect(sent).toEqual(["日本", "かん"]); // allow-japanese: IME commit order test
   });
 
   it("stops beforeinput at the textarea so the wrapper cannot cancel it", async () => {
@@ -169,5 +169,20 @@ describe("GhosttyWebAdapter input target", () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(sent).toEqual(["\x7f"]);
+  });
+
+  it("does not mount a terminal if disposed while WASM init is pending", async () => {
+    const element = document.createElement("div");
+    document.body.append(element);
+    const adapter = new GhosttyWebAdapter();
+    adapter.mount(element);
+    adapter.dispose();
+
+    // Flush the mocked async `init()` promise and microtasks.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(element.querySelector("textarea")).toBeNull();
+    expect(element.querySelector("canvas")).toBeNull();
   });
 });

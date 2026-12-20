@@ -39,6 +39,17 @@
   let requestedSessionParam: string | null = null;
   let missingSessionParam = $state<string | null>(null);
   let redirecting = $state(false);
+  const workspaceKey = $derived(`${nodeId}\u0000${localPath ?? ""}`);
+
+  let lastWorkspaceKey: string | null = null;
+  $effect(() => {
+    if (lastWorkspaceKey === workspaceKey) return;
+    lastWorkspaceKey = workspaceKey;
+    fallbackSession = null;
+    requestedSessionParam = null;
+    missingSessionParam = null;
+    redirecting = false;
+  });
 
   /** Project binding for this node + path, if the project list has it. */
   const bindingInfo = $derived.by(() => {
@@ -269,7 +280,9 @@
     void goto(
       `${workspaceRoute(session.project_id, session.node_id, session.local_path)}?${params.toString()}`,
       { replace: true },
-    );
+    ).finally(() => {
+      redirecting = false;
+    });
   }
 
   /** Focuses the deep-linked chat tab once per session parameter. */
