@@ -1,7 +1,7 @@
 # FlexAgent (`fxg`) CI — documentation integrity
 #
-# Checks active state docs (`docs/*.md`, `docs/proposals/README.md`, `AGENTS.md`)
-# for broken relative links and stale references to removed CLI/cookie surfaces.
+# Checks active state docs (`docs/*.md`, `AGENTS.md`)
+# for broken relative links and stale references to removed CLI/cookie/doc surfaces.
 #
 # Draft pull requests are skipped; `ready_for_review` starts a full run.
 
@@ -40,15 +40,14 @@ jobs:
           import sys
 
           root = pathlib.Path(".")
-          active_docs = [root / "AGENTS.md", root / "docs" / "proposals" / "README.md"] + sorted(
-              (root / "docs").glob("*.md")
-          )
+          active_docs = [root / "AGENTS.md"] + sorted((root / "docs").glob("*.md"))
           link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
           stale_patterns = [
               (re.compile(r"\bfxg session\b"), "removed `fxg session` CLI reference"),
               (re.compile(r"\bfxg_session_node\b"), "removed `fxg_session_node` cookie reference"),
               (re.compile(r"\bdocs/backlog\.md\b"), "removed `docs/backlog.md` reference"),
               (re.compile(r"\bdocs/changelog/"), "removed `docs/changelog/` reference"),
+              (re.compile(r"\bdocs/proposals/"), "removed `docs/proposals/` reference"),
           ]
 
           errors = []
@@ -63,7 +62,7 @@ jobs:
                   if not resolved.exists():
                       errors.append(f"{doc}: broken relative link -> {target}")
 
-              # AGENTS.md §4 and development.md intentionally name `docs/changelog/` and `backlog.md` to forbid them.
+              # AGENTS.md §4 and development.md intentionally name retired directories to forbid them.
               if doc != root / "AGENTS.md" and doc != root / "docs" / "development.md":
                   for pattern, msg in stale_patterns:
                       if pattern.search(stripped):

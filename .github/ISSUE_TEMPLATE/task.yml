@@ -12,8 +12,8 @@ body:
   - type: input
     id: docs
     attributes:
-      label: Related Proposal or State Doc
-      placeholder: e.g. docs/proposals/2026-12-03-ade-workbench-ui.md
+      label: Related Proposal Issue or State Doc
+      placeholder: e.g. #60 or docs/03-protocol-and-api.md
   - type: textarea
     id: acceptance
     attributes:

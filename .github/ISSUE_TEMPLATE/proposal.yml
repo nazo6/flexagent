@@ -1,0 +1,38 @@
+name: Design Proposal / RFC
+description: Propose a cross-crate architecture change, breaking change, or multi-phase feature
+title: "[Proposal] "
+labels: ["proposal", "status:draft"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `[Proposal] <Concise Title>` for the title.
+        - **Open**: `status:draft` (under review) -> `status:accepted` (approved for implementation).
+        - **Done**: Promote invariants into State Docs (`docs/01`–`07`, `development.md`, `troubleshooting.md`) and close via `Closes #<issue>` (or close with `status:superseded` if replaced).
+  - type: textarea
+    id: background
+    attributes:
+      label: Background & Problem
+      description: What problem are we solving, and why now?
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Proposed Design & Decisions
+      description: Architecture, protocol/DB changes, alternatives considered, and key invariants.
+    validations:
+      required: true
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: Non-Goals
+      description: What is explicitly out of scope?
+  - type: textarea
+    id: state_docs
+    attributes:
+      label: State Docs & Phases
+      description: Which `docs/01`–`07` documents will be updated, and how will work be split into implementation issues/PRs?
+      value: |
+        - [ ] Update relevant state docs (`docs/01`–`07`)
+        - [ ] Split remaining phases into separate issues if partially implemented
