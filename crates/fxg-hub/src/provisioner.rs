@@ -613,6 +613,7 @@ async fn spawn_child(state: &HubState, request: SpawnRequest) -> Result<SpawnHan
         let mut hello_tx = Some(hello_tx);
         let mut stdout_lines = BufReader::new(stdout).lines();
         let mut stderr_lines = BufReader::new(stderr).lines();
+        let mut stderr_closed = false;
         let mut attached = false;
         let mut attached_conn_id: Option<String> = None;
 
@@ -627,7 +628,7 @@ async fn spawn_child(state: &HubState, request: SpawnRequest) -> Result<SpawnHan
                     }
                     break;
                 }
-                line = stderr_lines.next_line() => match line {
+                line = stderr_lines.next_line(), if !stderr_closed => match line {
                     Ok(Some(line)) => {
                         // Stream bootstrap logs to the UI as ephemeral events
                         if let Some(log) = &pump_log
@@ -648,9 +649,12 @@ async fn spawn_child(state: &HubState, request: SpawnRequest) -> Result<SpawnHan
                             None => tracing::debug!(node_id = pump_node_id, "{line}"),
                         }
                     }
-                    Ok(None) => {}
+                    Ok(None) => {
+                        stderr_closed = true;
+                    }
                     Err(err) => {
                         tracing::debug!(node_id = pump_node_id, "stderr read failed: {err}");
+                        stderr_closed = true;
                     }
                 },
                 line = stdout_lines.next_line() => match line {
