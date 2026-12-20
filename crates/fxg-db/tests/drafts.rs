@@ -236,3 +236,38 @@ async fn referenced_draft_blobs_include_tombstones() {
         "tombstones keep their blobs until physical purge"
     );
 }
+
+#[tokio::test]
+async fn update_draft_returns_none_after_delete_and_conflicts_on_stale_revision() {
+    let db = db().await;
+    let created = db.create_draft(&create("initial", None)).await.unwrap();
+
+    let updated = db
+        .update_draft(
+            created.draft_id.as_str(),
+            &update(created.revision, "updated"),
+        )
+        .await
+        .unwrap()
+        .expect("updated");
+    assert_eq!(updated.revision, created.revision + 1);
+
+    let conflict = db
+        .update_draft(
+            created.draft_id.as_str(),
+            &update(created.revision, "stale"),
+        )
+        .await
+        .expect_err("stale revision must conflict");
+    assert!(matches!(conflict, DbError::RevisionMismatch));
+
+    db.delete_draft(created.draft_id.as_str()).await.unwrap();
+    let missing = db
+        .update_draft(
+            created.draft_id.as_str(),
+            &update(updated.revision, "after delete"),
+        )
+        .await
+        .unwrap();
+    assert!(missing.is_none());
+}

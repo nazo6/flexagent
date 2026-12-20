@@ -188,11 +188,16 @@ pub async fn update_draft(
         )));
     }
     let expected = i64::try_from(request.expected_revision).unwrap_or(i64::MAX);
+    let attachments_json = attachments_to_json(&request.attachments)?;
+
+    // `BEGIN IMMEDIATE` takes the write lock before the revision SELECT so a
+    // concurrent delete/update cannot interleave or trigger `SQLITE_BUSY_SNAPSHOT`.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let current = sqlx::query_scalar!(
         r#"SELECT revision FROM drafts WHERE draft_id = ? AND deleted_at IS NULL"#,
         draft_id,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(current) = current else {
         return Ok(None);
@@ -201,9 +206,8 @@ pub async fn update_draft(
         return Err(DbError::RevisionMismatch);
     }
 
-    let attachments_json = attachments_to_json(&request.attachments)?;
     let now = now_ms();
-    let result = sqlx::query!(
+    sqlx::query!(
         r#"
         UPDATE drafts
            SET title = ?, body = ?, session_id = ?, project_id = ?, node_id = ?,
@@ -222,12 +226,9 @@ pub async fn update_draft(
         draft_id,
         expected,
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    if result.rows_affected() == 0 {
-        // Another writer won the race between the revision check and the update.
-        return Err(DbError::RevisionMismatch);
-    }
+    tx.commit().await?;
 
     get_draft(pool, draft_id).await
 }
