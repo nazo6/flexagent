@@ -1,0 +1,25 @@
+name: Task / Feature / Tech Debt
+description: Track a feature, improvement, or technical debt item
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary & Motivation
+      description: What needs to be built or changed, and why?
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Related Proposal or State Doc
+      placeholder: e.g. docs/proposals/2026-12-03-ade-workbench-ui.md
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: What does done look like?
+      value: |
+        - [ ] Implementation complete
+        - [ ] Tests added / updated
+        - [ ] State docs updated if invariants changed

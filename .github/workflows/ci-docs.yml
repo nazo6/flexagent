@@ -1,0 +1,77 @@
+# FlexAgent (`fxg`) CI — documentation integrity
+#
+# Checks active state docs (`docs/*.md`, `docs/proposals/README.md`, `AGENTS.md`)
+# for broken relative links and stale references to removed CLI/cookie surfaces.
+#
+# Draft pull requests are skipped; `ready_for_review` starts a full run.
+
+name: CI (docs)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "AGENTS.md"
+      - "docs/**"
+      - ".github/workflows/ci-docs.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "AGENTS.md"
+      - "docs/**"
+      - ".github/workflows/ci-docs.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: docs integrity
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check relative links and stale references in active docs
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(".")
+          active_docs = [root / "AGENTS.md", root / "docs" / "proposals" / "README.md"] + sorted(
+              (root / "docs").glob("*.md")
+          )
+          link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+          stale_patterns = [
+              (re.compile(r"\bfxg session\b"), "removed `fxg session` CLI reference"),
+              (re.compile(r"\bfxg_session_node\b"), "removed `fxg_session_node` cookie reference"),
+              (re.compile(r"\bdocs/backlog\.md\b"), "removed `docs/backlog.md` reference"),
+              (re.compile(r"\bdocs/changelog/"), "removed `docs/changelog/` reference"),
+          ]
+
+          errors = []
+          for doc in active_docs:
+              text = doc.read_text(encoding="utf-8")
+              stripped = re.sub(r"```.*?```", "", text, flags=re.S)
+              for match in link_re.finditer(stripped):
+                  target = match.group(1).split("#", 1)[0].strip()
+                  if not target or target.startswith(("http://", "https://", "mailto:")):
+                      continue
+                  resolved = (doc.parent / target).resolve()
+                  if not resolved.exists():
+                      errors.append(f"{doc}: broken relative link -> {target}")
+
+              # AGENTS.md §4 and development.md intentionally name `docs/changelog/` and `backlog.md` to forbid them.
+              if doc != root / "AGENTS.md" and doc != root / "docs" / "development.md":
+                  for pattern, msg in stale_patterns:
+                      if pattern.search(stripped):
+                          errors.append(f"{doc}: {msg}")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Checked {len(active_docs)} active documentation files: OK")
+          PY

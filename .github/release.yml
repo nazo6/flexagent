@@ -1,0 +1,22 @@
+changelog:
+  exclude:
+    labels:
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Features & Enhancements
+      labels:
+        - enhancement
+    - title: Type Safety & Refactoring
+      labels:
+        - tech-debt
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Other Changes
+      labels:
+        - "*"
