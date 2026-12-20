@@ -63,7 +63,6 @@ impl DaemonState {
             token_configured: self.pairing_token().is_some(),
             revision: pairing.revision,
             connection: self.hub_link(),
-            sessions_truncated: self.sessions_truncated(),
         })
     }
 

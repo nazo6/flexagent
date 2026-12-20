@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT session_id AS \"session_id!: SessionId\",\n               project_id AS \"project_id!: ProjectId\",\n               last_node_seq\n          FROM sessions\n         WHERE deleted_at IS NULL\n           AND hub_deleted_at IS NULL\n           AND session_id > ?\n         ORDER BY session_id ASC\n         LIMIT ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!: SessionId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "project_id!: ProjectId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "last_node_seq",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_node_seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "f7b0dfe57e3cae836e022a3fd6b6736522985afe5bb4dfbbb28d17f77260332f"
+}

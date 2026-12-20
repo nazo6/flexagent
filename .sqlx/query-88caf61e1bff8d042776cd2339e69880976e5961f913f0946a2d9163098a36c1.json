@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE session_organization\n           SET archived_at = NULL,\n               updated_at = ?\n         WHERE session_id = ?\n           AND archived_at IS NOT NULL\n           AND archived_at < ?\n        RETURNING pinned_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "pinned_at",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_organization",
+            "name": "pinned_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "88caf61e1bff8d042776cd2339e69880976e5961f913f0946a2d9163098a36c1"
+}

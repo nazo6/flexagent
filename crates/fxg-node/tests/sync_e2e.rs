@@ -2074,8 +2074,6 @@ async fn node_hello_protocol_mismatch_receives_hello_rejected() {
         projects: Vec::new(),
         projects_complete: true,
         state_revision: 0,
-        sessions: Vec::new(),
-        sessions_truncated: false,
     };
     socket
         .send(WsMessage::Text(
@@ -2209,6 +2207,111 @@ async fn wait_for_backlog(db: &Db, session_id: &str, expected: usize) {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handshake_pages_more_than_one_thousand_sessions() {
+    let server_home = tempfile::tempdir().expect("server home");
+    let node_home = tempfile::tempdir().expect("node home");
+    let port = reserve_port();
+    let server_url = format!("ws://127.0.0.1:{port}/api/v1/node/ws");
+    let token = issue_node_token(server_home.path(), "many-node").await;
+    let agent = MockAgent::default();
+
+    let node = start_node(node_home.path(), "many-node", None, None, &agent).await;
+    // Seed many sessions (more than the old 1000-session NodeHello limit).
+    let node_db = Db::open(
+        &Paths::portable(node_home.path(), Role::Node).db_path(),
+        Role::Node,
+    )
+    .await
+    .expect("node db");
+    const SESSION_COUNT: usize = 1005;
+    let mut events = Vec::with_capacity(SESSION_COUNT);
+    let mut session_ids = Vec::with_capacity(SESSION_COUNT);
+    let now = fxg_protocol::util::now_ms();
+    for index in 0..SESSION_COUNT {
+        let session_id = fxg_protocol::util::uuid_v7();
+        session_ids.push(session_id.clone());
+        events.push(fxg_protocol::events::SessionEventEnvelope {
+            event_id: fxg_protocol::util::uuid_v7().into(),
+            session_id: session_id.clone().into(),
+            node_seq: 1,
+            created_at: now + index as i64,
+            payload: UnifiedEventPayload::SessionCreated {
+                node_id: "many-node".into(),
+                project_id: "github.com/nazo6/many".into(),
+                project_name: "many".to_owned(),
+                local_path: "/tmp/many".to_owned(),
+                git_branch: Some("main".to_owned()),
+                is_worktree: false,
+                agent_id: "mock".to_owned(),
+                parent_session_id: None,
+                title: format!("Many {index}"),
+            },
+        });
+    }
+    node_db.append_events(&events).await.expect("seed sessions");
+    node.shutdown();
+    tokio::time::timeout(Duration::from_secs(10), node.wait())
+        .await
+        .expect("node stop");
+    drop(node_db);
+
+    let server = start_hub(server_home.path(), port).await;
+    let node = start_node(
+        node_home.path(),
+        "many-node",
+        Some(server_url),
+        Some(token),
+        &agent,
+    )
+    .await;
+    let server_db = Db::open(
+        &Paths::portable(server_home.path(), Role::Hub).db_path(),
+        Role::Hub,
+    )
+    .await
+    .expect("server db");
+    let expected = SESSION_COUNT as u64;
+    wait_until(
+        "all sessions resynced over paging",
+        Duration::from_secs(60),
+        || async {
+            let count = server_db
+                .count_sessions(&fxg_db::SessionFilter {
+                    archive_state: fxg_protocol::common::ArchiveState::All,
+                    ..fxg_db::SessionFilter::default()
+                })
+                .await
+                .unwrap_or(0);
+            count == expected
+        },
+    )
+    .await;
+    let synced = server_db
+        .count_sessions(&fxg_db::SessionFilter {
+            archive_state: fxg_protocol::common::ArchiveState::All,
+            ..fxg_db::SessionFilter::default()
+        })
+        .await
+        .expect("count sessions");
+    assert_eq!(synced, expected);
+    let session = server_db
+        .get_session(&session_ids[0])
+        .await
+        .expect("get session")
+        .expect("first session");
+    assert_eq!(session.title, "Many 0");
+
+    node.shutdown();
+    tokio::time::timeout(Duration::from_secs(10), node.wait())
+        .await
+        .expect("node stop");
+    server.shutdown();
+    tokio::time::timeout(Duration::from_secs(10), server.wait())
+        .await
+        .expect("server stop");
 }
 
 #[tokio::test(flavor = "multi_thread")]

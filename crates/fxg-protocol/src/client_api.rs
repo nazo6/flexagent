@@ -1771,6 +1771,8 @@ pub struct WorkspaceGitStatusResponse {
     pub is_repository: bool,
     /// Current branch (`None` when detached or not a repository)
     pub branch: Option<String>,
+    /// Current HEAD commit (`None` for a non-repository or unborn branch)
+    pub head_commit: Option<String>,
     /// Commits ahead of the upstream
     pub ahead: u32,
     /// Commits behind the upstream

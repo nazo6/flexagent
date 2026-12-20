@@ -1,6 +1,6 @@
 //! Session lifecycle operations and their node / project resolution helpers.
 
-use crate::api::{ApiError, ClientInfo};
+use crate::api::{ApiError, ClientEvent, ClientInfo};
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{
     CreateSessionRequest, CreateSessionResponse, RespondElicitationRequest,
@@ -8,7 +8,7 @@ use fxg_protocol::client_api::{
     ResumeSessionRequest, ResumeSessionResponse, SessionOrganizationResponse, SessionRenameRequest,
     SessionRenameResponse, UpdateSessionOrganizationRequest,
 };
-use fxg_protocol::common::{ErrorCode, WorktreeAction};
+use fxg_protocol::common::{ErrorCode, NodeLifecycleStatus, WorktreeAction};
 use fxg_protocol::node_hub::{HubToNodeMsg, NodeRpcRequest, NodeRpcResponse};
 use fxg_protocol::util::uuid_v7;
 
@@ -74,12 +74,11 @@ impl HubState {
         let pending = self
             .inner
             .db
-            .pending_permissions()
+            .find_permission_request(session_id, request_id)
             .await
             .map_err(ApiError::from)?;
         if let Some(entry) = pending
-            .iter()
-            .find(|entry| entry.session_id.as_str() == session_id && entry.request_id == request_id)
+            && entry.status == fxg_protocol::common::PermissionRequestStatus::Pending
             && let Some(option) = entry.options.iter().find(|option| option.kind.is_always())
         {
             return Ok(option.option_id.clone());
@@ -189,6 +188,17 @@ impl HubState {
                 })
                 .await
             {
+                if let Err(cleanup) = self
+                    .db()
+                    .discard_provisional_session(session_id.as_str(), node_id.as_str())
+                    .await
+                {
+                    tracing::warn!(
+                        session_id = session_id.as_str(),
+                        node_id = node_id.as_str(),
+                        "failed to discard provisional state after insert failure: {cleanup}"
+                    );
+                }
                 return Err(ApiError::from(err));
             }
 
@@ -223,7 +233,24 @@ impl HubState {
                 }),
             )
             .await;
-            spawn_result?;
+            if let Err(err) = spawn_result {
+                // The child process never started, so no node event/pump exists to
+                // clean up: discard the provisional projection row and node here.
+                match self
+                    .inner
+                    .db
+                    .discard_provisional_session(session_id.as_str(), node_id.as_str())
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(cleanup) => tracing::warn!(
+                        session_id = session_id.as_str(),
+                        node_id = node_id.as_str(),
+                        "failed to discard provisional session after spawn failure: {cleanup}"
+                    ),
+                }
+                return Err(err);
+            }
 
             self.record_audit(
                 fxg_db::audit::actions::SESSION_START,
@@ -687,22 +714,63 @@ impl HubState {
         session_id: &str,
         client: ClientInfo,
     ) -> Result<(), ApiError> {
-        // Relay to the executing node (existence check / offline is returned by `session_node`)
-        let node_id = self
-            .session_node(&fxg_protocol::SessionId::from(session_id))
+        let session = self
+            .inner
+            .db
+            .get_session(session_id)
+            .await
+            .map_err(ApiError::from)?
+            .ok_or_else(|| ApiError::not_found(format!("session not found: {session_id}")))?;
+        let node_id = session.node_id;
+        let hub_owned_delete = !self.inner.hub.is_online(&node_id).await;
+        if !hub_owned_delete {
+            self.node_rpc(
+                &node_id,
+                NodeRpcRequest::DeleteSession {
+                    session_id: session_id.into(),
+                },
+            )
             .await?;
-        self.node_rpc(
-            &node_id,
-            NodeRpcRequest::DeleteSession {
-                session_id: session_id.into(),
-            },
-        )
-        .await?;
+        } else {
+            let node = self
+                .inner
+                .db
+                .get_node(node_id.as_str())
+                .await
+                .map_err(ApiError::from)?;
+            let can_hub_delete = node.as_ref().is_some_and(|node| {
+                node.is_ephemeral && node.lifecycle_status == NodeLifecycleStatus::Terminated
+            });
+            if !can_hub_delete {
+                return Err(ApiError::node_offline(
+                    node_id.as_str(),
+                    format!("node is offline: {node_id}"),
+                ));
+            }
+            let deleted = self
+                .inner
+                .db
+                .hub_delete_session(session_id)
+                .await
+                .map_err(ApiError::from)?;
+            if !deleted {
+                return Err(ApiError::not_found(format!(
+                    "session not found: {session_id}"
+                )));
+            }
+            self.inner.hub.forget_session_owner(session_id).await;
+            fxg_protocol::discard_with!(
+                self.inner
+                    .client_events
+                    .send(ClientEvent::SessionsInvalidated),
+                "broadcast a hub-owned session deletion"
+            );
+        }
         self.record_audit(
             fxg_db::audit::actions::SESSION_DELETE,
             &client,
             Some(session_id),
-            serde_json::json!({ "node_id": node_id }),
+            serde_json::json!({ "node_id": node_id, "hub_owned": hub_owned_delete }),
         )
         .await;
         Ok(())

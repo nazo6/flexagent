@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT 1 AS \"found!: i64\" FROM sessions WHERE session_id = ? AND deleted_at IS NULL",
+  "query": "SELECT 1 AS \"found!: i64\" FROM sessions WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "91d1a8e91ce3c2c3735d17d2918904412994174ed903e6d6dd9b1826b2609ead"
+  "hash": "14f70d9593c5116262286449625152e7169b6af4adfd0d117bce57c0bcf05fe7"
 }

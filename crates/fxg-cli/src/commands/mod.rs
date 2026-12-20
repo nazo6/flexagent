@@ -8,6 +8,7 @@
 //! `docs/proposals/2026-11-30-hub-only-client-surface.md` §7).
 
 mod agents;
+mod backup;
 mod doctor;
 mod hub;
 mod internal;
@@ -17,6 +18,7 @@ mod service;
 mod up;
 
 pub use agents::*;
+pub use backup::*;
 pub use doctor::*;
 pub use hub::*;
 pub use internal::*;

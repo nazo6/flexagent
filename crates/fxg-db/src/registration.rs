@@ -172,6 +172,313 @@ pub async fn upsert_node(pool: &SqlitePool, record: &NodeRecord) -> Result<(), D
     Ok(())
 }
 
+/// Summary of the hub startup reconciliation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HubStartupReconciliation {
+    /// Nodes that were marked offline
+    pub offline_nodes: u64,
+    /// Ephemeral nodes marked terminated
+    pub terminated_ephemeral_nodes: u64,
+    /// Project bindings removed from terminated ephemeral nodes
+    pub pruned_bindings: u64,
+    /// Stale active sessions moved to stopped
+    pub stopped_sessions: u64,
+}
+
+/// Reconciles persisted hub state with the fact that no node connection
+/// survived a hub restart.
+///
+/// Regular nodes reconnect and report again, while a temporary VM's stdio
+/// connection cannot be reattached; its stale session runs are marked stopped
+/// so clients do not see sessions stuck in an active state forever.
+pub async fn reconcile_hub_startup(pool: &SqlitePool) -> Result<HubStartupReconciliation, DbError> {
+    let now = now_ms();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let offline_nodes = sqlx::query!(r#"UPDATE nodes SET is_online = 0 WHERE is_online != 0"#,)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    let terminated_ephemeral_nodes = sqlx::query!(
+        r#"
+        UPDATE nodes
+           SET lifecycle_status = 'terminated'
+         WHERE is_ephemeral = 1 AND lifecycle_status != 'terminated'
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let pruned_bindings = sqlx::query!(
+        r#"
+        DELETE FROM project_node_bindings
+         WHERE node_id IN (
+             SELECT node_id FROM nodes
+              WHERE is_ephemeral = 1 AND lifecycle_status = 'terminated'
+         )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let stopped_sessions = sqlx::query!(
+        r#"
+        UPDATE sessions
+           SET status = 'stopped',
+               updated_at = MAX(updated_at, ?)
+         WHERE deleted_at IS NULL
+           AND hub_deleted_at IS NULL
+           AND status IN ('provisioning', 'idle', 'running', 'waiting_permission', 'waiting_input')
+           AND node_id IN (
+               SELECT node_id FROM nodes
+                WHERE is_ephemeral = 1 AND lifecycle_status = 'terminated'
+           )
+        "#,
+        now,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    sqlx::query!(
+        r#"
+        DELETE FROM permission_requests
+         WHERE session_id IN (
+             SELECT s.session_id
+               FROM sessions s
+               JOIN nodes n ON n.node_id = s.node_id
+              WHERE n.is_ephemeral = 1 AND n.lifecycle_status = 'terminated'
+         )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        r#"
+        DELETE FROM elicitation_requests
+         WHERE session_id IN (
+             SELECT s.session_id
+               FROM sessions s
+               JOIN nodes n ON n.node_id = s.node_id
+              WHERE n.is_ephemeral = 1 AND n.lifecycle_status = 'terminated'
+         )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if pruned_bindings > 0 {
+        delete_orphan_projects(pool).await?;
+    }
+    Ok(HubStartupReconciliation {
+        offline_nodes,
+        terminated_ephemeral_nodes,
+        pruned_bindings,
+        stopped_sessions,
+    })
+}
+
+/// Removes project bindings reported by an ephemeral node that has terminated.
+///
+/// Sessions keep their historical `local_path` and remain addressable as
+/// session-only workspaces; the dead VM path must not stay in project bindings.
+pub async fn prune_ephemeral_node_bindings(
+    pool: &SqlitePool,
+    node_id: &str,
+) -> Result<u64, DbError> {
+    let deleted = sqlx::query!(
+        r#"
+        DELETE FROM project_node_bindings
+         WHERE node_id = ?
+           AND EXISTS (
+               SELECT 1 FROM nodes
+                WHERE node_id = ? AND is_ephemeral = 1
+           )
+        "#,
+        node_id,
+        node_id,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if deleted > 0 {
+        delete_orphan_projects(pool).await?;
+    }
+    Ok(deleted)
+}
+
+/// Retention window for hub-owned deletion tombstones of ephemeral sessions.
+pub const EPHEMERAL_DELETED_SESSION_RETENTION_DAYS: i64 = 30;
+
+/// Summary of one stale ephemeral-state cleanup pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EphemeralCleanup {
+    /// Project bindings removed
+    pub bindings: u64,
+    /// Hub-deleted ephemeral session rows physically removed
+    pub sessions: u64,
+    /// Terminated ephemeral node rows physically removed
+    pub nodes: u64,
+}
+
+/// Prunes terminated ephemeral bindings, old hub-deleted ephemeral sessions,
+/// and unused terminated ephemeral node rows.
+pub async fn prune_stale_ephemeral_state(
+    pool: &SqlitePool,
+    now: i64,
+) -> Result<EphemeralCleanup, DbError> {
+    let cutoff = now.saturating_sub(EPHEMERAL_DELETED_SESSION_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let bindings = sqlx::query!(
+        r#"
+        DELETE FROM project_node_bindings
+         WHERE node_id IN (
+             SELECT node_id FROM nodes
+              WHERE is_ephemeral = 1 AND lifecycle_status = 'terminated'
+         )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let sessions = sqlx::query!(
+        r#"
+        DELETE FROM sessions
+         WHERE hub_deleted_at IS NOT NULL
+           AND hub_deleted_at < ?
+           AND node_id IN (SELECT node_id FROM nodes WHERE is_ephemeral = 1)
+           AND NOT EXISTS (
+               SELECT 1 FROM sessions child
+                WHERE child.parent_session_id = sessions.session_id
+           )
+        "#,
+        cutoff,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let nodes = sqlx::query!(
+        r#"
+        DELETE FROM nodes
+         WHERE is_ephemeral = 1
+           AND lifecycle_status = 'terminated'
+           AND NOT EXISTS (SELECT 1 FROM sessions WHERE node_id = nodes.node_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM project_node_bindings WHERE node_id = nodes.node_id
+           )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    if bindings > 0 || sessions > 0 {
+        delete_orphan_projects(pool).await?;
+    }
+    Ok(EphemeralCleanup {
+        bindings,
+        sessions,
+        nodes,
+    })
+}
+
+/// Removes a provisional session and its ephemeral node after a spawn failure.
+///
+/// Only rows that never received a node event (`last_node_seq = 0`) are
+/// removed. Returns whether the provisional session was deleted.
+pub async fn discard_provisional_session(
+    pool: &SqlitePool,
+    session_id: &str,
+    node_id: &str,
+) -> Result<bool, DbError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let removed = sqlx::query!(
+        r#"
+        DELETE FROM sessions
+         WHERE session_id = ?
+           AND last_node_seq = 0
+           AND deleted_at IS NULL
+           AND hub_deleted_at IS NULL
+        "#,
+        session_id,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    let node_removed = sqlx::query!(
+        r#"
+        DELETE FROM nodes
+         WHERE node_id = ?
+           AND is_ephemeral = 1
+           AND NOT EXISTS (SELECT 1 FROM sessions WHERE node_id = ?)
+        "#,
+        node_id,
+        node_id,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    tx.commit().await?;
+    if removed || node_removed {
+        delete_orphan_projects(pool).await?;
+    }
+    Ok(removed)
+}
+
+/// Records a hub-owned deletion tombstone for a session whose node is gone.
+///
+/// Purges the conversation events and pending requests like a node-originated
+/// `SessionDeleted`; the `hub_deleted_at` marker survives projection rebuilds.
+pub async fn hub_delete_session(pool: &SqlitePool, session_id: &str) -> Result<bool, DbError> {
+    let now = now_ms();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let updated = sqlx::query!(
+        r#"
+        UPDATE sessions
+           SET hub_deleted_at = ?,
+               updated_at = MAX(updated_at, ?)
+         WHERE session_id = ?
+           AND deleted_at IS NULL
+           AND hub_deleted_at IS NULL
+        RETURNING session_id AS "session_id!"
+        "#,
+        now,
+        now,
+        session_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if updated.is_none() {
+        return Ok(false);
+    }
+    sqlx::query!(
+        r#"DELETE FROM session_events WHERE session_id = ?"#,
+        session_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        r#"DELETE FROM permission_requests WHERE session_id = ?"#,
+        session_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        r#"DELETE FROM elicitation_requests WHERE session_id = ?"#,
+        session_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        r#"DELETE FROM session_organization WHERE session_id = ?"#,
+        session_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// Updates the node's lifecycle state (ephemeral VM provisioning / terminated, etc.).
 pub async fn set_node_lifecycle(
     pool: &SqlitePool,

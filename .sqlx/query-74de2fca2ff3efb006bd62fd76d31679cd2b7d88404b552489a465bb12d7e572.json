@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE nodes SET is_online = 0 WHERE is_online != 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "74de2fca2ff3efb006bd62fd76d31679cd2b7d88404b552489a465bb12d7e572"
+}

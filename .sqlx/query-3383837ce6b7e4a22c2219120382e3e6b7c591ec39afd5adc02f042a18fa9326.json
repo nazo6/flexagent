@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        DELETE FROM nodes\n         WHERE node_id = ?\n           AND is_ephemeral = 1\n           AND NOT EXISTS (SELECT 1 FROM sessions WHERE node_id = ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3383837ce6b7e4a22c2219120382e3e6b7c591ec39afd5adc02f042a18fa9326"
+}

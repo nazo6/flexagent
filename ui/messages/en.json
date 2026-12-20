@@ -943,7 +943,6 @@
   "settings_pairing_token_hint": "Issue a token on the hub (Settings > General > Node pairing, or `fxg hub pairing-token issue <node-id>`).",
   "settings_pairing_token_placeholder": "Token issued on the hub",
   "settings_pairing_title": "Hub connection",
-  "settings_pairing_truncated": "More than 1000 sessions are not migrated to a new hub; the remaining sessions stay on the source hub.",
   "settings_node_manual_setup_hint": "Open the node's Web UI (http://localhost:7860), go to Settings > Hub pairing, and enter the hub address and this token.",
   "settings_tab_pairing": "Hub pairing",
   "settings_tab_process": "Process",

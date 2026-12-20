@@ -200,14 +200,18 @@ UI のエラーバナー「Details」からは、このページの対応する�
 ## DB_CORRUPT
 
 - **原因**: DB の JSON / 列挙値 / `node_seq` が壊れている。
-- **確認**: エラーの `details`、`node.db` / `hub.db` の整合性。
-- **復旧**: バックアップから復元する。`fxg doctor` で検査できる。
+- **確認**: エラーの `details`、`fxg doctor` の node.db / hub.db の `quick_check` 結果。
+- **復旧**: `fxg backup` で取得したバックアップから `fxg restore <dir>` で復元する
+  （node / hub を停止してから実行し、復元後に `fxg doctor` で検査する）。
 
 ## PROVISIONER_FAILED
 
 - **原因**: 一時 VM の起動・プロビジョニング・ハンドシェイクに失敗した。
 - **確認**: プロビジョナーのテスト実行とログ。
 - **復旧**: プロビジョナー設定（認証・イメージ・ネットワーク）を修正して再試行する。
+  プロビジョナー起動前に失敗した provisional セッションは自動的に破棄され、ハブ再起動で
+  取り残された一時VMセッションは `stopped` / `terminated` に整合される。終了済み一時VMの
+  セッションはオフラインでも UI / API から削除できる。
 
 ## VERSION_MISMATCH
 

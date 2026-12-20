@@ -1438,8 +1438,6 @@ export type PairingSettings = {
 	revision: number,
 	/**  Current node ⇔ hub link state */
 	connection: HubLinkStatus,
-	/**  Whether the last `NodeHello` hit the session reporting limit */
-	sessions_truncated: boolean,
 };
 
 /**  An option of a permission approval (ACP `PermissionOption`). */
@@ -3536,6 +3534,8 @@ export type WorkspaceGitStatusResponse = {
 	is_repository: boolean,
 	/**  Current branch (`None` when detached or not a repository) */
 	branch: string | null,
+	/**  Current HEAD commit (`None` for a non-repository or unborn branch) */
+	head_commit: string | null,
 	/**  Commits ahead of the upstream */
 	ahead: number,
 	/**  Commits behind the upstream */

@@ -37,8 +37,9 @@ use crate::{CommandId, NodeId, ProjectId, SecretId, SessionId};
 /// The node and the hub must come from the same `fxg` release. A node
 /// with a mismatching protocol version is rejected at `NodeHello`; backward
 /// compatibility shims are intentionally not provided.
-pub const PROTOCOL_VERSION: u32 = 4;
-/// Synchronization state of a session held by the node (reported in `NodeHello`).
+pub const PROTOCOL_VERSION: u32 = 5;
+/// Synchronization state of a session held by the node (reported by the paged
+/// `ListSessionSyncStates` / `SessionSyncStates` handshake).
 ///
 /// The hub compares it with `last_node_seq` in its own DB and returns
 /// [`HubToNodeMsg::ResyncRequest`] when something is missing or lagging.
@@ -601,7 +602,8 @@ pub enum NodeRpcOutcome {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum NodeToHubMsg {
     /// Handshake right after connecting
-    /// (reports node information, project bindings and session sync states).
+    /// (reports node information and project bindings; session sync states
+    /// follow through paged `ListSessionSyncStates` requests).
     NodeHello {
         /// Node ID (the hub verifies that it matches the token's target)
         node_id: NodeId,
@@ -625,11 +627,16 @@ pub enum NodeToHubMsg {
         projects_complete: bool,
         /// Monotonically increasing revision of the node's reported state
         state_revision: u64,
-        /// Session sync states
+    },
+    /// One page of session sync states (response to
+    /// [`HubToNodeMsg::ListSessionSyncStates`]).
+    SessionSyncStates {
+        /// Monotonically increasing revision of the node's reported state
+        state_revision: u64,
+        /// Session states ordered by `session_id` ascending
         sessions: Vec<SessionSyncState>,
-        /// Whether `sessions` hit the node's reporting limit (more sessions exist)
-        #[serde(default)]
-        sessions_truncated: bool,
+        /// Exclusive cursor for the next page (`None` = no more sessions)
+        next: Option<SessionId>,
     },
     /// Sends a batch of persisted events (store-and-forward outbox).
     ///
@@ -771,6 +778,14 @@ pub enum HubToNodeMsg {
     ResyncRequest {
         /// Sessions to resend
         sessions: Vec<ResyncTarget>,
+    },
+    /// Requests one page of session sync states during the handshake or a
+    /// `NodeHello` refresh.
+    ListSessionSyncStates {
+        /// Exclusive cursor for the next page (`None` = first page)
+        after_session_id: Option<SessionId>,
+        /// Maximum number of states per page
+        limit: u32,
     },
     /// Request from a client (web / Android) to start a new session.
     StartSession {
@@ -955,12 +970,18 @@ mod tests {
                     projects: vec![],
                     projects_complete: true,
                     state_revision: 0,
+                },
+            ),
+            (
+                "session_sync_states",
+                NodeToHubMsg::SessionSyncStates {
+                    state_revision: 2,
                     sessions: vec![SessionSyncState {
                         session_id: "s1".into(),
                         project_id: "p1".into(),
                         last_node_seq: 3,
                     }],
-                    sessions_truncated: false,
+                    next: Some("s1".into()),
                 },
             ),
             (
@@ -1033,6 +1054,13 @@ mod tests {
     #[test]
     fn hub_to_node_wire_tags_and_roundtrip() {
         let cases: &[(&str, HubToNodeMsg)] = &[
+            (
+                "list_session_sync_states",
+                HubToNodeMsg::ListSessionSyncStates {
+                    after_session_id: Some("s1".into()),
+                    limit: 500,
+                },
+            ),
             (
                 "hello_rejected",
                 HubToNodeMsg::HelloRejected {
@@ -1198,8 +1226,6 @@ mod tests {
             projects: vec![],
             projects_complete: true,
             state_revision: 0,
-            sessions: vec![],
-            sessions_truncated: false,
         };
         let mut json = serde_json::to_value(&msg).unwrap();
         json.as_object_mut().unwrap().remove("protocol_version");

@@ -94,6 +94,21 @@ impl HubState {
     pub async fn new(options: HubOptions) -> Result<Self, HubError> {
         options.paths.ensure_dirs()?;
         let db = Db::open(&options.paths.db_path(), Role::Hub).await?;
+        let reconciled = db.reconcile_hub_startup().await?;
+        if reconciled.offline_nodes
+            + reconciled.terminated_ephemeral_nodes
+            + reconciled.pruned_bindings
+            + reconciled.stopped_sessions
+            > 0
+        {
+            tracing::info!(
+                offline_nodes = reconciled.offline_nodes,
+                terminated_ephemeral_nodes = reconciled.terminated_ephemeral_nodes,
+                pruned_bindings = reconciled.pruned_bindings,
+                stopped_sessions = reconciled.stopped_sessions,
+                "reconciled stale node and session state after hub restart"
+            );
+        }
         let auth_token = auth::load_or_create_token(&options.paths.auth_token_path())?;
         let (client_events, _) = broadcast::channel(CLIENT_EVENT_CAPACITY);
         let hub = NodeHub::new(db.clone(), client_events.clone());

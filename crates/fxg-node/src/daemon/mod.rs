@@ -210,8 +210,6 @@ struct Inner {
     hub_link: watch::Sender<HubLinkStatus>,
     /// Connection target of the outbox sync worker (`None` = unpaired)
     hub_target: watch::Sender<Option<crate::sync::HubTarget>>,
-    /// Whether the last `NodeHello` hit the session reporting limit
-    sessions_truncated: std::sync::atomic::AtomicBool,
     /// `NodeHello` resend trigger (on worktree changes / project registration)
     hello_refresh: tokio::sync::Notify,
     /// Serializes workspace file writes so the optimistic-lock check and the
@@ -347,7 +345,6 @@ impl DaemonState {
                 hub_pty_attachments: std::sync::Mutex::new(std::collections::HashMap::new()),
                 hub_link: watch::channel(initial_hub_link).0,
                 hub_target: watch::channel(None).0,
-                sessions_truncated: std::sync::atomic::AtomicBool::new(false),
                 hello_refresh: tokio::sync::Notify::new(),
                 workspace_write_lock: tokio::sync::Mutex::new(()),
                 diagnostics_counters: std::sync::Arc::new(fxg_runtime::DiagnosticsCounters::new()),
@@ -536,20 +533,6 @@ impl DaemonState {
     /// Replaces the outbox sync target (pairing only).
     pub(crate) fn set_hub_target(&self, target: Option<crate::sync::HubTarget>) {
         self.inner.hub_target.send_replace(target);
-    }
-
-    /// Whether the last `NodeHello` hit the session reporting limit.
-    pub fn sessions_truncated(&self) -> bool {
-        self.inner
-            .sessions_truncated
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Records whether the last `NodeHello` hit the session reporting limit.
-    pub(crate) fn set_sessions_truncated(&self, truncated: bool) {
-        self.inner
-            .sessions_truncated
-            .store(truncated, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Requests a resend of `NodeHello` (reports project bindings on worktree changes etc.).

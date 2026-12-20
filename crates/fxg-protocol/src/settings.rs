@@ -385,8 +385,6 @@ pub struct PairingSettings {
     pub revision: u64,
     /// Current node ⇔ hub link state
     pub connection: crate::client_api::HubLinkStatus,
-    /// Whether the last `NodeHello` hit the session reporting limit
-    pub sessions_truncated: bool,
 }
 
 /// `PUT /api/v1/nodes/{node_id}/settings/pairing` request.

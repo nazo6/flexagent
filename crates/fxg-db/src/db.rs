@@ -187,6 +187,41 @@ impl Db {
         registration::upsert_node(&self.pool, record).await
     }
 
+    /// Reconciles persisted state after a hub restart (see
+    /// [`registration::reconcile_hub_startup`]).
+    pub async fn reconcile_hub_startup(
+        &self,
+    ) -> Result<registration::HubStartupReconciliation, DbError> {
+        registration::reconcile_hub_startup(&self.pool).await
+    }
+
+    /// Removes a provisional session and its ephemeral node after a spawn failure.
+    pub async fn discard_provisional_session(
+        &self,
+        session_id: &str,
+        node_id: &str,
+    ) -> Result<bool, DbError> {
+        registration::discard_provisional_session(&self.pool, session_id, node_id).await
+    }
+
+    /// Records a hub-owned deletion tombstone and purges conversation data.
+    pub async fn hub_delete_session(&self, session_id: &str) -> Result<bool, DbError> {
+        registration::hub_delete_session(&self.pool, session_id).await
+    }
+
+    /// Removes bindings reported by a terminated ephemeral node.
+    pub async fn prune_ephemeral_node_bindings(&self, node_id: &str) -> Result<u64, DbError> {
+        registration::prune_ephemeral_node_bindings(&self.pool, node_id).await
+    }
+
+    /// Prunes stale terminated ephemeral nodes, bindings, and old deletion tombstones.
+    pub async fn prune_stale_ephemeral_state(
+        &self,
+        now: i64,
+    ) -> Result<registration::EphemeralCleanup, DbError> {
+        registration::prune_stale_ephemeral_state(&self.pool, now).await
+    }
+
     /// Updates the node's online state.
     pub async fn set_node_online(&self, node_id: &str, is_online: bool) -> Result<(), DbError> {
         registration::set_node_online(&self.pool, node_id, is_online).await
@@ -351,6 +386,15 @@ impl Db {
         queries::list_session_sync_states(&self.pool, filter).await
     }
 
+    /// One page of session sync states for the paged `NodeHello` handshake.
+    pub async fn list_session_sync_states_after(
+        &self,
+        after_session_id: Option<&str>,
+        limit: u32,
+    ) -> Result<(Vec<SessionSyncState>, Option<fxg_protocol::SessionId>), DbError> {
+        queries::list_session_sync_states_after(&self.pool, after_session_id, limit).await
+    }
+
     /// `local_path` values of the sessions matching the filter.
     pub async fn list_session_local_paths(
         &self,
@@ -488,6 +532,11 @@ impl Db {
         queries::list_nodes(&self.pool).await
     }
 
+    /// One node summary (`None` when not registered).
+    pub async fn get_node(&self, node_id: &str) -> Result<Option<NodeSummary>, DbError> {
+        queries::get_node(&self.pool, node_id).await
+    }
+
     /// Unresolved (`pending`) permission requests (global approval inbox).
     pub async fn pending_permissions(&self) -> Result<Vec<PermissionRequestEntry>, DbError> {
         queries::pending_permissions(&self.pool).await
@@ -502,6 +551,14 @@ impl Db {
         queries::find_permission_request(&self.pool, session_id, request_id).await
     }
 
+    /// Unresolved (`pending`) permission requests of one session.
+    pub async fn pending_permissions_for_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<PermissionRequestEntry>, DbError> {
+        queries::pending_permissions_for_session(&self.pool, session_id).await
+    }
+
     /// Unresolved (`pending`) elicitation requests (question inbox).
     pub async fn pending_elicitations(&self) -> Result<Vec<ElicitationRequestEntry>, DbError> {
         queries::pending_elicitations(&self.pool).await
@@ -514,6 +571,14 @@ impl Db {
         elicitation_id: &str,
     ) -> Result<Option<ElicitationRequestEntry>, DbError> {
         queries::find_elicitation_request(&self.pool, session_id, elicitation_id).await
+    }
+
+    /// Unresolved (`pending`) elicitation requests of one session.
+    pub async fn pending_elicitations_for_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<ElicitationRequestEntry>, DbError> {
+        queries::pending_elicitations_for_session(&self.pool, session_id).await
     }
 
     /// FTS5 full-text search (falls back to LIKE for queries shorter than 3 characters).
@@ -558,6 +623,14 @@ impl Db {
     pub async fn health_check(&self) -> Result<(), DbError> {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())
+    }
+
+    /// Runs SQLite's lightweight integrity check (`PRAGMA quick_check`).
+    pub async fn quick_check(&self) -> Result<String, DbError> {
+        let result: String = sqlx::query_scalar("PRAGMA quick_check")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(result)
     }
 
     // ------------------------------------------------------------------

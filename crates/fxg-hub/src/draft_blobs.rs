@@ -8,6 +8,7 @@
 
 use std::io::Write as _;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -120,8 +121,27 @@ pub fn read_blob(paths: &Paths, sha256: &str) -> Result<Vec<u8>, ApiError> {
     }
 }
 
+/// Minimum age before an unreferenced blob becomes eligible for collection.
+///
+/// Drafts upload blobs first and reference them in a second request, so a
+/// freshly uploaded blob may legitimately be unreferenced for a short while.
+const DRAFT_BLOB_GC_GRACE: Duration = Duration::from_secs(60 * 60);
+
 /// Removes blob files that are not referenced by any draft row (including tombstones).
+///
+/// Blobs newer than [`DRAFT_BLOB_GC_GRACE`] are kept to avoid deleting an
+/// upload that has not been attached to its draft yet.
 pub async fn gc_blobs(paths: &Paths, db: &fxg_db::Db) -> Result<u64, HubError> {
+    gc_blobs_with_grace(paths, db, DRAFT_BLOB_GC_GRACE, SystemTime::now()).await
+}
+
+/// Inner GC routine with an explicit clock and grace period (for tests).
+pub(crate) async fn gc_blobs_with_grace(
+    paths: &Paths,
+    db: &fxg_db::Db,
+    grace: Duration,
+    now: SystemTime,
+) -> Result<u64, HubError> {
     let referenced = db.referenced_draft_blobs().await?;
     let dir = paths.drafts_blobs_dir();
     let entries = match std::fs::read_dir(&dir) {
@@ -138,10 +158,19 @@ pub async fn gc_blobs(paths: &Paths, db: &fxg_db::Db) -> Result<u64, HubError> {
         }
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if is_sha256_hex(&name) && !referenced.contains(name.as_ref()) {
-            std::fs::remove_file(&path)?;
-            removed += 1;
+        if !is_sha256_hex(&name) || referenced.contains(name.as_ref()) {
+            continue;
         }
+        let age = path
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok());
+        if age.is_none_or(|age| age < grace) {
+            continue;
+        }
+        std::fs::remove_file(&path)?;
+        removed += 1;
     }
     Ok(removed)
 }
@@ -235,9 +264,34 @@ mod tests {
         .await
         .expect("create draft");
 
-        let removed = gc_blobs(&paths, &db).await.expect("gc");
+        let removed = gc_blobs_with_grace(&paths, &db, Duration::ZERO, SystemTime::now())
+            .await
+            .expect("gc");
         assert_eq!(removed, 1);
         assert!(read_blob(&paths, &referenced.sha256).is_ok());
         assert!(read_blob(&paths, &orphan.sha256).is_err());
+    }
+
+    #[tokio::test]
+    async fn gc_keeps_fresh_unreferenced_blobs_within_grace() {
+        let (_dir, paths) = portable();
+        let db = fxg_db::Db::open(&paths.db_path(), Role::Hub)
+            .await
+            .expect("db");
+        let orphan = upload_blob(
+            &paths,
+            &UploadDraftBlobRequest {
+                data_b64: BASE64.encode(b"fresh"),
+                mime_type: "image/png".to_owned(),
+            },
+        )
+        .expect("upload");
+
+        let removed =
+            gc_blobs_with_grace(&paths, &db, Duration::from_secs(3600), SystemTime::now())
+                .await
+                .expect("gc");
+        assert_eq!(removed, 0);
+        assert!(read_blob(&paths, &orphan.sha256).is_ok());
     }
 }

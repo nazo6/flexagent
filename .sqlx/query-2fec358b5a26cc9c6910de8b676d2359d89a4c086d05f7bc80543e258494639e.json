@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        DELETE FROM elicitation_requests\n         WHERE session_id IN (\n             SELECT s.session_id\n               FROM sessions s\n               JOIN nodes n ON n.node_id = s.node_id\n              WHERE n.is_ephemeral = 1 AND n.lifecycle_status = 'terminated'\n         )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "2fec358b5a26cc9c6910de8b676d2359d89a4c086d05f7bc80543e258494639e"
+}

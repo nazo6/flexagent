@@ -22,7 +22,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::{SinkExt, StreamExt};
-use fxg_db::{OutboxCursor, SessionFilter};
+use fxg_db::OutboxCursor;
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{HubLinkState, HubLinkStatus};
 use fxg_protocol::common::ErrorCode;
@@ -49,8 +49,6 @@ const OUTBOX_BATCH_EVENTS: usize = 200;
 const OUTBOX_PAGE_EVENTS: u32 = 1000;
 /// Send queue capacity (including the PTY forwarder).
 const SEND_QUEUE_CAPACITY: usize = 1024;
-/// Maximum number of sessions reported in `NodeHello`.
-const HELLO_SESSION_LIMIT: u32 = 1000;
 
 /// Processing context for commands from the hub (absorbs transport differences).
 ///
@@ -355,7 +353,11 @@ async fn connect_once(
     }
 }
 
-/// Builds `NodeHello` (node info, projects, and session sync state).
+/// Builds `NodeHello` (node info and project bindings).
+///
+/// Session sync states are requested separately in pages through
+/// [`HubToNodeMsg::ListSessionSyncStates`] so the handshake is not bounded by a
+/// fixed session count.
 pub(crate) async fn build_hello(state: &DaemonState) -> NodeToHubMsg {
     // `projects_complete = false` prevents the hub from pruning bindings when the
     // enumeration failed halfway (an empty list must not mean "delete everything").
@@ -390,29 +392,6 @@ pub(crate) async fn build_hello(state: &DaemonState) -> NodeToHubMsg {
         }
     };
 
-    let sessions = match state
-        .db()
-        .list_session_sync_states(&SessionFilter {
-            // Archived sessions are also synced (so the resync safety net covers them)
-            archive_state: fxg_protocol::common::ArchiveState::All,
-            // Fetch one more row to tell "exactly at the limit" from "truncated".
-            limit: Some(HELLO_SESSION_LIMIT.saturating_add(1)),
-            ..SessionFilter::default()
-        })
-        .await
-    {
-        Ok(mut sessions) => {
-            let limit = usize::try_from(HELLO_SESSION_LIMIT).unwrap_or(usize::MAX);
-            state.set_sessions_truncated(sessions.len() > limit);
-            sessions.truncate(limit);
-            sessions
-        }
-        Err(err) => {
-            tracing::warn!("failed to list sessions for NodeHello: {err}");
-            Vec::new()
-        }
-    };
-
     NodeToHubMsg::NodeHello {
         node_id: state.node_id().into(),
         name: state.node_settings().name,
@@ -425,8 +404,6 @@ pub(crate) async fn build_hello(state: &DaemonState) -> NodeToHubMsg {
         projects,
         projects_complete,
         state_revision: state.state_revision().await.unwrap_or(0),
-        sessions,
-        sessions_truncated: state.sessions_truncated(),
     }
 }
 
@@ -603,6 +580,37 @@ pub(crate) async fn handle_server_message(
                         "failed to load events for resync: {err}"
                     );
                 }
+            }
+        }
+        HubToNodeMsg::ListSessionSyncStates {
+            after_session_id,
+            limit,
+        } => {
+            let state_revision = state.state_revision().await.unwrap_or(0);
+            let response = match state
+                .db()
+                .list_session_sync_states_after(
+                    after_session_id.as_ref().map(|id| id.as_str()),
+                    limit,
+                )
+                .await
+            {
+                Ok((sessions, next)) => NodeToHubMsg::SessionSyncStates {
+                    state_revision,
+                    sessions,
+                    next,
+                },
+                Err(err) => {
+                    tracing::warn!("failed to list session sync states: {err}");
+                    NodeToHubMsg::SessionSyncStates {
+                        state_revision,
+                        sessions: Vec::new(),
+                        next: None,
+                    }
+                }
+            };
+            if out.send(response).await.is_err() {
+                anyhow::bail!("outbox sink closed");
             }
         }
         HubToNodeMsg::StartSession {

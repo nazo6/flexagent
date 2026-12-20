@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT s.session_id AS \"session_id!\"\n          FROM sessions s\n          LEFT JOIN session_organization o ON o.session_id = s.session_id\n         WHERE s.agent_id = ? AND s.agent_session_id = ?\n           AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL\n           AND o.archived_at IS NULL\n         ORDER BY s.updated_at DESC\n         LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f329e697b59895fadac329af9e7b865b1383a9c912ac974657ae286ab369bff5"
+}

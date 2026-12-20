@@ -191,6 +191,34 @@ async fn draft_body_and_count_limits_are_enforced() {
 }
 
 #[tokio::test]
+async fn concurrent_draft_creates_serialize_without_busy_errors() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = Db::open(&dir.path().join("node.db"), Role::Node)
+        .await
+        .expect("db");
+    let handles: Vec<_> = (0..8)
+        .map(|index| {
+            let db = db.clone();
+            tokio::spawn(async move {
+                db.create_draft(&create(&format!("parallel-{index}"), None))
+                    .await
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle
+            .await
+            .expect("join")
+            .expect("concurrent create draft");
+    }
+    let drafts = db
+        .list_drafts(&DraftListQuery::default())
+        .await
+        .expect("list");
+    assert_eq!(drafts.len(), 8);
+}
+
+#[tokio::test]
 async fn draft_tombstones_are_pruned_after_the_retention_window() {
     let db = db().await;
     let created = db.create_draft(&create("body", None)).await.unwrap();

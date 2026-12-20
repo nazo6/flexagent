@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE sessions\n           SET hub_deleted_at = ?,\n               updated_at = MAX(updated_at, ?)\n         WHERE session_id = ?\n           AND deleted_at IS NULL\n           AND hub_deleted_at IS NULL\n        RETURNING session_id AS \"session_id!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "78051569375732176efc0f24054e28d360dcf2c410955f453d17734f0f77be5b"
+}

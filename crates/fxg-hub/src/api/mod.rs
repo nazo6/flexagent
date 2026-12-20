@@ -105,6 +105,9 @@ pub enum ClientEvent {
         /// Whether the draft was deleted (tombstone)
         deleted: bool,
     },
+    /// Session list / projection changed outside the event log (for example a
+    /// hub-owned deletion of a terminated ephemeral session).
+    SessionsInvalidated,
     /// A session's archive / pin state changed in `hub.db`
     SessionOrganizationChanged {
         /// Target session ID

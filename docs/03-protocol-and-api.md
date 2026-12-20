@@ -176,7 +176,8 @@ JSON Lines）は、トランスポートだけが異なり、同じ `NodeToHubMs
 ### 2.2 メッセージの分類
 
 - **同期・ストリーム**: `EventBatchPush` / `EventBatchAck`、`ResyncRequest`、
-  `LiveStreamDelta`、`PtyOutput` / `PtyExit` / `PtyError`。
+  `ListSessionSyncStates` / `SessionSyncStates`、`LiveStreamDelta`、`PtyOutput` /
+  `PtyExit` / `PtyError`。
   `ResyncRequest` 由来の再送は `EventBatchPush.resync = true` とし、Web Push を
   抑止する。
 - **Web ターミナル**: `PtySpawn` / `PtyOpened` / `PtyOpenFailed`、`PtyAttach` /
@@ -191,8 +192,11 @@ JSON Lines）は、トランスポートだけが異なり、同じ `NodeToHubMs
 
 `NodeHello` は `state_revision` と `projects_complete` を含む全量スナップショットです。
 `projects_complete = true` のときだけ、今回のレポートに含まれないバインディングを
-prune します。`sessions` は最大 1000 件で、超過時は
-`sessions_truncated = true` になります。
+prune します。セッション同期状態は `NodeHello` に詰め込まず、ハブからの
+`ListSessionSyncStates { after_session_id, limit }` にノードが
+`SessionSyncStates { sessions, next }` で応答するページングで取得します。ハブは
+`next = None` になるまで次ページを要求し、各ページで `ResyncRequest` の対象を計算します
+（セッション数に固定上限はない）。
 
 ### 2.3 汎用 Node RPC
 
@@ -280,7 +284,7 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 | `GET /api/v1/nodes/:node_id/workspace/fs/search`                   | workspace 内のファイル名クイックオープン（相対パスの部分一致、`q` / `limit`）。                                                                        |
 | `POST /api/v1/nodes/:node_id/workspace/fs/write`                   | workspace 内のテキスト保存。`expected_content_hash` による楽観ロック、原子的置換。                                                                     |
 | `GET /api/v1/nodes/:node_id/workspace/fs/grep`                     | workspace のテキスト検索（リテラル、`q` / `case_sensitive` / `limit`）。ignore 規則に従い上限で打ち切る。                                              |
-| `GET /api/v1/nodes/:node_id/workspace/git/status`                  | workspace の `git status`（branch / ahead / behind / 変更一覧）。                                                                                      |
+| `GET /api/v1/nodes/:node_id/workspace/git/status`                  | workspace の `git status`（branch / HEAD commit / ahead / behind / 変更一覧）。                                                                        |
 | `GET /api/v1/nodes/:node_id/workspace/git/diff`                    | workspace または 1 ファイルの diff（scope / base / file）。                                                                                            |
 | `POST /api/v1/nodes/:node_id/workspace/git/commit`                 | worktree の全変更を stage して 1 コミット作成。                                                                                                        |
 | `POST /api/v1/nodes/:node_id/workspace/git/pull`                   | upstream を fetch し fast-forward のみ。                                                                                                               |
@@ -291,7 +295,7 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 | `POST /api/v1/nodes/:node_id/settings/pairing/test`                | 保存せずに WebSocket ハンドシェイクを試す。                                                                                                            |
 | `GET /api/v1/nodes/:node_id/secrets` / `PUT/DELETE .../:secret_id` | ノード所有の秘密メタデータ。値は返さない。                                                                                                             |
 | `GET /api/v1/hub/secrets` / `PUT/DELETE .../:secret_id`            | ハブ所有の秘密メタデータ。                                                                                                                             |
-| `GET /api/v1/nodes/tokens` / `POST` / `DELETE .../:node_id`        | ノード個別トークンの一覧 / 発行 / 失効（ハブのみ）。                                                                                                   |
+| `GET /api/v1/nodes/tokens` / `POST` / `DELETE .../:node_id`        | ノード個別トークンの一覧 / 発行 / 失効（ハブのみ）。発行・失効はそのノードの接続中 WebSocket を即時切断する。                                          |
 | `GET /api/v1/nodes/:node_id/diagnostics`                           | 指定ノードの診断（component health / counters / log path）。                                                                                           |
 | `GET /api/v1/nodes/:node_id/audit/logs`                            | 指定ノードの監査ログ。                                                                                                                                 |
 | `POST /api/v1/nodes/:node_id/shutdown`                             | 指定ノードの graceful shutdown。                                                                                                                       |
@@ -395,7 +399,7 @@ driver 側のキャッシュを無視する（UI の明示的な Refresh 用）�
 | `POST /api/v1/sessions/:id/resume`                               | 停止セッションの再開。                                                                                                                                                                                                                                                                                                                                                                           |
 | `POST /api/v1/sessions/:id/title`                                | タイトル変更。                                                                                                                                                                                                                                                                                                                                                                                   |
 | `PATCH /api/v1/sessions/:id/organization`                        | アーカイブ / Pin。`{ archived?, pinned? }`（省略したフィールドは変更しない）。Archive 時に自動 Unpin、Archive 済みへの Pin は `INVALID_STATE`。ハブのみが実装する（ノードは持たない）。                                                                                                                                                                                                          |
-| `DELETE /api/v1/sessions/:id`                                    | 削除（tombstone）。                                                                                                                                                                                                                                                                                                                                                                              |
+| `DELETE /api/v1/sessions/:id`                                    | 削除（tombstone）。終了済み一時VMのセッションはオフラインでもハブ所有の削除 tombstone で削除できる。                                                                                                                                                                                                                                                                                             |
 
 セッション一覧の並びは `archive_state` で変わる。`active` / `all` は
 Pin 済み (`pinned_at IS NOT NULL`) を先頭に、`updated_at` 降順 → `session_id`
@@ -425,7 +429,8 @@ Pin 済み (`pinned_at IS NOT NULL`) を先頭に、`updated_at` 降順 → `ses
 `size_bytes` / `sha256` など）で、共有画像の実体は blob API に置く。`data_b64` は
 下書き行に保存しない。有効な下書きは最大 500 件、本文は UTF-8 で 1 MiB までで、
 超過や保存時の制限違反は `400 INVALID_STATE` を返す。未参照 blob と期限切れ
-tombstone はハブの定期メンテナンス（6 時間間隔）が回収する。
+tombstone はハブの定期メンテナンス（6 時間間隔）が回収する。未参照 blob は
+アップロード直後にドラフトへ参照されるまで猶予（1 時間）を置いてから回収する。
 
 #### 検索 / Push / 監査
 

@@ -589,6 +589,12 @@ impl HubState {
             .set_node_token_hash(&node_id, Some(&auth::hash_token(&token)))
             .await
             .map_err(ApiError::from)?;
+        // A token rotation invalidates the old credential; drop any live
+        // connection that authenticated with it.
+        self.inner
+            .hub
+            .disconnect_node(&NodeId::from(node_id.as_str()))
+            .await;
         self.record_audit(
             fxg_db::audit::actions::NODE_TOKEN_MANAGE,
             &client,
@@ -612,6 +618,7 @@ impl HubState {
             .set_node_token_hash(node_id, None)
             .await
             .map_err(ApiError::from)?;
+        self.inner.hub.disconnect_node(&NodeId::from(node_id)).await;
         self.record_audit(
             fxg_db::audit::actions::NODE_TOKEN_MANAGE,
             &client,

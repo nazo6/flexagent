@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE nodes\n           SET lifecycle_status = 'terminated'\n         WHERE is_ephemeral = 1 AND lifecycle_status != 'terminated'\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "7f4d58b4999f24f4bd7f82d19359cd4483de91f60e90b7473a3e9764ea7c3e8d"
+}

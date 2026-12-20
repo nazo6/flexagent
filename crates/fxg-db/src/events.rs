@@ -185,7 +185,7 @@ async fn alloc_next_node_seq(
         r#"
         UPDATE sessions
            SET last_node_seq = last_node_seq + 1
-         WHERE session_id = ? AND deleted_at IS NULL
+         WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL
         RETURNING last_node_seq
         "#,
         session_id,
@@ -315,9 +315,9 @@ async fn append_event_in_tx(
     // `INSERT` would upgrade a read snapshot to a write and trigger `SQLITE_BUSY_SNAPSHOT`
     // (517)).
     //
-    // - For deleted (tombstone-applied) sessions, only `SessionDeleted` is appended
-    //   (prevents purged conversation content from reappearing when resync resends race with
-    //   the stop handler).
+    // - For deleted (tombstone-applied or hub-deleted ephemeral) sessions, only
+    //   `SessionDeleted` is appended (prevents purged conversation content from
+    //   reappearing when resync resends race with the stop/delete handler).
     // - Nothing is appended for unknown sessions (so resync-originated tombstones become a
     //   no-op instead of an FK violation).
     let is_delete_event = matches!(envelope.payload, UnifiedEventPayload::SessionDeleted {});
@@ -330,7 +330,7 @@ async fn append_event_in_tx(
              SELECT 1
                FROM sessions
               WHERE session_id = ?
-                AND (deleted_at IS NULL OR ? = 1)
+                AND ((deleted_at IS NULL AND hub_deleted_at IS NULL) OR ? = 1)
          )
         "#,
         envelope.event_id,

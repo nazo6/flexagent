@@ -233,12 +233,6 @@
         </p>
       {/if}
 
-      {#if pairing?.sessions_truncated}
-        <p class="text-warn text-[12px]">
-          {m.settings_pairing_truncated()}
-        </p>
-      {/if}
-
       {#if error}
         <p class="text-destructive text-[13px]">{error}</p>
       {/if}

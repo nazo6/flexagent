@@ -14,6 +14,22 @@ pub struct DoctorArgs {
     json: bool,
 }
 
+/// Opens a role database (applying pending migrations) and checks its integrity.
+async fn check_database(paths: &Paths, file_name: &str) -> (bool, String) {
+    let db_path = paths.db_path();
+    if !db_path.is_file() {
+        return (true, "not initialized yet".to_owned());
+    }
+    match fxg_db::Db::open(&db_path, paths.role()).await {
+        Ok(db) => match db.quick_check().await {
+            Ok(result) if result == "ok" => (true, format!("{file_name} opened (integrity ok)")),
+            Ok(result) => (false, format!("{file_name} integrity check: {result}")),
+            Err(err) => (false, format!("{file_name} integrity check failed: {err}")),
+        },
+        Err(err) => (false, format!("{file_name}: {err}")),
+    }
+}
+
 /// One path in the doctor report.
 struct PathEntry {
     name: &'static str,
@@ -109,16 +125,11 @@ impl usage::RunAsync for DoctorArgs {
             },
         ));
 
-        let db_path = node.db_path();
-        let db_ok = if db_path.is_file() {
-            match fxg_db::Db::open(&db_path, PathRole::Node).await {
-                Ok(_) => (true, "node.db opened".to_owned()),
-                Err(err) => (false, format!("node.db: {err}")),
-            }
-        } else {
-            (true, "not initialized yet".to_owned())
-        };
+        let db_ok = check_database(&node, "node.db").await;
         checks.push(("database".to_owned(), db_ok.0, db_ok.1));
+
+        let hub_db_ok = check_database(&hub, "hub.db").await;
+        checks.push(("hub database".to_owned(), hub_db_ok.0, hub_db_ok.1));
 
         let log_file = fxg_runtime::resolve_log_file(&node.log_path());
         checks.push((

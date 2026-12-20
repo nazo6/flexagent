@@ -206,6 +206,14 @@ pub(crate) async fn handle_client_ws(hub: HubState, socket: WebSocket) {
                         break;
                     }
                 }
+                Ok(ClientEvent::SessionsInvalidated) => {
+                    if send_ws_json(&mut sender, &ServerWsMessage::SessionsInvalidated)
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 Ok(ClientEvent::SessionOrganizationChanged {
                     session_id,
                     archived_at,

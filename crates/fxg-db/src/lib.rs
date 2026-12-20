@@ -30,6 +30,7 @@
 #![warn(missing_docs)]
 
 pub mod audit;
+pub mod backup;
 pub mod drafts;
 pub mod error;
 pub mod events;

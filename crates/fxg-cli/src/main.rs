@@ -6,11 +6,11 @@
 //! reference are generated from `__usage_spec__` (design:
 //! `docs/05-cli-and-config.md` §1).
 //!
-//! The CLI covers process lifecycle only: the local node (`fxg node ...`), the
-//! hub (`fxg hub ...`), the OS autostart service (`fxg service ...`), the
-//! support utilities (`logs` / `doctor`), `agents login` (agent-managed
-//! authentication that may need an interactive terminal) and the hidden
-//! `internal` namespace.
+//! The CLI covers process lifecycle and operational data only: the local node
+//! (`fxg node ...`), the hub (`fxg hub ...`), the OS autostart service (`fxg
+//! service ...`), backup / restore (`fxg backup` / `fxg restore`), support
+//! utilities (`logs` / `doctor`), `agents login` (agent-managed authentication
+//! that may need an interactive terminal) and the hidden `internal` namespace.
 //! Session, agent and worktree operations live in the hub Web UI (design:
 //! `docs/proposals/2026-11-30-hub-only-client-surface.md` §7).
 
@@ -28,7 +28,7 @@ mod output;
 mod service;
 mod spawn;
 
-use commands::{HubCommands, InternalCommands, NodeCommands};
+use commands::{BackupArgs, HubCommands, InternalCommands, NodeCommands, RestoreArgs};
 use fxg_protocol::config::{HubConfig, LogConfig, NodeConfig};
 use fxg_protocol::paths::{Paths, Role};
 
@@ -68,6 +68,10 @@ enum Commands {
     Up(commands::UpArgs),
     /// Manage the OS login autostart service
     Service(commands::ServiceArgs),
+    /// Back up hub and node data (database snapshots, secrets, tokens, draft blobs)
+    Backup(BackupArgs),
+    /// Restore a backup created by `fxg backup` (stop node and hub first)
+    Restore(RestoreArgs),
     /// Internal commands invoked by Git, provisioners, or system integrations
     #[usage(hide)]
     Internal(commands::InternalArgs),

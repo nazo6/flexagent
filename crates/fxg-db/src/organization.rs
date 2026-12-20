@@ -61,7 +61,7 @@ pub async fn update_organization(
         // still verify the session exists (an empty PATCH on a missing session
         // must be a 404, not a 200 with a phantom broadcast).
         let exists = sqlx::query_scalar!(
-            r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL"#,
+            r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL"#,
             session_id.as_str(),
         )
         .fetch_optional(pool)
@@ -85,7 +85,7 @@ pub async fn update_organization(
 
     // The session must exist. A missing row here is a real 404, not "active".
     let exists = sqlx::query_scalar!(
-        r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL"#,
+        r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL"#,
         session_id.as_str(),
     )
     .fetch_optional(&mut *tx)
@@ -184,32 +184,29 @@ pub async fn unarchive_if_message_is_newer(
     session_id: &SessionId,
     message_created_at: i64,
 ) -> Result<Option<(Option<i64>, Option<i64>)>, DbError> {
-    let archived_at = sqlx::query_scalar!(
+    let now = now_ms();
+    // Single conditional UPDATE so a concurrent archive cannot be overwritten
+    // based on a stale SELECT snapshot.
+    let pinned_at = sqlx::query_scalar!(
         r#"
-        SELECT archived_at
-          FROM session_organization
+        UPDATE session_organization
+           SET archived_at = NULL,
+               updated_at = ?
          WHERE session_id = ?
+           AND archived_at IS NOT NULL
+           AND archived_at < ?
+        RETURNING pinned_at
         "#,
+        now,
         session_id.as_str(),
+        message_created_at,
     )
     .fetch_optional(pool)
-    .await?
-    .flatten();
-    let Some(archived_at) = archived_at else {
+    .await?;
+    let Some(pinned_at) = pinned_at else {
         return Ok(None);
     };
-    if message_created_at <= archived_at {
-        return Ok(None);
-    }
-    sqlx::query!(
-        "UPDATE session_organization SET archived_at = NULL, updated_at = ? WHERE session_id = ?",
-        now_ms(),
-        session_id.as_str(),
-    )
-    .execute(pool)
-    .await?;
-    let (archived_at, pinned_at) = get_organization(pool, session_id).await?;
-    Ok(Some((archived_at, pinned_at)))
+    Ok(Some((None, pinned_at)))
 }
 
 /// Removes the organization row of a deleted session.

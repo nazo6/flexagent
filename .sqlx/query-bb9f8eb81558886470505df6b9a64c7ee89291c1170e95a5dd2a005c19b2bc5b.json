@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        DELETE FROM project_node_bindings\n         WHERE node_id IN (\n             SELECT node_id FROM nodes\n              WHERE is_ephemeral = 1 AND lifecycle_status = 'terminated'\n         )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "bb9f8eb81558886470505df6b9a64c7ee89291c1170e95a5dd2a005c19b2bc5b"
+}

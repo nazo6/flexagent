@@ -132,7 +132,8 @@ pub async fn find_session_by_agent_session(
           FROM sessions s
           LEFT JOIN session_organization o ON o.session_id = s.session_id
          WHERE s.agent_id = ? AND s.agent_session_id = ?
-           AND s.deleted_at IS NULL AND o.archived_at IS NULL
+           AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL
+           AND o.archived_at IS NULL
          ORDER BY s.updated_at DESC
          LIMIT 1
         "#,
@@ -457,7 +458,7 @@ fn push_session_cursor(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilte
 /// consistent (and index-friendly) across the page, count and column queries.
 /// The query must join `session_organization` as `o`.
 fn push_session_filters(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilter) {
-    builder.push(" WHERE s.deleted_at IS NULL");
+    builder.push(" WHERE s.deleted_at IS NULL AND s.hub_deleted_at IS NULL");
     match filter.archive_state {
         ArchiveState::Active => builder.push(" AND o.archived_at IS NULL"),
         ArchiveState::Archived => builder.push(" AND o.archived_at IS NOT NULL"),
@@ -578,6 +579,55 @@ pub async fn list_session_sync_states(
         .collect()
 }
 
+/// Retrieves one page of `NodeHello` session sync states.
+///
+/// Used by the node's paged session sync report. `after_session_id` is the
+/// exclusive keyset cursor; returns the next cursor when more rows exist.
+/// The returned states are ordered by `session_id ASC`.
+pub async fn list_session_sync_states_after(
+    pool: &SqlitePool,
+    after_session_id: Option<&str>,
+    limit: u32,
+) -> Result<(Vec<SessionSyncState>, Option<SessionId>), DbError> {
+    let limit = i64::from(limit.clamp(1, 1000));
+    let rows = sqlx::query!(
+        r#"
+        SELECT session_id AS "session_id!: SessionId",
+               project_id AS "project_id!: ProjectId",
+               last_node_seq
+          FROM sessions
+         WHERE deleted_at IS NULL
+           AND hub_deleted_at IS NULL
+           AND session_id > ?
+         ORDER BY session_id ASC
+         LIMIT ?
+        "#,
+        after_session_id.unwrap_or(""),
+        limit + 1,
+    )
+    .fetch_all(pool)
+    .await?;
+    let has_more = rows.len() as i64 > limit;
+    let states: Vec<SessionSyncState> = rows
+        .into_iter()
+        .take(limit as usize)
+        .map(|row| {
+            Ok(SessionSyncState {
+                session_id: row.session_id,
+                project_id: row.project_id,
+                last_node_seq: u64::try_from(row.last_node_seq)
+                    .map_err(|_| DbError::NegativeNodeSeq(row.last_node_seq))?,
+            })
+        })
+        .collect::<Result<Vec<_>, DbError>>()?;
+    let next = if has_more {
+        states.last().map(|state| state.session_id.clone())
+    } else {
+        None
+    };
+    Ok((states, next))
+}
+
 /// Lists the `local_path` values of the sessions matching `filter`.
 ///
 /// Used by workspace validation and project-link re-resolution, which only
@@ -611,6 +661,7 @@ pub async fn list_agent_session_bindings(
           FROM sessions s
           LEFT JOIN session_organization o ON o.session_id = s.session_id
          WHERE s.deleted_at IS NULL
+           AND s.hub_deleted_at IS NULL
            AND o.archived_at IS NULL
            AND s.agent_session_id IS NOT NULL
         "#,
@@ -652,7 +703,7 @@ pub async fn get_session(
                o.archived_at AS "org_archived_at", o.pinned_at AS "org_pinned_at"
           FROM sessions s
           LEFT JOIN session_organization o ON o.session_id = s.session_id
-         WHERE s.session_id = ? AND s.deleted_at IS NULL
+         WHERE s.session_id = ? AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL
         "#,
         session_id,
     )
@@ -684,7 +735,7 @@ pub async fn session_resume_config(
         r#"
         SELECT current_mode, config_options_json
           FROM sessions
-         WHERE session_id = ? AND deleted_at IS NULL
+         WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL
         "#,
         session_id,
     )
@@ -927,6 +978,7 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      FROM sessions s
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
+                      AND s.hub_deleted_at IS NULL
                ) AS "has_sessions!: bool",
                (
                    SELECT COUNT(*)
@@ -934,6 +986,7 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      LEFT JOIN session_organization o ON o.session_id = s.session_id
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
+                      AND s.hub_deleted_at IS NULL
                       AND o.archived_at IS NULL
                ) AS "active_session_count!: i64",
                (
@@ -942,6 +995,7 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      JOIN session_organization o ON o.session_id = s.session_id
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
+                      AND s.hub_deleted_at IS NULL
                       AND o.archived_at IS NOT NULL
                ) AS "archived_session_count!: i64",
                (
@@ -949,6 +1003,7 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      FROM sessions s
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
+                      AND s.hub_deleted_at IS NULL
                       AND s.status = 'running'
                ) AS "running_session_count!: i64",
                (
@@ -956,6 +1011,7 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      FROM sessions s
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
+                      AND s.hub_deleted_at IS NULL
                       AND s.status IN ('waiting_permission', 'waiting_input')
                ) AS "waiting_session_count!: i64",
                (
@@ -964,6 +1020,7 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      LEFT JOIN session_organization o ON o.session_id = s.session_id
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
+                      AND s.hub_deleted_at IS NULL
                       AND o.archived_at IS NULL
                       AND s.status = 'error'
                ) AS "error_session_count!: i64"
@@ -1073,7 +1130,9 @@ pub async fn project_overview(
          WHERE s.project_id = ",
     );
     count_builder.push_bind(project_id.as_str());
-    count_builder.push(" AND s.deleted_at IS NULL GROUP BY s.node_id, s.local_path");
+    count_builder.push(
+        " AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL GROUP BY s.node_id, s.local_path",
+    );
     let count_rows = count_builder
         .build_query_as::<WorkspaceCountRow>()
         .fetch_all(pool)
@@ -1094,7 +1153,9 @@ pub async fn project_overview(
          WHERE s.project_id = ",
     );
     latest_builder.push_bind(project_id.as_str());
-    latest_builder.push(" AND s.deleted_at IS NULL) ranked WHERE ranked.workspace_rank = 1");
+    latest_builder.push(
+        " AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL) ranked WHERE ranked.workspace_rank = 1",
+    );
     let latest_rows = latest_builder
         .build_query_as::<SessionRow>()
         .fetch_all(pool)
@@ -1115,7 +1176,8 @@ pub async fn project_overview(
          WHERE s.project_id = ",
     );
     attention_builder.push_bind(project_id.as_str());
-    attention_builder.push(" AND s.deleted_at IS NULL AND (s.status IN (");
+    attention_builder
+        .push(" AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL AND (s.status IN (");
     attention_builder.push_bind(SessionStatus::WaitingPermission.as_str());
     attention_builder.push(", ");
     attention_builder.push_bind(SessionStatus::WaitingInput.as_str());
@@ -1258,6 +1320,27 @@ pub fn select_default_binding_path(
         .map(|binding| binding.local_path.clone())
 }
 
+/// Retrieves one node summary (`None` when the node is not registered).
+pub async fn get_node(pool: &SqlitePool, node_id: &str) -> Result<Option<NodeSummary>, DbError> {
+    let row = sqlx::query_as!(
+        NodeRow,
+        r#"
+        SELECT node_id AS "node_id!",
+               name, os, arch, version, installed_agents_json,
+               is_ephemeral AS "is_ephemeral: bool",
+               provisioner, lifecycle_status AS "lifecycle_status: NodeLifecycleStatus",
+               is_online AS "is_online: bool",
+               last_seen_at
+          FROM nodes
+         WHERE node_id = ?
+        "#,
+        node_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    row.map(NodeRow::into_summary).transpose()
+}
+
 /// Retrieves the node list (including online state and ephemeral node attributes).
 pub async fn list_nodes(pool: &SqlitePool) -> Result<Vec<NodeSummary>, DbError> {
     let rows = sqlx::query_as!(
@@ -1276,30 +1359,7 @@ pub async fn list_nodes(pool: &SqlitePool) -> Result<Vec<NodeSummary>, DbError> 
     .fetch_all(pool)
     .await?;
 
-    rows.into_iter()
-        .map(|row| {
-            let installed_agents: Vec<String> = serde_json::from_str(&row.installed_agents_json)
-                .map_err(|err| {
-                    DbError::InvalidPayload(format!(
-                        "nodes.installed_agents_json for {}: {err}",
-                        row.node_id
-                    ))
-                })?;
-            Ok(NodeSummary {
-                node_id: row.node_id,
-                name: row.name,
-                os: row.os,
-                arch: row.arch,
-                version: row.version,
-                is_ephemeral: row.is_ephemeral,
-                provisioner: row.provisioner,
-                lifecycle_status: row.lifecycle_status,
-                is_online: row.is_online,
-                last_seen_at: row.last_seen_at,
-                installed_agents,
-            })
-        })
-        .collect()
+    rows.into_iter().map(NodeRow::into_summary).collect()
 }
 
 /// Retrieves unresolved (`pending`) permission requests (global approval inbox).
@@ -1322,6 +1382,54 @@ pub async fn pending_permissions(
     .fetch_all(pool)
     .await?;
     rows.into_iter().map(PermissionRow::into_entry).collect()
+}
+
+/// Retrieves unresolved (`pending`) permission requests of one session.
+pub async fn pending_permissions_for_session(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<Vec<PermissionRequestEntry>, DbError> {
+    let rows = sqlx::query_as!(
+        PermissionRow,
+        r#"
+        SELECT request_id AS "request_id!",
+               session_id, node_id, tool_name, summary, details_json,
+               status AS "status: PermissionRequestStatus", created_at, resolved_at,
+               resolved_by AS "resolved_by: ResolvedBy"
+          FROM permission_requests
+         WHERE session_id = ? AND status = ?
+         ORDER BY created_at DESC
+        "#,
+        session_id,
+        PermissionRequestStatus::Pending.as_str(),
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter().map(PermissionRow::into_entry).collect()
+}
+
+/// Retrieves unresolved (`pending`) elicitation requests of one session.
+pub async fn pending_elicitations_for_session(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<Vec<ElicitationRequestEntry>, DbError> {
+    let rows = sqlx::query_as!(
+        ElicitationRow,
+        r#"
+        SELECT elicitation_id AS "elicitation_id!",
+               session_id, node_id, message, mode AS "mode: ElicitationMode", schema_json,
+               tool_call_id, status AS "status: ElicitationRequestStatus", content_json,
+               created_at, resolved_at, resolved_by AS "resolved_by: ResolvedBy"
+          FROM elicitation_requests
+         WHERE session_id = ? AND status = ?
+         ORDER BY created_at DESC
+        "#,
+        session_id,
+        ElicitationRequestStatus::Pending.as_str(),
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter().map(ElicitationRow::into_entry).collect()
 }
 
 /// Retrieves a single permission request (used e.g. to determine the response to
@@ -1694,6 +1802,31 @@ struct NodeRow {
     lifecycle_status: NodeLifecycleStatus,
     is_online: bool,
     last_seen_at: i64,
+}
+
+impl NodeRow {
+    fn into_summary(self) -> Result<NodeSummary, DbError> {
+        let installed_agents: Vec<String> = serde_json::from_str(&self.installed_agents_json)
+            .map_err(|err| {
+                DbError::InvalidPayload(format!(
+                    "nodes.installed_agents_json for {}: {err}",
+                    self.node_id
+                ))
+            })?;
+        Ok(NodeSummary {
+            node_id: self.node_id,
+            name: self.name,
+            os: self.os,
+            arch: self.arch,
+            version: self.version,
+            is_ephemeral: self.is_ephemeral,
+            provisioner: self.provisioner,
+            lifecycle_status: self.lifecycle_status,
+            is_online: self.is_online,
+            last_seen_at: self.last_seen_at,
+            installed_agents,
+        })
+    }
 }
 
 struct PermissionRow {

@@ -50,7 +50,13 @@ const NODE_WS_MAX_MESSAGE: usize = 16 * 1024 * 1024;
 const SESSION_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Outgoing queue capacity for a node connection.
-const NODE_CHANNEL_CAPACITY: usize = 512;
+const NODE_CHANNEL_CAPACITY: usize = 2048;
+
+/// Session sync states requested per handshake page.
+///
+/// Keeping a page small bounds the number of simultaneous resync event batches
+/// and ACKs a single page can produce within the connection channel capacities.
+const SESSION_SYNC_PAGE_SIZE: u32 = 250;
 
 /// Broadcast capacity for PTY output.
 const PTY_CHANNEL_CAPACITY: usize = 1024;
@@ -213,6 +219,11 @@ impl NodeHub {
             .insert(session_id.to_owned(), node_id.clone());
     }
 
+    /// Drops a cached session owner (a deletion tombstone was applied).
+    pub(crate) async fn forget_session_owner(&self, session_id: &str) {
+        self.inner.session_owners.write().await.remove(session_id);
+    }
+
     /// Returns the node that owns a PTY route (including opens still in flight).
     pub(crate) async fn pty_owner(&self, pty_id: &str) -> Option<NodeId> {
         if let Some(route) = self.inner.ptys.lock().await.get(pty_id) {
@@ -264,6 +275,32 @@ impl NodeHub {
             "ephemeral node attached (stdio)"
         );
         (rx, conn_id)
+    }
+
+    /// Drops a session's current connection and marks the node offline.
+    ///
+    /// Used by token revocation / re-issuance so a compromised or rotated
+    /// pairing token does not leave the old socket active until it reconnects.
+    pub(crate) async fn disconnect_node(&self, node_id: &NodeId) -> bool {
+        let conn_id = {
+            let nodes = self.inner.nodes.read().await;
+            nodes
+                .get(node_id.as_str())
+                .map(|entry| entry.conn_id.clone())
+        };
+        let Some(conn_id) = conn_id else {
+            return false;
+        };
+        if !self.disconnect(node_id, &conn_id).await {
+            return false;
+        }
+        if let Err(err) = self.db().set_node_online(node_id.as_str(), false).await {
+            tracing::warn!(
+                node_id = node_id.as_str(),
+                "failed to mark a disconnected node offline: {err}"
+            );
+        }
+        true
     }
 
     /// Detaches a temporary VM connection unconditionally (shutdown / forced cleanup).
@@ -320,6 +357,16 @@ impl NodeHub {
             tracing::debug!(
                 node_id = node_id.as_str(),
                 "failed to mark ephemeral node terminated: {err}"
+            );
+        }
+        if let Err(err) = self
+            .db()
+            .prune_ephemeral_node_bindings(node_id.as_str())
+            .await
+        {
+            tracing::warn!(
+                node_id = node_id.as_str(),
+                "failed to prune terminated ephemeral bindings: {err}"
             );
         }
         tracing::info!(
@@ -516,20 +563,33 @@ impl NodeHub {
                 },
             );
         }
+        let mut guard = PendingRequestGuard {
+            hub: self.clone(),
+            correlation_id: correlation_id.to_owned(),
+            armed: true,
+        };
 
         if let Err(err) = self.send(node_id, message).await {
             self.inner.pending.lock().await.remove(correlation_id);
+            guard.armed = false;
             return Err(err);
         }
 
         match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(_canceled)) => Err(ApiError::node_offline(
-                node_id.as_str(),
-                format!("node is offline: {node_id}"),
-            )),
+            Ok(Ok(response)) => {
+                guard.armed = false;
+                Ok(response)
+            }
+            Ok(Err(_canceled)) => {
+                guard.armed = false;
+                Err(ApiError::node_offline(
+                    node_id.as_str(),
+                    format!("node is offline: {node_id}"),
+                ))
+            }
             Err(_) => {
                 self.inner.pending.lock().await.remove(correlation_id);
+                guard.armed = false;
                 Err(ApiError::internal(format!(
                     "timed out waiting for node response: {correlation_id}"
                 )))
@@ -991,6 +1051,27 @@ impl NodeHub {
     }
 }
 
+/// Cleans up a pending relay entry if its future is cancelled before the
+/// normal send / response / timeout path removes it.
+struct PendingRequestGuard {
+    hub: NodeHub,
+    correlation_id: String,
+    armed: bool,
+}
+
+impl Drop for PendingRequestGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let hub = self.hub.clone();
+        let correlation_id = self.correlation_id.clone();
+        fxg_protocol::spawn_guarded!("pending relay cleanup", async move {
+            hub.inner.pending.lock().await.remove(&correlation_id);
+        });
+    }
+}
+
 /// Builds a `NODE_OFFLINE` error.
 fn offline_error(node_id: &NodeId) -> ApiError {
     ApiError::node_offline(node_id.as_str(), format!("node is offline: {node_id}"))
@@ -1080,20 +1161,10 @@ async fn handle_node_connection(state: HubState, token_owner: String, socket: We
         projects,
         projects_complete,
         state_revision,
-        sessions,
-        sessions_truncated,
     } = hello
     else {
         unreachable!("hello was matched above");
     };
-
-    if sessions_truncated {
-        tracing::warn!(
-            node_id = node_id.as_str(),
-            reported = sessions.len(),
-            "node reported more sessions than the hello limit; the remaining sessions are not synced"
-        );
-    }
 
     // Reject nodes from a different protocol generation before sending any RPC.
     let required_version = fxg_protocol::node_hub::PROTOCOL_VERSION;
@@ -1175,7 +1246,6 @@ async fn handle_node_connection(state: HubState, token_owner: String, socket: We
         stored_revision,
         &projects,
         projects_complete,
-        &sessions,
     )
     .await;
 
@@ -1185,26 +1255,9 @@ async fn handle_node_connection(state: HubState, token_owner: String, socket: We
     state.hub().register(&node_id, &conn_id, tx).await;
     tracing::info!(node_id = node_id.as_str(), "node connected");
 
-    // 4. ResyncRequest for missing or lagging sessions
-    let targets = compute_resync(&state, &node_id, &sessions).await;
-    if !targets.is_empty() {
-        tracing::info!(
-            node_id = node_id.as_str(),
-            sessions = targets.len(),
-            "requesting session resync from node"
-        );
-        if let Err(err) = state
-            .hub()
-            .send(&node_id, HubToNodeMsg::ResyncRequest { sessions: targets })
-            .await
-        {
-            tracing::warn!(
-                node_id = node_id.as_str(),
-                "failed to request session resync: {}",
-                err.message
-            );
-        }
-    }
+    // 4. Request session sync states; the node responds in pages and the hub
+    // computes ResyncRequests as each page arrives.
+    request_session_sync_page(&state, &node_id, None).await;
 
     // 5. Bidirectional message loop
     loop {
@@ -1299,8 +1352,6 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
             projects,
             projects_complete,
             state_revision,
-            sessions,
-            sessions_truncated,
         } => {
             // Not a reconnect but an in-flight resend (e.g. after a Worktree change)
             if &hello_node_id != node_id {
@@ -1319,13 +1370,6 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
                     "node protocol version mismatch; ignoring hello"
                 );
                 return;
-            }
-            if sessions_truncated {
-                tracing::warn!(
-                    node_id = node_id.as_str(),
-                    reported = sessions.len(),
-                    "node reported more sessions than the hello limit"
-                );
             }
             let stored_revision = match state.db().node_state_revision(node_id.as_str()).await {
                 Ok(revision) => revision.unwrap_or(0),
@@ -1367,21 +1411,62 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
                 stored_revision,
                 &projects,
                 projects_complete,
-                &sessions,
             )
             .await;
+            request_session_sync_page(state, node_id, None).await;
+        }
+        NodeToHubMsg::SessionSyncStates {
+            state_revision,
+            sessions,
+            next,
+        } => {
+            let stored_revision = state
+                .db()
+                .node_state_revision(node_id.as_str())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(0);
+            if state_revision >= stored_revision {
+                for session in &sessions {
+                    if let Err(err) = state
+                        .db()
+                        .reassign_session_project(
+                            node_id.as_str(),
+                            session.session_id.as_str(),
+                            session.project_id.as_str(),
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            node_id = node_id.as_str(),
+                            session_id = session.session_id.as_str(),
+                            "failed to reassign session project from sync state: {err}"
+                        );
+                    }
+                }
+            }
             let targets = compute_resync(state, node_id, &sessions).await;
-            if !targets.is_empty()
-                && let Err(err) = state
+            if !targets.is_empty() {
+                tracing::info!(
+                    node_id = node_id.as_str(),
+                    sessions = targets.len(),
+                    "requesting session resync from node"
+                );
+                if let Err(err) = state
                     .hub()
                     .send(node_id, HubToNodeMsg::ResyncRequest { sessions: targets })
                     .await
-            {
-                tracing::warn!(
-                    node_id = node_id.as_str(),
-                    "failed to request session resync: {}",
-                    err.message
-                );
+                {
+                    tracing::warn!(
+                        node_id = node_id.as_str(),
+                        "failed to request session resync: {}",
+                        err.message
+                    );
+                }
+            }
+            if let Some(after_session_id) = next {
+                request_session_sync_page(state, node_id, Some(after_session_id)).await;
             }
         }
         NodeToHubMsg::EventBatchPush { events, resync } => {
@@ -1599,6 +1684,31 @@ pub(crate) async fn handle_stdio_message(
     handle_node_message_value(state, node_id, message).await;
 }
 
+/// Requests one page of session sync states from a connected node.
+async fn request_session_sync_page(
+    state: &HubState,
+    node_id: &NodeId,
+    after_session_id: Option<fxg_protocol::SessionId>,
+) {
+    if let Err(err) = state
+        .hub()
+        .send(
+            node_id,
+            HubToNodeMsg::ListSessionSyncStates {
+                after_session_id,
+                limit: SESSION_SYNC_PAGE_SIZE,
+            },
+        )
+        .await
+    {
+        tracing::warn!(
+            node_id = node_id.as_str(),
+            "failed to request session sync states: {}",
+            err.message
+        );
+    }
+}
+
 /// Applies `NodeHello` project reports when the revision is current and notifies
 /// connected UI clients on success.
 #[allow(clippy::too_many_arguments)]
@@ -1610,7 +1720,6 @@ async fn sync_project_reports(
     stored_revision: u64,
     projects: &[fxg_protocol::common::NodeProjectReport],
     projects_complete: bool,
-    sessions: &[fxg_protocol::node_hub::SessionSyncState],
 ) {
     if stale_report {
         tracing::warn!(
@@ -1621,7 +1730,7 @@ async fn sync_project_reports(
         );
         return;
     }
-    match apply_project_reports(state, node_id, projects, projects_complete, sessions).await {
+    match apply_project_reports(state, node_id, projects, projects_complete).await {
         Ok(()) => {
             fxg_protocol::discard_with!(
                 state
@@ -1646,7 +1755,6 @@ async fn apply_project_reports(
     node_id: &NodeId,
     projects: &[fxg_protocol::common::NodeProjectReport],
     projects_complete: bool,
-    sessions: &[fxg_protocol::node_hub::SessionSyncState],
 ) -> Result<(), fxg_db::DbError> {
     let mut assignments: Vec<(String, String)> = Vec::new();
     for project in projects {
@@ -1680,16 +1788,6 @@ async fn apply_project_reports(
         .db()
         .reassign_sessions_project(node_id.as_str(), &assignments)
         .await?;
-    for session in sessions {
-        state
-            .db()
-            .reassign_session_project(
-                node_id.as_str(),
-                session.session_id.as_str(),
-                session.project_id.as_str(),
-            )
-            .await?;
-    }
 
     if projects_complete {
         let keep: Vec<String> = assignments
@@ -1886,6 +1984,12 @@ async fn apply_event_batch(
                     .await;
                 for (event, outcome) in batch.iter().zip(outcomes.iter()) {
                     if outcome.inserted {
+                        if matches!(
+                            event.payload,
+                            fxg_protocol::events::UnifiedEventPayload::SessionDeleted {}
+                        ) {
+                            state.hub().forget_session_owner(session_id.as_str()).await;
+                        }
                         fxg_protocol::discard_with!(
                             state.hub().client_events().send(ClientEvent::Persisted {
                                 event: Box::new(event.clone()),
@@ -2034,7 +2138,7 @@ mod tests {
         }];
 
         // Stale reports are ignored and must not emit notifications or write projects.
-        sync_project_reports(&state, &node_id, true, 1, 2, &reports, false, &[]).await;
+        sync_project_reports(&state, &node_id, true, 1, 2, &reports, false).await;
         assert!(matches!(
             rx.try_recv(),
             Err(broadcast::error::TryRecvError::Empty)
@@ -2042,7 +2146,7 @@ mod tests {
         assert!(state.db().list_projects().await.expect("list").is_empty());
 
         // Current reports write the project + binding and broadcast ProjectsUpdated.
-        sync_project_reports(&state, &node_id, false, 2, 1, &reports, false, &[]).await;
+        sync_project_reports(&state, &node_id, false, 2, 1, &reports, false).await;
         let event = rx.try_recv().expect("ProjectsUpdated event");
         assert!(matches!(event, ClientEvent::ProjectsUpdated));
 
@@ -2198,5 +2302,46 @@ mod tests {
             !events_belong_to_sender(&state, &node_id, &[message]).await,
             "non-tombstone events for an unknown session must still be rejected"
         );
+    }
+
+    #[tokio::test]
+    async fn disconnect_node_drops_connection_and_marks_offline() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = HubState::new(crate::state::HubOptions {
+            paths: Paths::portable(dir.path(), Role::Hub),
+            listen_addr: "127.0.0.1:0".to_owned(),
+            allowed_hosts: Vec::new(),
+            allowed_origins: Vec::new(),
+            log: Default::default(),
+        })
+        .await
+        .expect("hub state");
+        let node_id = NodeId::from("node-1");
+        state
+            .db()
+            .upsert_node(&fxg_db::NodeRecord::new(
+                node_id.as_str(),
+                "Node",
+                "linux",
+                "x86_64",
+                "0.1.0",
+            ))
+            .await
+            .expect("node");
+        let (tx, mut rx) = mpsc::channel(1);
+        state.hub().register(&node_id, "conn-1", tx).await;
+        assert!(state.hub().is_online(&node_id).await);
+
+        assert!(state.hub().disconnect_node(&node_id).await);
+        assert!(!state.hub().is_online(&node_id).await);
+        assert!(rx.recv().await.is_none());
+        let node = state
+            .db()
+            .get_node(node_id.as_str())
+            .await
+            .expect("get")
+            .expect("node");
+        assert!(!node.is_online);
+        assert!(!state.hub().disconnect_node(&node_id).await);
     }
 }

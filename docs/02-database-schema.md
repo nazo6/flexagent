@@ -89,6 +89,11 @@ SessionDeleted        → sessions.deleted_at = tombstone イベントの create
   が報告する `project_node_bindings` / `SessionSyncState.project_id` でもハブが
   再割当します（`project_key` の変更を `SessionCreated` の再送で巻き戻さないため。
   `SessionCreated` の適用時も現在の binding を優先します）。
+- `sessions.hub_deleted_at` は**ハブ所有の削除 tombstone**です。終了済みの一時VM
+  セッションのように、ノードがもう `SessionDeleted` イベントを発行できない場合に
+  ハブが設定します。イベント再生では消えず（`rebuild_projections` のリセット対象外）、
+  一覧・取得・イベント追記から除外されます。設定時に本文イベント / 承認 / 質問 /
+  整理メタデータをパージします。
 - 投影はイベントログから**完全に再構築可能**です。`fxg-db` は再構築関数
   （イベント全量からの再生）を提供し、テストで「イベント適用後の状態 ==
   全量再構築後の状態」を 検証します。
@@ -146,7 +151,10 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 - `session_events` は `event_id` と `(session_id, node_seq)` で一意。
 - `sessions.last_node_seq` はノードでは永続化済み最新、ハブでは投影に適用済み最大。
 - `sessions.synced_up_to_node_seq` はノード専用の ACK 水位。ハブでは未使用。
-- `sessions.deleted_at` は tombstone。行は残し、本文イベントと承認 / 質問をパージする。
+- `sessions.deleted_at` はノード由来の tombstone。行は残し、本文イベントと承認 / 質問をパージする。
+- `sessions.hub_deleted_at` はハブ所有の削除 tombstone（終了済み一時VMセッション用）。投影再構築でも保持され、設定時に本文イベント・承認 / 質問・整理メタデータをパージする。
+- 終了した一時VMノードの `project_node_bindings` は破棄し、プロジェクトにはセッションのみの Workspace として残す。
+- ハブの定期メンテナンスは終了済み一時VMの binding、30 日を過ぎた `hub_deleted_at` セッション（子 Fork がないもの）、セッションも binding も持たない終了済み一時VMノード行を回収する。
 - `sessions.permission_policy` は `ask` / `auto_allow_all`。
 - 整理メタデータ（Archive / Pin）は `session_organization` にあり、
   `session_events` の投影ではない（イベント再生で変化しない）。自動アンアーカイブは
@@ -184,6 +192,7 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
   Base64 本文は保存しない。ローカルパス参照の添付は端末ローカル扱いのまま。
 - 有効な下書きは最大 500 件、本文は 1 MiB まで。超過は `INVALID_STATE` として拒否する。
 - 未参照の blob はハブの定期メンテナンスが削除する（tombstone が参照している間は保持）。
+  アップロード直後でドラフトにまだ参照されていない blob を誤って消さないよう、1 時間の猶予期間を置く。
 - クライアント面はハブのみのため node ⇔ hub の下書き複製は行わない。`node.db` の `drafts` は単一スキーマ原則のための未使用テーブル。
 
 ## 2. 正データと派生カラム
@@ -193,12 +202,12 @@ Truth）とするため、テーブル上の以下のカラムは
 すべて**派生データ**として扱います。派生カラムはクエリ性能のためにのみ存在し、
 常にイベントログから再構築できることが要件です（再構築関数 + テストで保証）。
 
-| 派生カラム / テーブル                          | 生成源                                                                                   |
-| :--------------------------------------------- | :--------------------------------------------------------------------------------------- |
-| `sessions.*`（`synced_up_to_node_seq` を除く） | `session_events` の適用（§0.3 の投影規則）。`project_id` は現在の binding 報告でも再割当 |
-| `permission_requests`                          | `PermissionRequest` / `PermissionResolved` イベント                                      |
-| `elicitation_requests`                         | `ElicitationRequest` / `ElicitationResolved` イベント                                    |
-| `session_events.searchable_text`               | `payload_json` からのテキスト抽出（`TerminalOutput` 等のバイナリ系は除外）               |
+| 派生カラム / テーブル                                             | 生成源                                                                                   |
+| :---------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| `sessions.*`（`synced_up_to_node_seq` / `hub_deleted_at` を除く） | `session_events` の適用（§0.3 の投影規則）。`project_id` は現在の binding 報告でも再割当 |
+| `permission_requests`                                             | `PermissionRequest` / `PermissionResolved` イベント                                      |
+| `elicitation_requests`                                            | `ElicitationRequest` / `ElicitationResolved` イベント                                    |
+| `session_events.searchable_text`                                  | `payload_json` からのテキスト抽出（`TerminalOutput` 等のバイナリ系は除外）               |
 
 - `searchable_text` の生成責務はイベントを永続化する側（ノード /
   ハブ双方の受信ハンドラ）にあります。
@@ -208,8 +217,9 @@ Truth）とするため、テーブル上の以下のカラムは
   を物理削除します。行を残すのは Outbox / Resync
   で削除を伝播し、Fork 元参照 (`parent_session_id`)
   の FK 整合を保つためです（保存量は数百バイト）。削除済みセッションは
-  一覧・取得の双方から除外され (`deleted_at IS NULL`)、イベント追記は
-  破棄されます（再送 tombstone 自体は冪等）。
+  一覧・取得の双方から除外され (`deleted_at IS NULL AND hub_deleted_at IS NULL`)、イベント追記は
+  破棄されます（再送 tombstone 自体は冪等）。ハブ所有の `hub_deleted_at` は
+  `rebuild_projections` 後も保持され、終了済み一時VMのセッションが復活しません。
 - **アーカイブは可逆な整理メタデータ**: `session_organization` の
   `archived_at` が非 NULL のセッションは `archive_state=active` から除外されます。
   イベントログは保持され、`archived_at = NULL` に戻せば復元できます。

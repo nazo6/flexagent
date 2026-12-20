@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT s.session_id AS \"session_id!: SessionId\",\n               s.project_id AS \"project_id!: ProjectId\",\n               s.node_id AS \"node_id!: NodeId\",\n               s.local_path, s.git_branch,\n               s.is_worktree AS \"is_worktree: bool\",\n               s.agent_id, s.agent_session_id,\n               s.parent_session_id AS \"parent_session_id: SessionId\",\n               s.title, s.status AS \"status: SessionStatus\", s.current_mode,\n               s.permission_policy AS \"permission_policy: PermissionPolicy\", s.usage_json,\n               s.last_node_seq, s.fork_scope AS \"fork_scope: ForkScope\",\n               s.created_at, s.updated_at,\n               o.archived_at AS \"org_archived_at\", o.pinned_at AS \"org_pinned_at\"\n          FROM sessions s\n          LEFT JOIN session_organization o ON o.session_id = s.session_id\n         WHERE s.session_id = ? AND s.deleted_at IS NULL\n        ",
+  "query": "\n        SELECT s.session_id AS \"session_id!: SessionId\",\n               s.project_id AS \"project_id!: ProjectId\",\n               s.node_id AS \"node_id!: NodeId\",\n               s.local_path, s.git_branch,\n               s.is_worktree AS \"is_worktree: bool\",\n               s.agent_id, s.agent_session_id,\n               s.parent_session_id AS \"parent_session_id: SessionId\",\n               s.title, s.status AS \"status: SessionStatus\", s.current_mode,\n               s.permission_policy AS \"permission_policy: PermissionPolicy\", s.usage_json,\n               s.last_node_seq, s.fork_scope AS \"fork_scope: ForkScope\",\n               s.created_at, s.updated_at,\n               o.archived_at AS \"org_archived_at\", o.pinned_at AS \"org_pinned_at\"\n          FROM sessions s\n          LEFT JOIN session_organization o ON o.session_id = s.session_id\n         WHERE s.session_id = ? AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL\n        ",
   "describe": {
     "columns": [
       {
@@ -250,5 +250,5 @@
       true
     ]
   },
-  "hash": "000a5a8705010e31c8c08c77ed7c094dc3f5e1c4e788c7a0f206f5273f93a924"
+  "hash": "41613136f04178c10b055ffbd9c7ad41ce4d437daa2a4d23f8e0e75348b8fc07"
 }

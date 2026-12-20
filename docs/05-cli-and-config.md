@@ -12,8 +12,8 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 
 - **用語**: ローカルプロセスは `node`、中央プロセスは `hub`。コマンド名・設定名に
   `daemon` / `server` / `central server` は使わない。
-- **責務**: CLI はプロセスのライフサイクルだけを扱う。セッション作成・一覧・
-  整理・承認・エージェント管理はハブ Web UI で行う。
+- **責務**: CLI はプロセスのライフサイクルと運用データのバックアップ / 復元だけを扱う。
+  セッション作成・一覧・整理・承認・エージェント管理はハブ Web UI で行う。
 - **プロセス**: `fxg node start|stop|restart|status` と
   `fxg hub start|stop|restart|status`。前景起動が既定で、`--detach` で
   バックグラウンド起動。単一マシンでも hub と node の 2 プロセスを起動する。
@@ -44,7 +44,13 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
   これらは**その PC のハブプロセスだけ**を対象にし、リモートのハブは
   操作しない。
 - `fxg service ...`: OS ログイン時の自動起動登録。
-- `fxg logs` / `fxg doctor`: ログ・自己診断。
+- `fxg logs` / `fxg doctor`: ログ・自己診断。`fxg doctor` は node / hub 両方の DB を開き、
+  SQLite の `PRAGMA quick_check` で整合性も確認する。
+- `fxg backup <dir>` / `fxg restore <dir>`: node / hub のデータをまとめてバックアップ /
+  復元する。SQLite は起動中でも `VACUUM INTO` で一貫スナップショットを取得し、
+  設定・アクセストークン・ペアリングトークン・秘密値・VAPID 鍵・下書きの共有 blob を
+  含める（worktree・ログ・キャッシュ・実行時 addr は含めない）。バックアップには秘密値と
+  トークンが含まれるため 0700/0600 で保存され、`restore` は node / hub の停止を要求する。
 - `fxg agents login|logout`: ACP エージェントの認証。端末での対話が必要な
   `terminal` 方式があるため CLI に残す（Web UI の認証ダイアログは
   `agent` 方式を実行し、`terminal` 方式は実行すべきコマンドを表示する）。

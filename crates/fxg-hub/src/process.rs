@@ -60,6 +60,22 @@ async fn run_draft_maintenance(state: &HubState) {
         Ok(_) => {}
         Err(err) => tracing::warn!("failed to collect draft blobs: {err}"),
     }
+    match state
+        .db()
+        .prune_stale_ephemeral_state(fxg_protocol::util::now_ms())
+        .await
+    {
+        Ok(cleanup) if cleanup.bindings + cleanup.sessions + cleanup.nodes > 0 => {
+            tracing::info!(
+                bindings = cleanup.bindings,
+                sessions = cleanup.sessions,
+                nodes = cleanup.nodes,
+                "pruned stale ephemeral node state"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!("failed to prune stale ephemeral state: {err}"),
+    }
 }
 
 impl Hub {

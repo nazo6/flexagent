@@ -138,7 +138,10 @@ pub async fn create_draft(
     let draft_id = uuid_v7();
     let now = now_ms();
     let attachments_json = attachments_to_json(&request.attachments)?;
-    let mut tx = pool.begin().await?;
+    // `BEGIN IMMEDIATE` takes the write lock before the count SELECT so the
+    // 500-draft limit is enforced atomically and concurrent creates cannot
+    // upgrade from a read snapshot (`SQLITE_BUSY_SNAPSHOT`).
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let count = sqlx::query_scalar!(r#"SELECT COUNT(*) FROM drafts WHERE deleted_at IS NULL"#,)
         .fetch_one(&mut *tx)
         .await?;

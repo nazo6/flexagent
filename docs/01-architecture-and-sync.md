@@ -158,7 +158,9 @@ sequenceDiagram
     end
 
     Note over Node,Hub: --- ハブ復旧・WebSocket再接続 ---
-    Node->>Hub: WS: NodeHello (SessionSyncState 一覧を報告)
+    Node->>Hub: WS: NodeHello (ノード情報とプロジェクト binding を報告)
+    Hub-->>Node: WS: ListSessionSyncStates (セッション同期状態をページ単位で要求)
+    Node-->>Hub: WS: SessionSyncStates (ページごとの SessionSyncState)
     Hub-->>Node: WS: ResyncRequest (ハブ側で欠落・遅延のあるセッションのみ)
     Node->>Hub: WS: EventBatchPush (synced_up_to_node_seq より後のイベントをページ単位で送信)
     Hub-->>Node: WS: EventBatchAck
@@ -222,9 +224,18 @@ sequenceDiagram
 `SessionSyncState.project_id` に基づく `sessions.project_id` の再割当のみ）。
 これにより「どちらの値が正か」という判定規則が1つになります。
 
+ただし、終了済み一時VMセッションの削除（ノードがもう存在せず
+`SessionDeleted` を発行できない）は例外として、ハブ所有の `hub_deleted_at`
+tombstone を付与し本文 / 承認 / 質問をパージします（[`docs/02`](./02-database-schema.md)）。
+またハブ起動時は、永続化された `nodes.is_online` をオフラインへ戻し、前プロセスに
+取り残された一時VMノードを `terminated` にして一時セッションを停止、その
+`project_node_bindings` を破棄します（ノードから再接続する常駐ノードは
+`NodeHello` で再登録されます）。
+
 なお、ハブの投影が何らかの理由で失われた場合（DB再構築等）に備え、再接続時の
-`NodeHello` は
-セッションごとの同期状態（`SessionSyncState { session_id, project_id, last_node_seq }`）を報告し、
+`NodeHello` 後にハブは
+セッションごとの同期状態（`SessionSyncState { session_id, project_id, last_node_seq }`）を
+`ListSessionSyncStates` / `SessionSyncStates` でページ単位に取得し、
 ハブは欠落・遅延を検出したセッションに対して `ResyncRequest` で `from_node_seq`
 以降のイベント再送を要求します。
 
@@ -492,6 +503,12 @@ Docker / Incus / Google Colab Pro などのコマンド例は、各ツールの�
      にセッションを見せるため、ハブは `sessions` 行を `status = 'provisioning'`
      で先行挿入する（イベントではなく投影行。ノードの `SessionCreated`
      が派生カラムを上書きする。書き込み権威の一元化は維持）。
+   - **起動失敗・破棄・削除**: プロビジョナー起動が失敗した provisional 行は
+     セッションとノードを破棄してゴーストを残しません。Drain 後やハブ再起動で
+     終了した一時VMの session は、ハブ所有の `hub_deleted_at` tombstone で
+     オフラインのまま削除でき、その binding は破棄してセッションのみの
+     Workspace として扱います。削除 tombstone と未使用の一時VMノード行は
+     定期メンテナンスで回収します。
 
 ---
 
@@ -581,7 +598,8 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
    - ハブは `NodeHello` の `node_id`
      がトークン発行対象ノードと一致することを検証し、なりすましを拒否します。
      漏洩時は `fxg hub pairing-token revoke <node-id>`
-     で個別に失効・再発行できます。
+     で個別に失効・再発行できます。失効・再発行はそのノードの接続中 WebSocket を
+     即時切断するため、旧トークンで認証済みの接続も継続利用できません。
    - 一時ノードはハブ自身が起動した子プロセスの `stdio`
      パイプ直結であるため、ネットワーク越しのトークン露出自体が発生しません。
 

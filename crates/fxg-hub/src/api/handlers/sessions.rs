@@ -140,18 +140,12 @@ pub(crate) async fn session_detail(
         Ok(tail) => tail,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let pending_permissions = match db.pending_permissions().await {
-        Ok(entries) => entries
-            .into_iter()
-            .filter(|entry| entry.session_id.as_str() == session_id)
-            .collect(),
+    let pending_permissions = match db.pending_permissions_for_session(&session_id).await {
+        Ok(entries) => entries,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let pending_elicitations = match db.pending_elicitations().await {
-        Ok(entries) => entries
-            .into_iter()
-            .filter(|entry| entry.session_id.as_str() == session_id)
-            .collect(),
+    let pending_elicitations = match db.pending_elicitations_for_session(&session_id).await {
+        Ok(entries) => entries,
         Err(err) => return ApiError::from(err).into_response(),
     };
     Json(SessionDetail {
