@@ -8,6 +8,7 @@
     ProjectOverview,
     ProjectSummary,
     TerminalsResponse,
+    WorkspaceGitStatusResponse,
   } from "#lib/generated/bindings.ts";
   import { getNodeAvailability } from "#lib/node-status.ts";
   import { m } from "#lib/paraglide/messages.js";
@@ -45,7 +46,15 @@
   const terminals = createKeyedResource<string, TerminalsResponse>((nodeId) =>
     sync.connection.client.terminals(nodeId),
   );
+  const gitStatuses = createKeyedResource<string, WorkspaceGitStatusResponse>((key) => {
+    const separator = key.indexOf("\u0000");
+    return sync.connection.client.workspaceGitStatus(
+      key.slice(0, separator),
+      key.slice(separator + 1),
+    );
+  });
   let terminalLoadKey = "";
+  let gitStatusLoadKey = "";
   const overviewEntry = $derived(overviews.entry(project.project_id));
   const data = $derived(
     overviewEntry.data === undefined
@@ -97,6 +106,26 @@
     });
   });
 
+  /** Load lazy Git status (HEAD / ahead / behind) for visible online workspaces. */
+  $effect(() => {
+    if (!sync.connection.authenticated) return;
+    const keys: string[] = [];
+    for (const workstream of data.workstreams) {
+      for (const entry of workstream.entries) {
+        if (entry.node.online) keys.push(entry.key);
+      }
+    }
+    keys.sort();
+    const key = `${project.project_id}:${keys.join(",")}`;
+    if (key === gitStatusLoadKey) return;
+    gitStatusLoadKey = key;
+    untrack(() => {
+      for (const workspaceKey of keys) {
+        void gitStatuses.load(workspaceKey, { silent: true });
+      }
+    });
+  });
+
   function terminalCount(entry: ProjectHomeWorkspace): number {
     const list = terminals.entry(entry.nodeId).data?.terminals ?? [];
     return list.filter((terminal) => terminal.path === entry.localPath).length;
@@ -142,6 +171,13 @@
       void overviews.load(project.project_id, { silent: true });
       for (const node of data.nodes) {
         if (node.online) void terminals.load(node.nodeId, { silent: true });
+      }
+      for (const workstream of data.workstreams) {
+        for (const entry of workstream.entries) {
+          if (!entry.node.online) continue;
+          gitStatuses.invalidate(entry.key);
+          void gitStatuses.load(entry.key, { silent: true });
+        }
       }
     });
   }
@@ -348,6 +384,9 @@
                           {@const latest = entry.latestSession}
                           {@const lastActivity = latest?.updated_at ?? entry.latestUpdatedAt}
                           {@const openTerminals = terminalCount(entry)}
+                          {@const gitStatus = entry.node.online
+                            ? gitStatuses.entry(entry.key).data
+                            : undefined}
                           <a
                             href={workspaceHref(entry)}
                             title={entry.localPath}
@@ -391,6 +430,21 @@
                               <span class="tabular-nums">
                                 {sessionCountLabel(entry.sessionCount)}
                               </span>
+                              {#if gitStatus?.head_commit}
+                                <span class="desk-mono" title={gitStatus.head_commit}>
+                                  {gitStatus.head_commit.slice(0, 8)}
+                                </span>
+                              {/if}
+                              {#if gitStatus && gitStatus.ahead > 0}
+                                <span class="tabular-nums" title={m.dock_changes_ahead()}>
+                                  ↑{gitStatus.ahead}
+                                </span>
+                              {/if}
+                              {#if gitStatus && gitStatus.behind > 0}
+                                <span class="tabular-nums" title={m.dock_changes_behind()}>
+                                  ↓{gitStatus.behind}
+                                </span>
+                              {/if}
                               {#if lastActivity > 0}
                                 <span class="tabular-nums">
                                   {formatRelativeTimeCompact(lastActivity)}
@@ -455,6 +509,9 @@
               {#each workstream.entries as entry (entry.key)}
                 {@const node = data.nodes.find((candidate) => candidate.nodeId === entry.nodeId)}
                 {@const openTerminals = terminalCount(entry)}
+                {@const gitStatus = entry.node.online
+                  ? gitStatuses.entry(entry.key).data
+                  : undefined}
                 <div class="flex items-center gap-1">
                   <a
                     href={workspaceHref(entry)}
@@ -490,6 +547,23 @@
                     <span class="text-muted-foreground truncate text-[10px]">
                       {entry.latestSession?.title ?? pathBasename(entry.localPath)}
                     </span>
+                    {#if gitStatus?.head_commit || (gitStatus?.ahead ?? 0) > 0 || (gitStatus?.behind ?? 0) > 0}
+                      <span
+                        class="text-muted-foreground flex items-center gap-1.5 text-[9px] tabular-nums"
+                      >
+                        {#if gitStatus?.head_commit}
+                          <span class="desk-mono" title={gitStatus.head_commit}>
+                            {gitStatus.head_commit.slice(0, 8)}
+                          </span>
+                        {/if}
+                        {#if gitStatus && gitStatus.ahead > 0}
+                          <span title={m.dock_changes_ahead()}>↑{gitStatus.ahead}</span>
+                        {/if}
+                        {#if gitStatus && gitStatus.behind > 0}
+                          <span title={m.dock_changes_behind()}>↓{gitStatus.behind}</span>
+                        {/if}
+                      </span>
+                    {/if}
                   </a>
                   <a
                     href={terminalHref(entry)}

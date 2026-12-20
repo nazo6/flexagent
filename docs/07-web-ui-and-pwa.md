@@ -105,6 +105,7 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
    - 本文は **Workstream（branch。不明時はフォルダ）× ノード** のマトリクス。セルは `(node_id, local_path)` の Workspace レプリカで、running / waiting / error / path missing / offline / 最終活動 / セッション数を表示する。セルをクリックすると Workspace を開き、最新セッションがあれば `?session=` を付ける。空セルからはそのノードの New session を開ける。
    - マトリクスの下に全ノードの横断セッション（最近の更新順、node / branch バッジ付き、Load older sessions）と Needs attention（`waiting_permission` / `waiting_input` / `error`）を並べる。オフラインノードは `last_seen_at` 付きで残し、一時 VM はバッジで区別する。
    - マトリクスの counts / 最新セッション / node online / Needs attention は `GET /api/v1/projects/:project_id/overview` を正とする。読み込み中・取得失敗時は読み込み済みセッションから組み立てたローカル値でフォールバックし、ページは停止しない。横断セッション一覧は既存の `GET /api/v1/sessions` ページングを使う。
+   - オンラインなノードの可視 Workspace については、`GET /api/v1/nodes/:node_id/workspace/git/status` を遅延取得して各セルに HEAD SHA と ahead / behind を表示する（overview レスポンスは肥大化させない）。
    - 同じ branch の複数ノードは 1 つの Workstream 行にまとめるが、セッション・状態・カウントはマージしない。branch 不明時は `(project_id, local_path)` を Workstream として扱う。
    - モバイル（`< 64rem`）ではマトリクスを Workstream カード + ノード行に転置する。Project Home は閲覧とジャンプに徹し、ペイン分割やファイル編集は行わない。
    - 各 Workspace には、その workspace のターミナルを開く導線（`?terminal=1`）と、ノード上で実行中または終了済みのターミナル件数（`GET /api/v1/terminals`）を表示する。
