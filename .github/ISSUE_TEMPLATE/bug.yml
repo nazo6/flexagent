@@ -1,5 +1,6 @@
 name: Bug report
 description: Report a bug or unexpected behavior in FlexAgent (fxg)
+title: "fix(<scope>): "
 labels: ["bug"]
 body:
   - type: textarea

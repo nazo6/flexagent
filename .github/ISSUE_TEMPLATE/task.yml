@@ -1,7 +1,13 @@
 name: Task / Feature / Tech Debt
 description: Track a feature, improvement, or technical debt item
+title: "feat(<scope>): "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use Conventional Commit style in English for the title: `<type>(<scope>): <concise description>`
+        (e.g. `feat(ui): ...`, `refactor(db): ...`, `chore(ci): ...`, `docs: ...`).
   - type: textarea
     id: summary
     attributes:

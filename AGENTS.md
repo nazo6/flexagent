@@ -184,7 +184,9 @@
   - 詳細: [`docs/06-type-safety.md`](docs/06-type-safety.md)
 - **タスク・設計提案 (Proposal)・変更記録の運用**:
   - 残タスク・技術的負債・設計提案 (Proposal) はすべて **GitHub Issues** で管理し、リポジトリ内に `docs/backlog.md` / `docs/proposals/` / `docs/changelog/` を置かない。
-  - **Proposal の命名・ラベル規約** (`.github/ISSUE_TEMPLATE/proposal.yml`):
-    - タイトルは `[Proposal] <英語の簡潔なタイトル>` とし、`proposal` ラベルと状態ラベル（`status:draft` → `status:accepted`）を付与する。
+  - **Issue / Proposal の命名・ラベル規約** (`.github/ISSUE_TEMPLATE/`):
+    - タイトルは英語の Conventional Commits 形式 `<type>(<scope>): <簡潔な説明>` を使う（`scope` は `ui` / `hub` / `node` / `agent` / `db` / `protocol` / `cli` / `pty` / `types` / `docs` / `ci` 等）。
+    - 通常タスク・バグは `feat` / `fix` / `refactor` / `chore` / `docs` / `ci` を使う。
+    - 設計提案 (Proposal) は `proposal(<scope>): <説明>` とし、`proposal` ラベルと状態ラベル（`status:draft` → `status:accepted`）を付与する。
     - 設計確定・実装完了時は対応するステート docs（`docs/01`〜`07`, `development.md`, `troubleshooting.md`）へ仕様・不変条件を昇格させ、PR の `Closes #<issue>` で自動クローズする（別案で置き換えた場合は `status:superseded` を付けてクローズし、残る未実装フェーズは通常 Issue に切り出す）。
   - 変更サマリは Conventional Commits と GitHub PR / Releases (`.github/release.yml`) に委ね、設計上の不変条件・境界・トレードオフは対応するステート docs とコードのコメントに直接記載する。

@@ -1,12 +1,12 @@
 name: Design Proposal / RFC
 description: Propose a cross-crate architecture change, breaking change, or multi-phase feature
-title: "[Proposal] "
+title: "proposal(<scope>): "
 labels: ["proposal", "status:draft"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use `[Proposal] <Concise Title>` for the title.
+        Use `proposal(<scope>): <concise English description>` for the title (e.g. `proposal(agent): MCP terminal server for ACP v2`).
         - **Open**: `status:draft` (under review) -> `status:accepted` (approved for implementation).
         - **Done**: Promote invariants into State Docs (`docs/01`–`07`, `development.md`, `troubleshooting.md`) and close via `Closes #<issue>` (or close with `status:superseded` if replaced).
   - type: textarea
