@@ -14,6 +14,7 @@
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import FileSearchIcon from "@lucide/svelte/icons/file-search";
   import HammerIcon from "@lucide/svelte/icons/hammer";
+  import InfoIcon from "@lucide/svelte/icons/info";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -23,9 +24,11 @@
 
   interface Props {
     tools: ToolItem[];
+    /** A stopped session's agent process is gone, so no active turn can be stopped. */
+    sessionStopped?: boolean;
   }
 
-  let { tools }: Props = $props();
+  let { tools, sessionStopped = false }: Props = $props();
 
   let expandedDetails = $state<Record<string, boolean>>({});
   const canOpenInWorkbench = $derived(workbench.context !== null);
@@ -125,6 +128,11 @@
       {@const isExpanded = expandedDetails[tool.toolCallId]}
       {@const toolInfo = getToolInfo(tool)}
       {@const isTerminal = tool.toolKind === "execute"}
+      {@const stopUnavailable =
+        isTerminal &&
+        tool.terminalId === null &&
+        !sessionStopped &&
+        (tool.status === "pending" || tool.status === "in_progress")}
       {@const result = isTerminal ? parseToolOutput(tool.rawOutput) : null}
       {@const hasRawOutput = tool.rawOutput !== null && tool.rawOutput !== ""}
       {@const terminalFailed =
@@ -212,6 +220,16 @@
                 {#if tool.diff.deletions > 0}
                   <span class="text-danger">-{tool.diff.deletions}</span>
                 {/if}
+              </span>
+            {/if}
+            {#if stopUnavailable}
+              <span
+                class="border-border/60 bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.2 text-[10px]"
+                title={m.chat_tool_stop_unavailable_hint()}
+                data-stop-unavailable="true"
+              >
+                <InfoIcon class="size-3" />
+                {m.chat_tool_stop_unavailable()}
               </span>
             {/if}
             {#if isTerminal && result !== null}

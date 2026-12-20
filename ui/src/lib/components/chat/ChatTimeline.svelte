@@ -395,7 +395,7 @@
       />
     </SubagentGroup>
   {:else if group.kind === "tools"}
-    <ToolCallGroup tools={group.tools} />
+    <ToolCallGroup tools={group.tools} {sessionStopped} />
   {:else}
     {@const item = group.item}
     {#if item.kind === "user"}
