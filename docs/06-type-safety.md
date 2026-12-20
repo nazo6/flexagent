@@ -245,4 +245,4 @@ UI 側で `status: string` のような独自型を作らず、生成型を使�
 
 ## 7. 適用状況と残課題
 
-`PermissionOptionKind` / `ToolCallKind` / `ToolCallStatus` / `AuditAction` / `EventType` 等の主要ドメイン値は `open_string_enum!` で型化済み（未知値は `Unknown(String)` 保持）、非構造化ペイロードは `RawJson`、主要 ID（`CommandId` / `NodeId` / `SessionId` / `EventId` / `DraftId` / `ProjectId` / `SecretId`）は newtype 化済みです。残る ID newtype 化は GitHub Issues で管理します。
+`PermissionOptionKind` / `ToolCallKind` / `ToolCallStatus` / `AuditAction` / `EventType` 等の主要ドメイン値は `open_string_enum!` で型化済み（未知値は `Unknown(String)` 保持）、非構造化ペイロードは `RawJson`、主要 ID（`CommandId` / `NodeId` / `SessionId` / `EventId` / `DraftId` / `ProjectId` / `SecretId`）は newtype 化済みです。Tier C の ID（`AgentId` / `PermissionRequestId` / `ElicitationId` 等）は、具体的な取り違えリスクが生じた場合にのみ検討します。
