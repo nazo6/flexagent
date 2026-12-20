@@ -58,10 +58,9 @@ impl ApiError {
         let status = match code {
             ErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
             ErrorCode::Forbidden | ErrorCode::PermissionDenied => StatusCode::FORBIDDEN,
-            ErrorCode::NodeOffline
-            | ErrorCode::SyncBacklog
-            | ErrorCode::VersionMismatch
-            | ErrorCode::ProvisionerFailed => StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::NodeOffline | ErrorCode::SyncBacklog | ErrorCode::VersionMismatch => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             ErrorCode::AlreadyResolved
             | ErrorCode::Busy
             | ErrorCode::CommandDuplicate

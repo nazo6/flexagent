@@ -1,6 +1,6 @@
 //! Hub security middleware (Host / Origin / Token validation).
 //!
-//! Design: `docs/03-protocol-and-api.md` §3.0 / `docs/01-architecture-and-sync.md` §7.1–§7.3.
+//! Design: `docs/03-protocol-and-api.md` §3.0 / `docs/01-architecture-and-sync.md` §6.1–§6.3.
 //!
 //! 1. **Host header validation** (DNS rebinding mitigation): anything other than `localhost` /
 //!    `127.0.0.1` / `[::1]` and `[hub] allowed_hosts` gets `403 Forbidden`

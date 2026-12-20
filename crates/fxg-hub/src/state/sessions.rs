@@ -1,6 +1,6 @@
 //! Session lifecycle operations and their node / project resolution helpers.
 
-use crate::api::{ApiError, ClientEvent, ClientInfo};
+use crate::api::{ApiError, ClientInfo};
 use fxg_protocol::CommandId;
 use fxg_protocol::client_api::{
     CreateSessionRequest, CreateSessionResponse, RespondElicitationRequest,
@@ -8,11 +8,9 @@ use fxg_protocol::client_api::{
     ResumeSessionRequest, ResumeSessionResponse, SessionOrganizationResponse, SessionRenameRequest,
     SessionRenameResponse, UpdateSessionOrganizationRequest,
 };
-use fxg_protocol::common::{ErrorCode, NodeLifecycleStatus, WorktreeAction};
+use fxg_protocol::common::{ErrorCode, WorktreeAction};
 use fxg_protocol::node_hub::{HubToNodeMsg, NodeRpcRequest, NodeRpcResponse};
 use fxg_protocol::util::uuid_v7;
-
-use crate::provisioner::{self, SpawnSessionRequest};
 
 use super::HubState;
 
@@ -88,32 +86,13 @@ impl HubState {
 }
 
 impl HubState {
-    /// Fetches the projection row for a logical project.
-    async fn project_record(
-        &self,
-        project_id: &fxg_protocol::ProjectId,
-    ) -> Result<fxg_protocol::common::ProjectSummary, ApiError> {
-        let projects = self
-            .inner
-            .db
-            .list_projects()
-            .await
-            .map_err(ApiError::from)?;
-        projects
-            .into_iter()
-            .find(|project| &project.project_id == project_id)
-            .ok_or_else(|| ApiError::not_found(format!("project not found: {project_id}")))
-    }
-}
-
-impl HubState {
     pub(crate) async fn create_session_impl(
         &self,
         request: CreateSessionRequest,
         client: ClientInfo,
     ) -> Result<CreateSessionResponse, ApiError> {
         // ACP-native fork: it must run on the node that owns the source session.
-        // Cross-node / cross-agent / ephemeral-VM forks are not supported.
+        // Cross-node / cross-agent forks are not supported.
         let fork_source = match &request.fork {
             Some(fork) => Some(
                 self.inner
@@ -128,148 +107,6 @@ impl HubState {
             None => None,
         };
 
-        // Temporary VM provisioner: launch a child process on the hub host
-        if let Some(provisioner_name) = request.provisioner.clone() {
-            if fork_source.is_some() {
-                return Err(ApiError::bad_request(
-                    "native forks cannot be combined with a provisioner",
-                ));
-            }
-            if request.node_id.is_some() {
-                return Err(ApiError::bad_request(
-                    "node_id and provisioner are mutually exclusive",
-                ));
-            }
-            let project = self.project_record(&request.project_id).await?;
-            let git_url = project.canonical_git_url.clone().ok_or_else(|| {
-                ApiError::bad_request(format!(
-                    "project {} has no canonical git url; cannot clone into an ephemeral node",
-                    request.project_id
-                ))
-            })?;
-
-            let session_id = uuid_v7();
-            let node_id = format!("eph-{}", &session_id[..18.min(session_id.len())]);
-            let git_branch = request
-                .worktree
-                .as_ref()
-                .map(|spec| spec.branch.clone())
-                .filter(|branch| !branch.trim().is_empty());
-            let agent_id = request.agent_id.clone();
-
-            // Pre-register the ephemeral node (FK for sessions.node_id / UI display)
-            let idle_timeout_secs = self
-                .provisioners()
-                .config(&provisioner_name)?
-                .idle_timeout_secs
-                .unwrap_or(900);
-            provisioner::register_ephemeral_node(
-                self,
-                &node_id,
-                &provisioner_name,
-                idle_timeout_secs,
-            )
-            .await?;
-
-            // Provisional projection row so the UI can show the session during bootstrap
-            if let Err(err) = self
-                .db()
-                .upsert_provisional_session(&fxg_db::registration::ProvisionalSessionRecord {
-                    session_id: session_id.clone(),
-                    project_id: request.project_id.to_string(),
-                    project_name: project.name.clone(),
-                    node_id: node_id.clone(),
-                    // The workspace is determined by the external environment and
-                    // reported via NodeHello; SessionCreated overwrites this value.
-                    local_path: request.local_path.clone().unwrap_or_default(),
-                    git_branch: git_branch.clone(),
-                    agent_id: agent_id.clone(),
-                    title: format!("{agent_id} @ {}", project.name),
-                })
-                .await
-            {
-                if let Err(cleanup) = self
-                    .db()
-                    .discard_provisional_session(session_id.as_str(), node_id.as_str())
-                    .await
-                {
-                    tracing::warn!(
-                        session_id = session_id.as_str(),
-                        node_id = node_id.as_str(),
-                        "failed to discard provisional state after insert failure: {cleanup}"
-                    );
-                }
-                return Err(ApiError::from(err));
-            }
-
-            let spawn_result = provisioner::spawn_session(
-                self,
-                SpawnSessionRequest {
-                    session_id: session_id.clone(),
-                    node_id: node_id.clone(),
-                    provisioner: provisioner_name.clone(),
-                    project_id: request.project_id.to_string(),
-                    git_url,
-                    git_branch,
-                    agent_id: agent_id.clone(),
-                    initial_prompt: request.initial_prompt.clone(),
-                    initial_config: request.initial_config.clone(),
-                    mode: request.mode.clone(),
-                    extra_args: request.extra_args.clone(),
-                },
-            )
-            .await;
-            self.record_audit(
-                fxg_db::audit::actions::PROVISIONING,
-                &client,
-                Some(&session_id),
-                serde_json::json!({
-                    "phase": "start",
-                    "result": if spawn_result.is_ok() { "started" } else { "failed" },
-                    "node_id": node_id.as_str(),
-                    "agent_id": agent_id.as_str(),
-                    "provisioner": provisioner_name.as_str(),
-                    "project_id": request.project_id.as_str(),
-                }),
-            )
-            .await;
-            if let Err(err) = spawn_result {
-                // The child process never started, so no node event/pump exists to
-                // clean up: discard the provisional projection row and node here.
-                match self
-                    .inner
-                    .db
-                    .discard_provisional_session(session_id.as_str(), node_id.as_str())
-                    .await
-                {
-                    Ok(_) => {}
-                    Err(cleanup) => tracing::warn!(
-                        session_id = session_id.as_str(),
-                        node_id = node_id.as_str(),
-                        "failed to discard provisional session after spawn failure: {cleanup}"
-                    ),
-                }
-                return Err(err);
-            }
-
-            self.record_audit(
-                fxg_db::audit::actions::SESSION_START,
-                &client,
-                Some(&session_id),
-                serde_json::json!({
-                    "node_id": node_id,
-                    "agent_id": agent_id,
-                    "provisioner": provisioner_name,
-                    "project_id": request.project_id,
-                }),
-            )
-            .await;
-            return Ok(CreateSessionResponse {
-                session_id: session_id.into(),
-                command_id: request.command_id,
-            });
-        }
-
         let node_id = match fork_source.as_ref() {
             Some(source) => {
                 if let Some(requested) = &request.node_id
@@ -280,25 +117,12 @@ impl HubState {
                         source.node_id
                     )));
                 }
-                let is_ephemeral = self
-                    .inner
-                    .db
-                    .list_nodes()
-                    .await
-                    .map_err(ApiError::from)?
-                    .iter()
-                    .any(|node| node.node_id == source.node_id && node.is_ephemeral);
-                if is_ephemeral {
-                    return Err(ApiError::bad_request(
-                        "native forks from ephemeral VM sessions are not supported",
-                    ));
-                }
                 source.node_id.clone()
             }
             None => request
                 .node_id
                 .clone()
-                .ok_or_else(|| ApiError::bad_request("node_id or provisioner is required"))?,
+                .ok_or_else(|| ApiError::bad_request("node_id is required"))?,
         };
         if !self.inner.hub.is_online(&node_id).await {
             return Err(ApiError::node_offline(
@@ -512,32 +336,6 @@ impl HubState {
         request: ResumeSessionRequest,
         client: ClientInfo,
     ) -> Result<ResumeSessionResponse, ApiError> {
-        let session = self
-            .inner
-            .db
-            .get_session(session_id)
-            .await
-            .map_err(ApiError::from)?
-            .ok_or_else(|| ApiError::not_found(format!("session not found: {session_id}")))?;
-
-        // Resuming a temporary VM (provisioner) session (VM restart + workspace
-        // handover) is v2,
-        // so it is rejected in v1 (resident nodes only).
-        let is_ephemeral = self
-            .inner
-            .db
-            .list_nodes()
-            .await
-            .map_err(ApiError::from)?
-            .into_iter()
-            .any(|node| node.node_id == session.node_id && node.is_ephemeral);
-        if is_ephemeral {
-            return Err(ApiError::from_code(
-                ErrorCode::InvalidState,
-                "resume for ephemeral sessions is not supported yet",
-            ));
-        }
-
         // Relay to the executing node (offline yields `NODE_OFFLINE`)
         let node_id = self
             .session_node(&fxg_protocol::SessionId::from(session_id))
@@ -613,8 +411,8 @@ impl HubState {
 
     /// Applies an archive / pin change to `hub.db`.
     ///
-    /// Organization metadata is hub-owned: no node RPC is involved, so an
-    /// offline node or a discarded ephemeral VM can be organized immediately.
+    /// Organization metadata is hub-owned: no node RPC is involved, so a
+    /// session on an offline node can be organized immediately.
     pub(crate) async fn update_session_organization_impl(
         &self,
         session_id: &str,
@@ -714,63 +512,22 @@ impl HubState {
         session_id: &str,
         client: ClientInfo,
     ) -> Result<(), ApiError> {
-        let session = self
-            .inner
-            .db
-            .get_session(session_id)
-            .await
-            .map_err(ApiError::from)?
-            .ok_or_else(|| ApiError::not_found(format!("session not found: {session_id}")))?;
-        let node_id = session.node_id;
-        let hub_owned_delete = !self.inner.hub.is_online(&node_id).await;
-        if !hub_owned_delete {
-            self.node_rpc(
-                &node_id,
-                NodeRpcRequest::DeleteSession {
-                    session_id: session_id.into(),
-                },
-            )
+        // Relay to the executing node (existence check / offline is returned by `session_node`)
+        let node_id = self
+            .session_node(&fxg_protocol::SessionId::from(session_id))
             .await?;
-        } else {
-            let node = self
-                .inner
-                .db
-                .get_node(node_id.as_str())
-                .await
-                .map_err(ApiError::from)?;
-            let can_hub_delete = node.as_ref().is_some_and(|node| {
-                node.is_ephemeral && node.lifecycle_status == NodeLifecycleStatus::Terminated
-            });
-            if !can_hub_delete {
-                return Err(ApiError::node_offline(
-                    node_id.as_str(),
-                    format!("node is offline: {node_id}"),
-                ));
-            }
-            let deleted = self
-                .inner
-                .db
-                .hub_delete_session(session_id)
-                .await
-                .map_err(ApiError::from)?;
-            if !deleted {
-                return Err(ApiError::not_found(format!(
-                    "session not found: {session_id}"
-                )));
-            }
-            self.inner.hub.forget_session_owner(session_id).await;
-            fxg_protocol::discard_with!(
-                self.inner
-                    .client_events
-                    .send(ClientEvent::SessionsInvalidated),
-                "broadcast a hub-owned session deletion"
-            );
-        }
+        self.node_rpc(
+            &node_id,
+            NodeRpcRequest::DeleteSession {
+                session_id: session_id.into(),
+            },
+        )
+        .await?;
         self.record_audit(
             fxg_db::audit::actions::SESSION_DELETE,
             &client,
             Some(session_id),
-            serde_json::json!({ "node_id": node_id, "hub_owned": hub_owned_delete }),
+            serde_json::json!({ "node_id": node_id }),
         )
         .await;
         Ok(())

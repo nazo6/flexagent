@@ -5,14 +5,14 @@
 
 use std::collections::HashSet;
 
-use fxg_db::registration::ProvisionalSessionRecord;
 use fxg_db::{AuditLogRecord, Db, NodeRecord, Role};
 use fxg_protocol::common::{
     AuditAction, ElicitationMode, ElicitationRequestEntry, ElicitationRequestStatus, EventType,
-    NodeLifecycleStatus, NodeSummary, PermissionRequestEntry, PermissionRequestStatus, ResolvedBy,
-    SessionStatus, SessionSummary,
+    PermissionRequestEntry, PermissionRequestStatus, ResolvedBy, SessionStatus, SessionSummary,
 };
+use fxg_protocol::events::{SessionEventEnvelope, UnifiedEventPayload};
 use fxg_protocol::util::{now_ms, uuid_v7};
+use fxg_protocol::{EventId, NodeId, ProjectId, SessionId};
 use sqlx::SqlitePool;
 
 const NODE_ID: &str = "enum-test-node";
@@ -20,21 +20,12 @@ const PROJECT_ID: &str = "github.com/nazo6/flexagent";
 const LOCAL_PATH: &str = "/home/nazo/src/flexagent";
 
 const SESSION_STATUSES: &[SessionStatus] = &[
-    SessionStatus::Provisioning,
     SessionStatus::Idle,
     SessionStatus::Running,
     SessionStatus::WaitingPermission,
     SessionStatus::WaitingInput,
     SessionStatus::Stopped,
     SessionStatus::Error,
-];
-
-const NODE_LIFECYCLE_STATUSES: &[NodeLifecycleStatus] = &[
-    NodeLifecycleStatus::Provisioning,
-    NodeLifecycleStatus::Ready,
-    NodeLifecycleStatus::Draining,
-    NodeLifecycleStatus::Terminated,
-    NodeLifecycleStatus::Error,
 ];
 
 const PERMISSION_STATUSES: &[PermissionRequestStatus] = &[
@@ -106,7 +97,6 @@ fn event_types() -> Vec<EventType> {
         EventType::TerminalOutput,
         EventType::TerminalInput,
         EventType::CapabilitiesUpdated,
-        EventType::ProvisioningLog,
         EventType::UsageUpdated,
         EventType::TurnEnded,
         EventType::CompactionUpdated,
@@ -115,7 +105,7 @@ fn event_types() -> Vec<EventType> {
     ]
 }
 
-/// Opens an in-memory node DB and creates one provisional session.
+/// Opens an in-memory node DB and creates one session.
 async fn fixture() -> (Db, String) {
     let db = Db::open_in_memory(Role::Node)
         .await
@@ -130,18 +120,25 @@ async fn fixture() -> (Db, String) {
     .await
     .expect("upsert node");
     let session_id = uuid_v7();
-    db.upsert_provisional_session(&ProvisionalSessionRecord {
-        session_id: session_id.clone(),
-        project_id: PROJECT_ID.to_owned(),
-        project_name: "flexagent".to_owned(),
-        node_id: NODE_ID.to_owned(),
-        local_path: LOCAL_PATH.to_owned(),
-        git_branch: Some("main".to_owned()),
-        agent_id: "opencode2".to_owned(),
-        title: "Enum roundtrip".to_owned(),
-    })
+    db.append_events(&[SessionEventEnvelope {
+        event_id: EventId::from(uuid_v7()),
+        session_id: SessionId::from(session_id.as_str()),
+        node_seq: 1,
+        created_at: now_ms(),
+        payload: UnifiedEventPayload::SessionCreated {
+            node_id: NodeId::from(NODE_ID),
+            project_id: ProjectId::from(PROJECT_ID),
+            project_name: "flexagent".to_owned(),
+            local_path: LOCAL_PATH.to_owned(),
+            git_branch: Some("main".to_owned()),
+            is_worktree: false,
+            agent_id: "opencode2".to_owned(),
+            parent_session_id: None,
+            title: "Enum roundtrip".to_owned(),
+        },
+    }])
     .await
-    .expect("upsert provisional session");
+    .expect("create session");
     (db, session_id)
 }
 
@@ -156,28 +153,13 @@ async fn session(db: &Db, session_id: &str) -> SessionSummary {
 async fn session_status_roundtrips_every_variant() {
     let (db, session_id) = fixture().await;
     for status in SESSION_STATUSES {
-        db.set_provisional_session_status(&session_id, *status)
+        sqlx::query("UPDATE sessions SET status = ? WHERE session_id = ?")
+            .bind(status.as_str())
+            .bind(&session_id)
+            .execute(db.pool())
             .await
             .expect("set status");
         assert_eq!(session(&db, &session_id).await.status, *status);
-    }
-}
-
-#[tokio::test]
-async fn node_lifecycle_status_roundtrips_every_variant() {
-    let (db, _session_id) = fixture().await;
-    for status in NODE_LIFECYCLE_STATUSES {
-        let mut record = NodeRecord::new(NODE_ID, "Enum Test Node", "linux", "x86_64", "0.1.0");
-        record.lifecycle_status = *status;
-        db.upsert_node(&record).await.expect("upsert node");
-        let node: NodeSummary = db
-            .list_nodes()
-            .await
-            .expect("list nodes")
-            .into_iter()
-            .find(|node| node.node_id.as_str() == NODE_ID)
-            .expect("node exists");
-        assert_eq!(node.lifecycle_status, *status);
     }
 }
 
@@ -396,7 +378,7 @@ async fn event_type_roundtrips_all_variants() {
         )
         .bind(uuid_v7())
         .bind(&session_id)
-        .bind(i64::try_from(index + 1).expect("small index"))
+        .bind(i64::try_from(index + 2).expect("small index"))
         .bind(event_type.as_str())
         .bind(now_ms())
         .execute(db.pool())

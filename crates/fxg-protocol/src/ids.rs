@@ -80,7 +80,7 @@ string_id! {
 }
 
 string_id! {
-    /// ID of a node (resident daemon or ephemeral VM).
+    /// ID of a node (resident daemon).
     NodeId
 }
 
@@ -133,7 +133,7 @@ impl SecretId {
     /// Whether this is a reserved system secret (`system.*`).
     ///
     /// System secrets are owned by the node / hub and must never be injected
-    /// into user-defined agents or provisioners.
+    /// into user-defined agents.
     pub fn is_system(&self) -> bool {
         self.0.starts_with("system.")
     }

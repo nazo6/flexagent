@@ -1,6 +1,6 @@
 //! Node daemon (`fxg node start`).
 //!
-//! Design: `docs/01-architecture-and-sync.md` §1, §7;
+//! Design: `docs/01-architecture-and-sync.md` §1, §6;
 //! `docs/03-protocol-and-api.md` §2, §4;
 //! `docs/proposals/2026-11-30-hub-only-client-surface.md`.
 //!
@@ -17,7 +17,6 @@ mod control;
 mod control_tests;
 mod ops;
 mod pairing;
-mod stdio;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
@@ -37,7 +36,6 @@ use crate::session_manager::{DriverFactory, SessionManager};
 
 pub use ops::AuditSource;
 pub use ops::WorktreeAddOutcome;
-pub use stdio::{StdioConfig, run_stdio};
 
 /// The `fxg` version (this crate's Cargo package version = workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -57,9 +55,6 @@ pub struct DaemonConfig {
     /// When false and the default port is already in use, the daemon falls back
     /// to an ephemeral loopback port.
     pub listen_addr_explicit: bool,
-    /// Whether this is an ephemeral VM / sandbox node (`--ephemeral`; reflected in
-    /// NodeHello and the `nodes` row)
-    pub ephemeral: bool,
     /// Role-scoped config/data/state/cache/log paths
     pub paths: Paths,
     /// Effective logging settings (for the read-only settings catalog)
@@ -74,7 +69,6 @@ impl DaemonConfig {
             node_name: node_name.into(),
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
-            ephemeral: false,
             paths,
             log: fxg_protocol::config::LogConfig::default(),
         }
@@ -87,7 +81,6 @@ impl DaemonConfig {
             node_name: hostname(),
             listen_addr: fxg_protocol::config::NodeConfig::DEFAULT_LISTEN_ADDR.to_owned(),
             listen_addr_explicit: false,
-            ephemeral: false,
             paths: Paths::resolve(env, Role::Node),
             log: fxg_protocol::config::LogConfig::default(),
         }
@@ -108,7 +101,7 @@ fn ephemeral_addr(listen_addr: &str) -> String {
 
 /// Reconciles the state of sessions lost along with the previous process on daemon restart.
 ///
-/// Sessions still marked active (`provisioning` to `waiting_permission`) have no
+/// Sessions still marked active (`idle` to `waiting_input`) have no
 /// agent process (it exited with the daemon), so they are recorded again as
 /// `stopped` (so that ghost sessions do not linger in `fxg session list`).
 async fn reconcile_stale_sessions(bus: &SessionEventBus) -> Result<(), NodeError> {
@@ -579,10 +572,6 @@ impl DaemonState {
             arch: std::env::consts::ARCH.to_owned(),
             version: VERSION.to_owned(),
             installed_agents: self.installed_agents().await,
-            is_ephemeral: self.inner.config.ephemeral,
-            provisioner: None,
-            lifecycle_status: fxg_protocol::common::NodeLifecycleStatus::Ready,
-            idle_timeout_secs: None,
             is_online: true,
             state_revision,
         };
@@ -612,7 +601,6 @@ impl DaemonState {
     pub fn active_statuses() -> Vec<fxg_protocol::common::SessionStatus> {
         use fxg_protocol::common::SessionStatus;
         vec![
-            SessionStatus::Provisioning,
             SessionStatus::Idle,
             SessionStatus::Running,
             SessionStatus::WaitingPermission,

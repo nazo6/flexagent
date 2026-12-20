@@ -16,7 +16,7 @@
 //!   and forwards generic operations to [`crate::rpc`] through `NodeRpc` /
 //!   `NodeRpcResult`, correlated by `request_id`
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -49,22 +49,6 @@ const OUTBOX_BATCH_EVENTS: usize = 200;
 const OUTBOX_PAGE_EVENTS: u32 = 1000;
 /// Send queue capacity (including the PTY forwarder).
 const SEND_QUEUE_CAPACITY: usize = 1024;
-
-/// Processing context for commands from the hub (absorbs transport differences).
-///
-/// A resident node (WS) uses the default values for all fields; an ephemeral VM
-/// (`fxg internal stdio`) passes the workspace override and the process shutdown signal used on
-/// drain.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct CommandContext<'a> {
-    /// Override directory of `fxg internal stdio --workspace`
-    /// (pins `StartSession.local_path` to a fixed clone destination)
-    pub workspace: Option<&'a Path>,
-    /// Whether this is ephemeral VM mode (stop sessions and flush on drain)
-    pub ephemeral: bool,
-    /// Signal that requests process shutdown when `DrainAndShutdown` is received
-    pub shutdown: Option<&'a watch::Sender<bool>>,
-}
 
 /// Connection target of the outbox sync worker (owned by the pairing settings).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,8 +318,7 @@ async fn connect_once(
             },
             incoming = receiver.next() => match incoming {
                 Some(Ok(WsMessage::Text(text))) => {
-                    handle_server_message(state, &text, &out_tx, &CommandContext::default())
-                        .await?;
+                    handle_server_message(state, &text, &out_tx).await?;
                 }
                 Some(Ok(WsMessage::Ping(payload))) => {
                     sender.send(WsMessage::Pong(payload)).await?;
@@ -399,7 +382,6 @@ pub(crate) async fn build_hello(state: &DaemonState) -> NodeToHubMsg {
         arch: std::env::consts::ARCH.to_owned(),
         version: VERSION.to_owned(),
         protocol_version: fxg_protocol::node_hub::PROTOCOL_VERSION,
-        is_ephemeral: state.config().ephemeral,
         installed_agents: state.installed_agents().await,
         projects,
         projects_complete,
@@ -440,26 +422,6 @@ async fn outbox_page(
         }
     }
     Ok((messages, page.next))
-}
-
-/// Pushes unsent events into the send queue (for the stdio transport).
-pub(crate) async fn push_outbox(
-    state: &DaemonState,
-    out: &mpsc::Sender<NodeToHubMsg>,
-) -> anyhow::Result<()> {
-    let mut cursor = None;
-    loop {
-        let (messages, next) = outbox_page(state, cursor.as_ref()).await?;
-        for message in messages {
-            if out.send(message).await.is_err() {
-                anyhow::bail!("outbox sink closed");
-            }
-        }
-        match next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(()),
-        }
-    }
 }
 
 /// Sends all unsent events (after `synced_up_to_node_seq`).
@@ -543,7 +505,6 @@ pub(crate) async fn handle_server_message(
     state: &DaemonState,
     text: &str,
     out: &mpsc::Sender<NodeToHubMsg>,
-    ctx: &CommandContext<'_>,
 ) -> anyhow::Result<()> {
     let message: HubToNodeMsg = match serde_json::from_str(text) {
         Ok(message) => message,
@@ -626,17 +587,10 @@ pub(crate) async fn handle_server_message(
             fork_from_session_id,
             fork_up_to_node_seq,
         } => {
-            // An ephemeral VM (`fxg internal stdio --workspace`) is pinned to the cloned directory
-            // (the hub does not know the path inside the VM, so the requested
-            // local_path is not used)
-            let local_path = ctx
-                .workspace
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from(&local_path));
+            let local_path = PathBuf::from(&local_path);
 
             // Bring the project binding of the working directory up to date
-            // (an ephemeral VM already registered it at startup, but re-register on
-            //  every path to also refresh `last_used_at`)
+            // (re-register on every path to also refresh `last_used_at`)
             if let Err(err) = state.resolve_and_register_project(&local_path).await {
                 send_command_result(out, command_id, Err(err)).await;
                 return Ok(());
@@ -870,9 +824,6 @@ pub(crate) async fn handle_server_message(
             }
             Err(err) => tracing::debug!(pty_id, "remote pty kill failed: {err}"),
         },
-        HubToNodeMsg::DrainAndShutdown { reason } => {
-            drain_and_shutdown(state, out, ctx, &reason).await;
-        }
         HubToNodeMsg::HelloRejected {
             code,
             message,
@@ -1045,48 +996,6 @@ async fn handle_remote_pty_spawn(
             }
         }
     });
-}
-
-/// Handles `DrainAndShutdown` (best effort).
-///
-/// 1. Flush all unsent events and stop sessions on an ephemeral VM
-/// 2. Send `DrainComplete` and request process shutdown
-///
-/// Losing intermediate events when the process crashes before drain is acceptable by
-/// design (design: docs/01 §6.4).
-async fn drain_and_shutdown(
-    state: &DaemonState,
-    out: &mpsc::Sender<NodeToHubMsg>,
-    ctx: &CommandContext<'_>,
-    reason: &str,
-) {
-    tracing::info!(reason, "drain and shutdown requested");
-
-    // 1. Stop sessions / PTYs (records StatusChanged(Stopped))
-    if ctx.ephemeral
-        && let Err(err) = state.kill_all_local(&format!("drain: {reason}")).await
-    {
-        tracing::warn!("failed to stop sessions on drain: {err}");
-    }
-
-    // 2. Flush all unsent events
-    if let Err(err) = push_outbox(state, out).await {
-        tracing::warn!("failed to flush outbox on drain: {err}");
-    }
-
-    fxg_protocol::discard_with!(
-        out.send(NodeToHubMsg::DrainComplete {
-            node_id: state.node_id().into(),
-        })
-        .await,
-        "send a message to the hub"
-    );
-
-    if let Some(shutdown) = ctx.shutdown {
-        fxg_protocol::discard_with!(shutdown.send(true), "request shutdown");
-    } else {
-        tracing::warn!("drain requested but no shutdown channel is attached");
-    }
 }
 
 /// Builds and sends a `CommandResult`.

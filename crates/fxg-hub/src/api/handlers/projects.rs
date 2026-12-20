@@ -1,4 +1,4 @@
-//! Projects, nodes, worktrees and provisioners.
+//! Projects, nodes and worktrees.
 
 use axum::Extension;
 use axum::Json;
@@ -11,7 +11,6 @@ use fxg_protocol::client_api::{
     ProjectScanRequest, ProjectUnlinkRequest, ProjectsResponse, PruneWorktreesRequest,
     RemoveWorktreeRequest,
 };
-use fxg_protocol::settings::ProvisionerDefinition;
 
 use crate::api::{ApiError, ApiState, ClientInfo};
 
@@ -26,50 +25,6 @@ pub(crate) async fn list_nodes(State(state): State<ApiState>) -> Response {
     match state.hub.db().list_nodes().await {
         Ok(nodes) => Json(NodesResponse { nodes }).into_response(),
         Err(err) => ApiError::from(err).into_response(),
-    }
-}
-
-pub(crate) async fn list_provisioners(State(state): State<ApiState>) -> Response {
-    Json(state.hub.provisioner_summaries()).into_response()
-}
-
-/// `POST /api/v1/provisioners/:name/test`: validates provisioner startup and handshake.
-pub(crate) async fn test_provisioner(
-    State(state): State<ApiState>,
-    UrlPath(provisioner): UrlPath<String>,
-) -> Response {
-    match crate::provisioner::provisioner_test(&state.hub, &provisioner).await {
-        Ok(response) => Json(response).into_response(),
-        Err(err) => err.into_response(),
-    }
-}
-
-/// `PUT /api/v1/provisioners/:name`: creates or updates a provisioner.
-pub(crate) async fn upsert_provisioner(
-    State(state): State<ApiState>,
-    Extension(client): Extension<ClientInfo>,
-    UrlPath(provisioner): UrlPath<String>,
-    Json(definition): Json<ProvisionerDefinition>,
-) -> Response {
-    match state
-        .hub
-        .save_provisioner(&provisioner, definition, &client)
-        .await
-    {
-        Ok(response) => Json(response).into_response(),
-        Err(err) => err.into_response(),
-    }
-}
-
-/// `DELETE /api/v1/provisioners/:name`: removes a provisioner.
-pub(crate) async fn delete_provisioner(
-    State(state): State<ApiState>,
-    Extension(client): Extension<ClientInfo>,
-    UrlPath(provisioner): UrlPath<String>,
-) -> Response {
-    match state.hub.remove_provisioner(&provisioner, &client).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(err) => err.into_response(),
     }
 }
 

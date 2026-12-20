@@ -99,7 +99,7 @@ UI はハブにしかないため、ハブが停止している間は承認・�
 | `node.name` / `project_scan_dirs` / `terminal_idle_timeout_secs` / `terminal_scrollback_bytes` | `node.db` (`node_settings`)                                      | Client API（ハブは対象ノードへプロキシ）          |
 | エージェント既定値・エイリアス・カスタム定義                                                   | `node.db` (`agent_settings` / `agent_aliases` / `custom_agents`) | Client API                                        |
 | 明示的な `project_key`                                                                         | `node.db` (`project_path_links`)                                 | Client API / Web UI                               |
-| VAPID subject（ハブ用）・Provisioner                                                           | `hub.db`                                                         | ハブ Web UI                                       |
+| VAPID subject（ハブ用）                                                                        | `hub.db`                                                         | ハブ Web UI                                       |
 | 秘密の値                                                                                       | `<data>/{node,hub}/secrets/<id>` (`0600`)                        | Secret API（書き込み専用）                        |
 | 言語・テーマ・ピン留め                                                                         | ブラウザ `localStorage`                                          | Web UI                                            |
 
@@ -217,11 +217,10 @@ no_color = false
 ```
 
 `node.name` / `project_scan_dirs`、`[agents]`、ハブ接続先は `node.db` で、
-`[provisioners]` とハブ用 `vapid_subject` は `hub.db` で管理します。`node.toml` /
+ハブ用 `vapid_subject` は `hub.db` で管理します。`node.toml` /
 `hub.toml` は起動設定のみを持ち、未知のキーを拒否するため、タイポが残っている
 場合は起動時に解析エラーになります。
-Git 認証は Provisioner の `env_secrets` で注入します。Web UI の設定カタログは
-現在値と出所 (`node.toml` / `hub.toml` / `env` / `cli` / `default`) を
+Web UI の設定カタログは現在値と出所 (`node.toml` / `hub.toml` / `env` / `cli` / `default`) を
 読み取り専用で表示します。
 
 `allowed_hosts` / `allowed_origins` はハブ専用の許可リスト（`hub.toml`）で、
@@ -241,11 +240,10 @@ Host ヘッダ検証（DNS Rebinding 対策）と WebSocket の `Origin` 検証�
 （`healthz` / `info` / `pairing` / `shutdown`）専用で、Web UI やセッション API は
 提供しません。
 
-### 2.3 Worktree と 一時VM環境
+### 2.3 Worktree
 
 - Worktree の作成先は `<data>/node/worktrees/{project}/{branch}` に固定です。
   Worktree の作成・削除・prune はハブ Web UI から行います。
-- 一時VMの環境構築・ツールセットアップは、コンテナイメージやVMテンプレート、またはプロビジョナーのコマンド定義で外部管理されます。`fxg` 自身はスクリプト合成やツール自動検出を行わず、`fxg internal stdio` は与えられたワークスペース上でプロトコル通信に専念します。
 
 ### 2.4 環境変数を使ってよい範囲
 

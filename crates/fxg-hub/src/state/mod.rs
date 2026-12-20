@@ -23,7 +23,6 @@ use tokio::sync::{broadcast, watch};
 use crate::api::{ApiError, ClientEvent, ClientInfo};
 use crate::error::HubError;
 use crate::hub::NodeHub;
-use crate::provisioner::ProvisionerManager;
 use crate::push::{PushService, RunningTurns};
 
 /// Broadcast capacity for Client WS / Node Hub delivery.
@@ -60,7 +59,6 @@ struct HubInner {
     push: PushService,
     /// Sessions whose current turn has been observed as `Running` (completion notifications).
     running_turns: RunningTurns,
-    provisioners: ProvisionerManager,
     diagnostics_counters: std::sync::Arc<DiagnosticsCounters>,
     /// Shutdown sender used by `POST /api/v1/system/shutdown` (set at startup)
     shutdown_tx: std::sync::OnceLock<watch::Sender<bool>>,
@@ -95,18 +93,10 @@ impl HubState {
         options.paths.ensure_dirs()?;
         let db = Db::open(&options.paths.db_path(), Role::Hub).await?;
         let reconciled = db.reconcile_hub_startup().await?;
-        if reconciled.offline_nodes
-            + reconciled.terminated_ephemeral_nodes
-            + reconciled.pruned_bindings
-            + reconciled.stopped_sessions
-            > 0
-        {
+        if reconciled.offline_nodes > 0 {
             tracing::info!(
                 offline_nodes = reconciled.offline_nodes,
-                terminated_ephemeral_nodes = reconciled.terminated_ephemeral_nodes,
-                pruned_bindings = reconciled.pruned_bindings,
-                stopped_sessions = reconciled.stopped_sessions,
-                "reconciled stale node and session state after hub restart"
+                "reconciled stale node state after hub restart"
             );
         }
         let auth_token = auth::load_or_create_token(&options.paths.auth_token_path())?;
@@ -128,7 +118,6 @@ impl HubState {
             .into_iter()
             .map(|session_id| session_id.as_str().to_owned()),
         );
-        let provisioners = ProvisionerManager::new(options.paths.clone(), db.provisioners().await?);
         Ok(Self {
             inner: Arc::new(HubInner {
                 db,
@@ -138,16 +127,10 @@ impl HubState {
                 client_events,
                 push,
                 running_turns,
-                provisioners,
                 diagnostics_counters: std::sync::Arc::new(DiagnosticsCounters::new()),
                 shutdown_tx: std::sync::OnceLock::new(),
             }),
         })
-    }
-
-    /// Temporary VM provisioner management.
-    pub fn provisioners(&self) -> &ProvisionerManager {
-        &self.inner.provisioners
     }
 
     /// `hub.db`.

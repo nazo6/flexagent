@@ -195,54 +195,9 @@ impl Db {
         registration::reconcile_hub_startup(&self.pool).await
     }
 
-    /// Removes a provisional session and its ephemeral node after a spawn failure.
-    pub async fn discard_provisional_session(
-        &self,
-        session_id: &str,
-        node_id: &str,
-    ) -> Result<bool, DbError> {
-        registration::discard_provisional_session(&self.pool, session_id, node_id).await
-    }
-
-    /// Records a hub-owned deletion tombstone and purges conversation data.
-    pub async fn hub_delete_session(&self, session_id: &str) -> Result<bool, DbError> {
-        registration::hub_delete_session(&self.pool, session_id).await
-    }
-
-    /// Removes bindings reported by a terminated ephemeral node.
-    pub async fn prune_ephemeral_node_bindings(&self, node_id: &str) -> Result<u64, DbError> {
-        registration::prune_ephemeral_node_bindings(&self.pool, node_id).await
-    }
-
-    /// Prunes stale terminated ephemeral nodes, bindings, and old deletion tombstones.
-    pub async fn prune_stale_ephemeral_state(
-        &self,
-        now: i64,
-    ) -> Result<registration::EphemeralCleanup, DbError> {
-        registration::prune_stale_ephemeral_state(&self.pool, now).await
-    }
-
     /// Updates the node's online state.
     pub async fn set_node_online(&self, node_id: &str, is_online: bool) -> Result<(), DbError> {
         registration::set_node_online(&self.pool, node_id, is_online).await
-    }
-
-    /// Updates the node's lifecycle state (ephemeral VM provisioning / terminated, etc.).
-    pub async fn set_node_lifecycle(
-        &self,
-        node_id: &str,
-        status: fxg_protocol::common::NodeLifecycleStatus,
-    ) -> Result<(), DbError> {
-        registration::set_node_lifecycle(&self.pool, node_id, status).await
-    }
-
-    /// Updates the session state while an ephemeral VM is being provisioned (hub only).
-    pub async fn set_provisional_session_status(
-        &self,
-        session_id: &str,
-        status: fxg_protocol::common::SessionStatus,
-    ) -> Result<(), DbError> {
-        registration::set_provisional_session_status(&self.pool, session_id, status).await
     }
 
     /// Sets or revokes the hash of a node pairing token.
@@ -303,15 +258,6 @@ impl Db {
     /// Deletes orphan projects that have neither bindings nor sessions.
     pub async fn delete_orphan_projects(&self) -> Result<u64, DbError> {
         registration::delete_orphan_projects(&self.pool).await
-    }
-
-    /// Inserts a provisional session row while an ephemeral VM is provisioning (hub only,
-    /// idempotent).
-    pub async fn upsert_provisional_session(
-        &self,
-        record: &registration::ProvisionalSessionRecord,
-    ) -> Result<(), DbError> {
-        registration::upsert_provisional_session(&self.pool, record).await
     }
 
     // ------------------------------------------------------------------
@@ -527,7 +473,7 @@ impl Db {
         queries::project_overview(&self.pool, &project_id).await
     }
 
-    /// Node list (including online state and ephemeral node attributes).
+    /// Node list (including online state).
     pub async fn list_nodes(&self) -> Result<Vec<NodeSummary>, DbError> {
         queries::list_nodes(&self.pool).await
     }
@@ -793,29 +739,6 @@ impl Db {
         request: &fxg_protocol::settings::UpdateHubSettingsRequest,
     ) -> Result<fxg_protocol::settings::HubSettings, DbError> {
         settings::update_hub_settings(&self.pool, request).await
-    }
-
-    /// Lists every provisioner definition.
-    pub async fn provisioners(
-        &self,
-    ) -> Result<
-        std::collections::BTreeMap<String, fxg_protocol::settings::ProvisionerDefinition>,
-        DbError,
-    > {
-        settings::list_provisioners(&self.pool).await
-    }
-
-    /// Inserts or replaces a provisioner definition.
-    pub async fn upsert_provisioner(
-        &self,
-        definition: &fxg_protocol::settings::ProvisionerDefinition,
-    ) -> Result<(), DbError> {
-        settings::upsert_provisioner(&self.pool, definition).await
-    }
-
-    /// Deletes a provisioner definition.
-    pub async fn delete_provisioner(&self, name: &str) -> Result<u64, DbError> {
-        settings::delete_provisioner(&self.pool, name).await
     }
 
     /// Lists secret metadata (values are never stored in the DB).

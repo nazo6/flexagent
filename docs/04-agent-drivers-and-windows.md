@@ -381,7 +381,7 @@ fxg 側で履歴を組み立て直す Replay フォールバックは行いま�
   セッション固有のメタイベント（作成・タイトル・状態・能力・承認・利用量）は
   複製しません。複製範囲は Fork 作成時点の `node_seq`
   までに限定します。
-- 別ノード・一時VM・別エージェントへの Fork（Git bundle / 履歴引き継ぎ）は行いません。
+- 別ノード・別エージェントへの Fork（Git bundle / 履歴引き継ぎ）は行いません。
 - ネイティブドライバが `fork_scope = message` を広告する場合（OpenCode v2）、
   任意のメッセージ境界から Fork できる。ノードは境界の次の
   `UserMessage.agent_message_id` を `fork { before }` として渡す。
@@ -394,9 +394,7 @@ fxg 側で履歴を組み立て直す Replay フォールバックは行いま�
 
 1. **再開可否の判定**: `SessionManager` の active 一覧 (実際の稼働状況) を正と
    します。強制終了時は `stopped` への遷移イベントが書かれないため、DB の
-   `status` が `idle` / `running` のままでも再開を許可します。一方、
-   `provisioning` (一時VM) は v1 では拒否します
-   (`INVALID_STATE`)。
+   `status` が `idle` / `running` のままでも再開を許可します。
 2. **ネイティブ復元 (優先)**: エージェント内部の会話コンテキストを維持したまま
    再開します。
    - `sessionCapabilities.resume` → `session/resume` (履歴 Replay なし)、
@@ -431,8 +429,7 @@ fxg 側で履歴を組み立て直す Replay フォールバックは行いま�
   (`fxg-hub` の `SESSION_COMMAND_TIMEOUT`。Client WS 経由では 1 コマンド
   1 応答の同期処理のため、そのクライアント接続は完了まで待ちます)。
 
-> **v2 (将来拡張)**: 一時VM (provisioner) セッションの再開 (VM 再起動 +
-> ワークスペース引き継ぎ) と、`fxg node` 起動時の自動レジューム。
+> **v2 (将来拡張)**: `fxg node` 起動時の自動レジューム。
 
 ---
 
@@ -491,8 +488,7 @@ ACP は `initialize` ではモデル一覧を返さず、`session/new` のレス
   UI の「Refresh」は `force: true` でキャッシュを迂回する。
 - **失敗時**: `AUTH_REQUIRED` は通常のログイン復旧導線へ流す。タイムアウトや
   起動失敗時も新規セッション自体は開始でき、モデルはエージェント既定値を使う。
-- **制約**: 一時VMはノード起動前なのでプローブできない。また、エージェント側に
-  空のセッションが残る実装がある (ACP にセッションを作らない一覧 API はない)。
+- **制約**: エージェント側に空のセッションが残る実装がある (ACP にセッションを作らない一覧 API はない)。
 - **新規セッション UI**: モデル pill は常に表示し、取得中は `Default` のまま開始を
   ブロックしない。初期モードの選択肢はプローブ結果の `available_modes`
   (ACP `modes` と `category = "mode"` の `configOption` を正規化したもの) から
@@ -560,10 +556,10 @@ ACP は `initialize` ではモデル一覧を返さず、`session/new` のレス
 Windowsでは `node.exe` や `.cmd` ラッパー経由で起動したプロセスを
 `Child::kill()`
 しても、孫プロセス（言語サーバーやテストランナー、開発サーバー）が生き残りファイルをロックする問題が多発します。
-これを防ぐため、fxg が直接起動するターミナル（PTY）とプロビジョナーの子プロセスを
+これを防ぐため、fxg が直接起動するターミナル（PTY）のプロセスを
 **Windows Job Object** にバインドします。ACP エージェントプロセスは
 `agent-client-protocol` が起動し、Unix ではプロセスグループ、Windows では
-`CREATE_NO_WINDOW` を使用します。Job Object の対象は PTY とプロビジョナーです。
+`CREATE_NO_WINDOW` を使用します。
 実装は `crates/fxg-pty/src/proc.rs` の `WinJobGuard` / `ProcessTreeGuard` です。
 Job Object は `kill_on_job_close` を設定し、起動したプロセスを `assign_process` で
 割り当てます。

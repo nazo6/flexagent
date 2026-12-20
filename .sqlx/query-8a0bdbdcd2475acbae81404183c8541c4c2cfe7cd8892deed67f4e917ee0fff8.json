@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT node_id AS \"node_id!\",\n               name, os, arch, version, installed_agents_json,\n               is_ephemeral AS \"is_ephemeral: bool\",\n               provisioner, lifecycle_status AS \"lifecycle_status: NodeLifecycleStatus\",\n               is_online AS \"is_online: bool\",\n               last_seen_at\n          FROM nodes\n         ORDER BY last_seen_at DESC\n        ",
+  "query": "\n        SELECT node_id AS \"node_id!\",\n               name, os, arch, version, installed_agents_json,\n               is_online AS \"is_online: bool\",\n               last_seen_at\n          FROM nodes\n         WHERE node_id = ?\n        ",
   "describe": {
     "columns": [
       {
@@ -70,41 +70,8 @@
         }
       },
       {
-        "name": "is_ephemeral: bool",
-        "ordinal": 6,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "nodes",
-            "name": "is_ephemeral"
-          }
-        }
-      },
-      {
-        "name": "provisioner",
-        "ordinal": 7,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "nodes",
-            "name": "provisioner"
-          }
-        }
-      },
-      {
-        "name": "lifecycle_status: NodeLifecycleStatus",
-        "ordinal": 8,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "nodes",
-            "name": "lifecycle_status"
-          }
-        }
-      },
-      {
         "name": "is_online: bool",
-        "ordinal": 9,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +82,7 @@
       },
       {
         "name": "last_seen_at",
-        "ordinal": 10,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +93,7 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       true,
@@ -136,11 +103,8 @@
       false,
       false,
       false,
-      true,
-      false,
-      false,
       false
     ]
   },
-  "hash": "fc21a2b8ba169243675cf45ee4e48254a70c8a60f4c630f00d55d4e496df7b16"
+  "hash": "8a0bdbdcd2475acbae81404183c8541c4c2cfe7cd8892deed67f4e917ee0fff8"
 }

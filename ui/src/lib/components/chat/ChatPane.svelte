@@ -4,7 +4,6 @@
   import { onDestroy, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import * as AlertDialog from "#lib/components/ui/alert-dialog/index.ts";
-  import ProvisioningLogCard from "#lib/components/ProvisioningLogCard.svelte";
   import ChatTimeline from "#lib/components/chat/ChatTimeline.svelte";
   import SubagentDetail from "#lib/components/chat/SubagentDetail.svelte";
   import TurnOutline from "#lib/components/chat/TurnOutline.svelte";
@@ -25,7 +24,6 @@
   import { workspaceRoute } from "#lib/workbench/route.ts";
   import { motion } from "#lib/motion.svelte.ts";
   import {
-    provisioningLogLines,
     capabilitiesFromEvents,
     latestStatusFromEvents,
     latestUsageFromEvents,
@@ -111,14 +109,6 @@
   const canRevert = $derived(capabilities?.nativeFeatures.includes("revert") ?? false);
   // Prefer the latest usage derived from events, and fall back to the session list projection.
   const usage = $derived(latestUsageFromEvents(timeline.events) ?? session?.usage ?? null);
-  // Merge persistent events (ProvisioningLog synced after a turn completes) with the
-  // ephemeral log the server streams from an ephemeral VM.
-  const provisioningLines = $derived.by(() => {
-    const persisted = provisioningLogLines(timeline.metadataEvents());
-    const live = sync.provisioningLinesFor(sessionId);
-    return live.length === 0 ? persisted : [...new Set([...persisted, ...live])];
-  });
-
   let selectedSubagentId = $state<string | null>(null);
   const selectedSubagent = $derived.by(() => {
     if (!selectedSubagentId) return null;
@@ -580,7 +570,7 @@
     {projectName}
     {canResume}
     onResume={() => void handleResumeSession()}
-    canNewSessionHere={node !== null && !node.is_ephemeral}
+    canNewSessionHere={node !== null}
     onNewSessionHere={handleNewSessionHere}
     onForceStop={() => (killDialogOpen = true)}
     {activeTool}
@@ -660,7 +650,6 @@
           class="app-scroll-centered h-full overflow-y-auto pt-10 pr-8 pb-3 pl-4 md:px-8 md:pt-3"
         >
           <div class="mx-auto flex max-w-[760px] flex-col gap-4">
-            <ProvisioningLogCard lines={provisioningLines} />
             {#if timeline.hasOlder}
               <div class="flex justify-center">
                 <Button

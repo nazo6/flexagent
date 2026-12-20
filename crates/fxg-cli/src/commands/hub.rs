@@ -147,7 +147,6 @@ impl HubStartArgs {
             },
             log_format: self.log_format.clone(),
             kind: crate::logging::CommandLogKind::Hub,
-            is_stdio: false,
         }
     }
 

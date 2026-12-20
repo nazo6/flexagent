@@ -1,64 +1,10 @@
 //! Logical projects, node bindings, worktrees and diffs.
 
-use std::fmt;
-use std::str::FromStr;
-
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::{EnumParseError, SessionSummary};
+use super::SessionSummary;
 use crate::{NodeId, ProjectId};
-
-/// Lifecycle status of a node (same values as `nodes.lifecycle_status`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-#[specta(collect)]
-pub enum NodeLifecycleStatus {
-    /// Provisioning (ephemeral VM)
-    Provisioning,
-    /// Ready to serve
-    Ready,
-    /// Shutting down (draining)
-    Draining,
-    /// Terminated
-    Terminated,
-    /// Error
-    Error,
-}
-
-impl NodeLifecycleStatus {
-    /// String representation used in the DB / JSON.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Provisioning => "provisioning",
-            Self::Ready => "ready",
-            Self::Draining => "draining",
-            Self::Terminated => "terminated",
-            Self::Error => "error",
-        }
-    }
-}
-
-impl fmt::Display for NodeLifecycleStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for NodeLifecycleStatus {
-    type Err = EnumParseError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "provisioning" => Ok(Self::Provisioning),
-            "ready" => Ok(Self::Ready),
-            "draining" => Ok(Self::Draining),
-            "terminated" => Ok(Self::Terminated),
-            "error" => Ok(Self::Error),
-            other => Err(EnumParseError::new("node lifecycle status", other)),
-        }
-    }
-}
 
 /// Project binding information reported in `NodeHello`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -231,8 +177,6 @@ pub struct ProjectBindingSummary {
 pub struct WorkspaceSessionCounts {
     /// Total non-deleted sessions (archived sessions included)
     pub total: u32,
-    /// Sessions provisioning an ephemeral VM
-    pub provisioning: u32,
     /// Idle sessions
     pub idle: u32,
     /// Running sessions
@@ -301,12 +245,6 @@ pub struct NodeSummary {
     pub arch: String,
     /// fxg binary version
     pub version: String,
-    /// Whether this is an ephemeral VM / container node
-    pub is_ephemeral: bool,
-    /// Provisioner identifier of an ephemeral node
-    pub provisioner: Option<String>,
-    /// Lifecycle status
-    pub lifecycle_status: NodeLifecycleStatus,
     /// Whether it is currently connected
     pub is_online: bool,
     /// Last successful contact time (Unix epoch ms)

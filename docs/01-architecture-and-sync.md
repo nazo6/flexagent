@@ -1,7 +1,7 @@
-# 01. 全体アーキテクチャ・同期モデル・一時VM・プロジェクト解決
+# 01. 全体アーキテクチャ・同期モデル・プロジェクト解決
 
 本ドキュメントでは、FlexAgent (`fxg`)
-の通信トポロジー、ハブ停止時にも機能するローカルファースト同期（Store-and-Forward）、ネットワーク非依存の一時VM・サンドボックスノード（`fxg internal stdio`）、および異なるPC・OS間で同じプロジェクトとして認識する仕組みを定義します。
+の通信トポロジー、ハブ停止時にも機能するローカルファースト同期（Store-and-Forward）、および異なるPC・OS間で同じプロジェクトとして認識する仕組みを定義します。
 
 ---
 
@@ -17,12 +17,10 @@ flowchart TB
 
     subgraph HubGroup["ハブ (`fxg hub`) - LAN / VPN限定"]
         HubAPI["Axum HTTP / WS Server (:8080)<br/>(Auth Token / Origin検証)"]
-        Prov["Stdio Node Provisioner<br/>(docker / incus / colab / ssh)"]
         Push["Web Push (VAPID) Sender"]
         HubDB[("hub.db (SQLite)<br/>node.db と同一スキーマ")]
         HubAPI --> HubDB
         HubAPI --> Push
-        HubAPI <--> Prov
     end
 
     subgraph Node["常駐ノード (`fxg node start` on Win / Mac / Linux / WSL)"]
@@ -36,17 +34,10 @@ flowchart TB
         NodeDB --> SyncWorker
     end
 
-    subgraph EphemeralNode["一時VM / サンドボックスノード (Docker / Incus / Colab Pro)"]
-        EphNode["fxg internal stdio --ephemeral"]
-        EphAgent["Session & Agent Manager<br/>(外部事前構築済みツール環境)"]
-        EphNode <--> EphAgent
-    end
-
     CLI <-->|"1. Control API (loopback のみ)"| ControlAPI
     Browser <-->|"2. LAN / VPN (Tailscale 等) 経由 WS / Push"| HubAPI
     AndroidPWA <-->|"2. LAN / VPN (Tailscale 等) 経由 WS / Push"| HubAPI
-    SyncWorker ===>|"3a. 常駐ノード: 常時接続 Outbound WS"| HubAPI
-    Prov <==>|"3b. 一時ノード: 子プロセス stdin/stdout パイプ (JSON Lines)<br/>(VPN・ポート開放・ネットワーク設定一切不要)"| EphNode
+    SyncWorker ===>|"3. 常時接続 Outbound WS"| HubAPI
 ```
 
 > **クライアント面はハブのみ**。ノードは Web UI / REST / Client WS / Web Push を
@@ -67,24 +58,18 @@ flowchart TB
 - **常駐ノード**: 各開発マシン（Windows, Mac, Linux, WSL）で
   `fxg node start` を常駐（デフォルトで `127.0.0.1:7860` の制御 API のみバインド。
   ハブへはアウトバウンド WS で接続する）。
-- **一時VM / サンドボックスノード**: ハブが Docker / Incus / Google
-  Colab (`google-colab-cli`)
-  等のコマンドを子プロセスとしてスポーンし、その標準入出力パイプ上で
-  `fxg internal stdio --ephemeral` を直結起動（プロビジョナはハブの API
-  経由で要求されるため、ハブ必須）。
 - **CLI**: 開発者がターミナルで `fxg node start` / `fxg hub start` / `fxg node pair`
   などのライフサイクル操作を実行する。セッション作成・整理・承認はハブ Web UI
   から行う。
 
-### 運用トポロジーの 2 パターン
+### 運用トポロジー
 
 クライアント面はハブのみなので、ノード単体運用（スタンドアロン）は存在しない。
 単一マシンでも hub と node の 2 プロセスを起動する。
 
-| パターン                     | 構成                                         | 主な用途・特徴                                                                                      |
-| :--------------------------- | :------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
-| **Hub + 複数 Node**          | `fxg hub` + 1 台以上の `fxg node`            | 標準構成。全ノード横断検索、一時 VM、中央 Web Push。単一マシンでも hub + node の 2 プロセスで動かす |
-| **一時 VM / サンドボックス** | `fxg hub` + `fxg internal stdio --ephemeral` | Docker / Incus / Colab 等を `stdin/stdout` パイプ直結で起動し、終了時に `DrainAndShutdown` 後に破棄 |
+| パターン            | 構成                              | 主な用途・特徴                                                                             |
+| :------------------ | :-------------------------------- | :----------------------------------------------------------------------------------------- |
+| **Hub + 複数 Node** | `fxg hub` + 1 台以上の `fxg node` | 標準構成。全ノード横断検索、中央 Web Push。単一マシンでも hub + node の 2 プロセスで動かす |
 
 ---
 
@@ -224,13 +209,8 @@ sequenceDiagram
 `SessionSyncState.project_id` に基づく `sessions.project_id` の再割当のみ）。
 これにより「どちらの値が正か」という判定規則が1つになります。
 
-ただし、終了済み一時VMセッションの削除（ノードがもう存在せず
-`SessionDeleted` を発行できない）は例外として、ハブ所有の `hub_deleted_at`
-tombstone を付与し本文 / 承認 / 質問をパージします（[`docs/02`](./02-database-schema.md)）。
-またハブ起動時は、永続化された `nodes.is_online` をオフラインへ戻し、前プロセスに
-取り残された一時VMノードを `terminated` にして一時セッションを停止、その
-`project_node_bindings` を破棄します（ノードから再接続する常駐ノードは
-`NodeHello` で再登録されます）。
+またハブ起動時は、永続化された `nodes.is_online` をオフラインへ戻します
+（ノードから再接続する常駐ノードは `NodeHello` で再登録されます）。
 
 なお、ハブの投影が何らかの理由で失われた場合（DB再構築等）に備え、再接続時の
 `NodeHello` 後にハブは
@@ -393,133 +373,14 @@ GUI（Web UI / PWA）から以下のWorktree操作をシームレスに実行で
 
 ---
 
-## 6. 一時VM・サンドボックスノード (`fxg internal stdio` & Zero-Touch Provisioner)
-
-自前サーバー上でホストOSの権限・ファイル（`~/.ssh`
-や他プロジェクト）から隔離された環境でエージェントを動かしたい場合や、**Google
-Colab Pro**
-の潤沢な計算資源・GPUをオンデマンドな実行ノードとしてスポーンしたい場合のため、**一時VM・サンドボックスノード（Ephemeral
-Node）** をサポートします。
-
-### 6.1 設計原則：Stdio パイプ直結によるネットワーク・VPN完全非依存
-
-一時VMを立ち上げる際、VM側からハブへネットワーク経由で折り返し接続（WebSocketコールバック）させようとすると、Tailscale等の特定VPNへのロックインやファイアウォール/NAT越えの複雑な設定が必要になります。
-
-これを根本的に排除するため、一時ノードは **`fxg hub`
-が子プロセスとしてスポーンしたプロビジョナーコマンドの標準入出力
-(`stdin / stdout`) 上で直接 `NodeToHubMsg` / `HubToNodeMsg` (JSON Lines)
-をやり取りする `fxg internal stdio` 方式** を採用します。
-プロビジョナーコマンドは常に **ハブ (`fxg hub`)
-ホスト上**で起動され、 Web UI の新規セッションフォームもハブの API
-経由で要求されます
-（ハブが停止している環境では一時VM起動は行えません。ノード単独での一時VM起動は非対応です）。
-
-```mermaid
-sequenceDiagram
-    participant UI as Web UI / CLI
-    participant Hub as fxg hub
-    participant Child as 子プロセス (docker / incus / colab / ssh)
-    participant Eph as 一時VM内 (fxg internal stdio)
-
-    UI->>Hub: 新規セッション要求 (provisioner = "colab-pro" or "local-incus")
-    Hub->>Child: コマンド起動 (stdin / stdout / stderr パイプ接続)
-    Child->>Eph: 1. 環境側で用意済みの fxg / workspace を起動 (clone・ツール導入はイメージ/テンプレート側)
-    Eph-->>Hub: stderr: プロビジョニング進捗ログをリアルタイム配信 (UIへ表示)
-    Eph->>Hub: stdout: NodeHello (JSON Lines 通信開始)
-    Hub->>Eph: stdin: StartSession (エージェント起動・タスク実行)
-    Note over Hub,Eph: 通常のWebSocketノードと100%同一のメッセージ型で双方向通信<br/>(Git認証は env_secrets とイメージ側の credential helper で完結)
-    Note over Hub,Eph: セッション完了 or アイドルタイムアウト (例: 15分)
-    Hub->>Eph: stdin: DrainAndShutdown
-    Eph->>Hub: stdout: EventBatchPush (未送信ログ全フラッシュ)
-    Eph->>Hub: stdout: DrainComplete
-    Hub->>Child: パイプ切断・プロセス終了 (VM / コンテナ / Colabランタイムの即時破棄)
-```
-
-- **ネットワーク設定・VPNロックインの完全排除**:
-  - Docker (`docker run --rm -i`), Incus (`incus exec`), SSH (`ssh`), Google
-    Colab (`uvx google-colab-cli ssh/exec`)
-    はすべて、起動元プロセスと対象環境の間に最初から `stdin / stdout`
-    の双方向パイプを持っています（ColabへはホストからGoogleのAPIへ通常の外向きHTTPSで接続）。
-  - そのパイプ上でそのまま通信するため、`fxg`
-    はTailscale等のVPNやポート開放を一切意識する必要がありません。
-- **完全ステートレス運用（キャッシュ不整合の排除）**:
-  - 初期設計では共有キャッシュボリュームやスナップショットによる状態持ち越しを行わず、**「毎回まっさらな環境を立ち上げ、プリビルドの単一バイナリ群を展開して使い捨てる」**
-    完全ステートレス方式とすることで、ロック残留や環境汚染を防ぎます。
-
-### 6.2 コマンドテンプレート型プロビジョナー (`hub.db` の `provisioners`)
-
-`fxg` 本体に特定の仮想化基盤やクラウドのSDKをハードコードせず、
-**「標準入出力で最終的に `fxg internal stdio` を起動するコマンド」**を
-`hub.db` の `provisioners` に登録するだけで任意の環境をプロビジョナーとして追加できます。
-登録・編集はハブの Web UI（設定 > Hub > Provisioners）から行います。
-
-`ProvisionerDefinition` は次の項目を持ちます。
-
-| 項目                | 説明                                                          |
-| :------------------ | :------------------------------------------------------------ |
-| `name`              | プロビジョナー名 (`local-docker` / `colab-pro` 等)            |
-| `description`       | UI に表示する説明                                             |
-| `command`           | 実行するコマンド (`docker` / `incus` / `uvx` / `ssh` 等)      |
-| `args`              | 引数。`{INSTANCE_NAME}` / `{SESSION_ID}` / `{NODE_ID}` を置換 |
-| `idle_timeout_secs` | アイドル状態のインスタンスを破棄するまでの秒数                |
-| `env`               | 子プロセスへ注入する環境変数                                  |
-| `env_secrets`       | 秘密ストアの値を環境変数として注入 (env 名 → secret ID)       |
-
-Docker / Incus / Google Colab Pro などのコマンド例は、各ツールのドキュメントを
-参照して Provisioners タブに登録します。
-
-### 6.3 外部環境でのツールセットアップと標準入出力の保護 (`stderr` ログ分離)
-
-プロビジョナーが起動するコンテナやVM内でのツールチェイン（言語ランタイム、ビルドツール、パッケージマネージャ）のセットアップは、**DockerイメージやVMテンプレート、またはプロビジョナー起動コマンド自身によって事前構築・外部管理**されます。`fxg` 自身はツールマネージャ（`mise` / `uv` 等）の自動ダウンロードやシェルスクリプトの動的合成を行いません。
-
-- **`stdout` と `stderr` の厳格な分離**:
-  - `fxg internal stdio` は `stdin` / `stdout` を `NodeToHubMsg` / `HubToNodeMsg`（JSON Lines）のプロトコル通信専用に使用します。
-  - プロビジョナー起動時やコンテナ立ち上げ時の初期化ログ、診断メッセージはすべて `stderr` (`>&2`) に出力することで、プロトコルストリームの破壊を防ぎます。
-- **ワークスペース準備の責務分離**:
-  - 対象リポジトリの配置やクローンが必要な場合、プロビジョナーの起動コマンド（コンテナのエントリポイント等）または環境変数（`FXG_GIT_URL` / `FXG_GIT_BRANCH` 等）を用いてコンテナ/VM側で解決します。
-  - 準備完了後、直接 `fxg internal stdio --ephemeral --workspace <path>` を起動します。
-
-### 6.4 環境変数による Git 認証と破棄前の成果物退避
-
-1. **環境変数による Git 認証 (外部注入方式)**:
-   - 一時VMやコンテナ環境で Git 操作を行う場合、Provisioner の `env_secrets` で
-     `GH_TOKEN` などの秘密値を環境変数として注入し、イメージ / 起動コマンド側で
-     `gh auth setup-git`、credential helper、SSH agent のいずれかを設定します。
-     `GH_TOKEN` を Git が自動で読むわけではないため、環境側の設定が必須です。
-   - 常駐ノード（`fxg node`）では開発者自身の既存の Git 認証（SSH 鍵、Git Credential Manager 等）がそのまま透過的に利用されます。
-2. **破棄前の Graceful Drain（ベストエフォート）**:
-   - 一時VM内のイベントは VM 内の `node.db` に蓄積し、終了時にハブから
-     `HubToNodeMsg::DrainAndShutdown`
-     を送信して未送信分を一括フラッシュします。
-   - **トレードオフ**: Drain 前にクラッシュ・強制終了した場合、VM
-     内に未送信のまま残っていたイベントは失われます（VM
-     内ディスクごと消滅するため）。この損失は許容仕様とします。
-   - `fxg node`
-     は未送信のイベントログをすべてフラッシュ（`EventBatchPush`）した上で
-     `DrainComplete` を送信し、ハブが子プロセス/VMを破棄します。
-   - ワークスペースの退避（Git bundle）と、別ノードへの Context Fork は行いません。
-     一時VMセッションの再開・引き継ぎは v2 の将来拡張です。
-   - **仮セッション投影**: プロビジョニング中（`NodeHello` 前）も UI
-     にセッションを見せるため、ハブは `sessions` 行を `status = 'provisioning'`
-     で先行挿入する（イベントではなく投影行。ノードの `SessionCreated`
-     が派生カラムを上書きする。書き込み権威の一元化は維持）。
-   - **起動失敗・破棄・削除**: プロビジョナー起動が失敗した provisional 行は
-     セッションとノードを破棄してゴーストを残しません。Drain 後やハブ再起動で
-     終了した一時VMの session は、ハブ所有の `hub_deleted_at` tombstone で
-     オフラインのまま削除でき、その binding は破棄してセッションのみの
-     Workspace として扱います。削除 tombstone と未使用の一時VMノード行は
-     定期メンテナンスで回収します。
-
----
-
-## 7. セキュリティアーキテクチャ（LAN限定運用とブラウザ攻撃対策）
+## 6. セキュリティアーキテクチャ（LAN限定運用とブラウザ攻撃対策）
 
 FlexAgentのWeb UIは、エージェントを通じたファイル変更・コマンド実行やWeb
 PTY（対話シェル）の操作を可能にするため、実質的に**リモートコード実行（RCE）権限**を持ちます。LAN内での運用であっても、ブラウザを経由したローカル攻撃（CSRF
 / DNS Rebinding / Cross-Site WebSocket
 Hijacking）や不正アクセスを防ぐため、以下の多層防御モデルを標準仕様として組み込みます。
 
-### 7.1 ネットワーク境界の原則（最小露出）
+### 6.1 ネットワーク境界の原則（最小露出）
 
 - **ハブ (`fxg hub`)**:
   - 家庭内LAN、社内プライベートLAN、または **Tailscale / WireGuard**
@@ -535,7 +396,7 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
     接続する経路はないため、`node.toml` に `allowed_hosts` / `allowed_origins`
     はありません。
 
-### 7.2 ブラウザ固有の攻撃防止（Localhost保護）
+### 6.2 ブラウザ固有の攻撃防止（Localhost保護）
 
 開発者が日常的にPCでWebサイトを閲覧する際、悪意あるWebサイト内のJavaScriptが
 `http://localhost:7860` や `ws://localhost:7860`
@@ -554,7 +415,7 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
      `allowed_origins`（`hub.toml`）だけです。
      `Origin` を持たない非ブラウザクライアントは許可します。
 
-### 7.3 認証トークンモデルとCookie注入
+### 6.3 認証トークンモデルとCookie注入
 
 1. **暗号論的トークンの自動生成**:
    - 初回起動時（または `fxg hub access-token rotate`）、安全な64文字のランダム文字列（`auth_token`）を生成し、ハブは `<data>/hub/auth_token`
@@ -600,16 +461,14 @@ Hijacking）や不正アクセスを防ぐため、以下の多層防御モデ�
      漏洩時は `fxg hub pairing-token revoke <node-id>`
      で個別に失効・再発行できます。失効・再発行はそのノードの接続中 WebSocket を
      即時切断するため、旧トークンで認証済みの接続も継続利用できません。
-   - 一時ノードはハブ自身が起動した子プロセスの `stdio`
-     パイプ直結であるため、ネットワーク越しのトークン露出自体が発生しません。
 
-### 7.4 Web PTY の制限
+### 6.4 Web PTY の制限
 
 Web PTY（対話シェル起動）は権限が強い操作ですが、ハブ / ノードのトークンを持つ
 クライアントはエージェント経由でも任意のコマンドを実行できるため、PTY の可否を
 別のスイッチでは制限しません。以前の `allow_remote_pty` は、ハブ経由のクライアントが
 設定自体を有効化でき、実効的な制限にならないため、セキュリティ境界として
-機能していませんでした。アクセス制御はトークン認証とネットワーク境界 (§7.1) に
+機能していませんでした。アクセス制御はトークン認証とネットワーク境界 (§6.1) に
 一本化します。
 
 - **経路によらず、PTY の cwd はそのノードに登録済みのプロジェクトパス
@@ -619,19 +478,17 @@ Web PTY（対話シェル起動）は権限が強い操作ですが、ハブ / �
   `terminal_id` ごとに独立したシェルを持ちます。socket 切断では停止しません。
   無操作 TTL の経過・明示 kill・プロセス終了・キルスイッチで終了します。
 
-### 7.5 緊急キルスイッチ（Panic Button）と監査ログ
+### 6.5 緊急キルスイッチ（Panic Button）と監査ログ
 
 - **キルスイッチ (Panic Button)**:
   - ハブの Web UI ヘッダーからワンタップで、現在稼働中の全ノード・全セッションを停止し、
-    PTY とプロビジョナーのプロセスツリー（Windows Job Object / POSIX Process
-    Group）を即時停止します。一時VMはセッション停止後に drain し、
-    完了後に破棄されます。API は
+    PTY のプロセスツリー（Windows Job Object / POSIX Process Group）を即時停止します。API は
     `POST /api/v1/system/kill-switch` で、接続中の全ノードへ `HubToNodeMsg::KillAllSessions`
     を配信します。
   - ローカルのノードだけを止めたい場合は `fxg node stop`（ノード本体も停止）を使います。CLI に
     `kill-all` は置きません（全ノード一斉の緊急停止はハブの kill switch に一本化）。
 - **監査ログ (Audit Log)**:
-  - ツール承認（`PermissionResolved`）、Worktree操作、一時VMプロビジョニング、セッション起動の送信元（IP、クライアント種別、認証主体）を `audit_logs` に永続記録します。プロンプト送信は会話履歴の `UserMessage` イベント（`client_source` 付き）として `session_events` に記録します。
+  - ツール承認（`PermissionResolved`）、Worktree操作、セッション起動の送信元（IP、クライアント種別、認証主体）を `audit_logs` に永続記録します。プロンプト送信は会話履歴の `UserMessage` イベント（`client_source` 付き）として `session_events` に記録します。
   - ハブ経由の操作は `hub.db`、ノードが受けた操作（ハブからリレーされた
     RPC・コマンド）は実行ノードの `node.db` にも記録します。参照はハブの
     `/api/v1/audit/logs` と `/api/v1/nodes/{node_id}/audit/logs` から行います。

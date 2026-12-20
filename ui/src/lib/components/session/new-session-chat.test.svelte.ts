@@ -50,9 +50,6 @@ function node(): NodeSummary {
     os: "linux",
     arch: "x86_64",
     version: "0.1.0",
-    is_ephemeral: false,
-    provisioner: null,
-    lifecycle_status: "ready",
     is_online: true,
     last_seen_at: 0,
     installed_agents: ["agent2"],
@@ -87,7 +84,6 @@ function seed(url: string): void {
   sync.projects = [project()];
   sync.nodes = [node()];
   sync.sessions = [];
-  sync.connection.client.provisioners = async () => [];
   sync.connection.client.nodeAgents = async () => [agent("agent2", "Second Agent")];
   sync.connection.client.probeAgent = async () =>
     ({ available_modes: [], config_options: [] }) as AgentCapabilitiesPreview;

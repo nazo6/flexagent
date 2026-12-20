@@ -567,19 +567,16 @@ export type CreateDraftRequest = {
 /**
  *  `POST /api/v1/sessions` request (start a new session).
  *
- *  Besides specifying an existing resident `node_id`, it supports on-demand
- *  start-up and automatic setup of an ephemeral VM via `provisioner`, creating a
- *  worktree at the same time, and a context fork.
+ *  Besides specifying an existing resident `node_id`, it supports creating a
+ *  worktree at the same time and a context fork.
  */
 export type CreateSessionRequest = {
 	/**  Correlation ID assigned by the client (used for idempotent duplicate rejection) */
 	command_id: CommandId,
 	/**  Logical project ID */
 	project_id: ProjectId,
-	/**  ID of the resident node to run on (mutually exclusive with `provisioner`) */
+	/**  ID of the resident node to run on */
 	node_id: NodeId | null,
-	/**  Ephemeral VM provisioner name (mutually exclusive with `node_id`; requires the hub) */
-	provisioner: string | null,
 	/**  Working directory (an existing worktree or the repository root) */
 	local_path: string | null,
 	/**  Specification used when creating and starting in a new worktree */
@@ -946,7 +943,7 @@ export type ErrorCode =
 "REVISION_MISMATCH" |
 /**  A referenced secret value does not exist */
 "SECRET_MISSING" |
-/**  The secret is still referenced by an agent or provisioner and cannot be deleted */
+/**  The secret is still referenced by an agent and cannot be deleted */
 "SECRET_IN_USE" |
 /**  The secret ID or value is invalid */
 "SECRET_INVALID" |
@@ -966,8 +963,6 @@ export type ErrorCode =
 "SYNC_BACKLOG" |
 /**  The database is corrupt or a stored value cannot be decoded */
 "DB_CORRUPT" |
-/**  Provisioning an ephemeral VM / sandbox failed */
-"PROVISIONER_FAILED" |
 /**  Incompatible node / hub / schema versions */
 "VERSION_MISMATCH" |
 /**  An operation timed out */
@@ -1318,21 +1313,8 @@ export type NodeControlPairing = {
 	connection: HubLinkStatus,
 };
 
-/**  ID of a node (resident daemon or ephemeral VM). */
+/**  ID of a node (resident daemon). */
 export type NodeId = string;
-
-/**  Lifecycle status of a node (same values as `nodes.lifecycle_status`). */
-export type NodeLifecycleStatus =
-/**  Provisioning (ephemeral VM) */
-"provisioning" |
-/**  Ready to serve */
-"ready" |
-/**  Shutting down (draining) */
-"draining" |
-/**  Terminated */
-"terminated" |
-/**  Error */
-"error";
 
 /**  Project binding information reported in `NodeHello`. */
 export type NodeProjectReport = {
@@ -1388,12 +1370,6 @@ export type NodeSummary = {
 	arch: string,
 	/**  fxg binary version */
 	version: string,
-	/**  Whether this is an ephemeral VM / container node */
-	is_ephemeral: boolean,
-	/**  Provisioner identifier of an ephemeral node */
-	provisioner: string | null,
-	/**  Lifecycle status */
-	lifecycle_status: NodeLifecycleStatus,
 	/**  Whether it is currently connected */
 	is_online: boolean,
 	/**  Last successful contact time (Unix epoch ms) */
@@ -1418,7 +1394,7 @@ export type NodeTokensResponse = {
 
 /**  `GET /api/v1/nodes` response. */
 export type NodesResponse = {
-	/**  Nodes (including online state and ephemeral-node attributes) */
+	/**  Nodes (including online state) */
 	nodes: NodeSummary[],
 };
 
@@ -1746,71 +1722,6 @@ export type PromptInput = {
 	 *  recorded `UserMessage` can be targeted by revert / fork.
 	 */
 	agent_message_id?: string | null,
-};
-
-/**  Definition of an ephemeral VM / sandbox provisioner (`provisioners` in `hub.db`). */
-export type ProvisionerDefinition = {
-	/**  Provisioner name (`local-docker` / `colab-pro` etc.) */
-	name?: string,
-	/**  Description (shown in the UI) */
-	description?: string | null,
-	/**  Command to execute (`docker` / `incus` / `uvx` / `ssh` etc.) */
-	command?: string,
-	/**
-	 *  Command arguments.
-	 *
-	 *  Placeholders: `{INSTANCE_NAME}` / `{SESSION_ID}` / `{NODE_ID}`.
-	 */
-	args?: string[],
-	/**  Seconds until the idle instance is discarded automatically */
-	idle_timeout_secs?: number | null,
-	/**  Environment variables injected into the process */
-	env?: { [key in string]: string },
-	/**  Environment variables resolved from the secret store at launch time */
-	env_secrets?: { [key in string]: SecretId },
-};
-
-/**  An available ephemeral VM / sandbox provisioner (`GET /api/v1/provisioners`). */
-export type ProvisionerSummary = {
-	/**  Provisioner identifier (`local-docker` / `colab-pro` etc.) */
-	name: string,
-	/**  Description */
-	description: string | null,
-	/**  Command to execute */
-	command: string,
-	/**  Command arguments */
-	args: string[],
-	/**  Seconds until the idle instance is discarded automatically */
-	idle_timeout_secs: number | null,
-	/**  Environment variables injected into the process */
-	env: { [key in string]: string },
-	/**  Environment variables resolved from the secret store at launch time */
-	env_secrets: { [key in string]: SecretId },
-};
-
-/**
- *  `POST /api/v1/provisioners/:name/test` response (connectivity check).
- *
- *  Starts the provisioner and verifies up to the `NodeHello` handshake of
- *  `fxg internal stdio` (or reports a failure during provisioning).
- */
-export type ProvisionerTestResponse = {
-	/**  Name of the tested provisioner */
-	name: string,
-	/**  Whether the handshake succeeded */
-	ok: boolean,
-	/**  Ephemeral node ID (when the handshake succeeded) */
-	node_id: NodeId | null,
-	/**  Bootstrap log written to `stderr` (the last N lines) */
-	log_lines: string[],
-	/**  Failure message */
-	error: string | null,
-};
-
-/**  `GET /api/v1/provisioners` response. */
-export type ProvisionersResponse = {
-	/**  Provisioners */
-	provisioners: ProvisionerSummary[],
 };
 
 /**  `POST /api/v1/projects/:id/worktrees/prune` request. */
@@ -2177,18 +2088,6 @@ session_id: SessionId;
 /**  The delta body */
 delta: StreamDeltaPayload } |
 /**
- *  A progress log line of ephemeral VM provisioning (`stderr`) (ephemeral).
- *
- *  Provisioning happens before the ephemeral node's `node.db` exists, so it is
- *  streamed directly from the hub instead of being persisted in the
- *  event log.
- */
-{ op: "provisioning_log";
-/**  Target session ID */
-session_id: SessionId;
-/**  A single log line */
-line: string } |
-/**
  *  A session's archive / pin state changed in the connected store.
  *
  *  Carries only the new values so clients can move the row between the
@@ -2445,8 +2344,6 @@ export type SessionRenameResponse = {
 
 /**  Session status (same values as `sessions.status`). */
 export type SessionStatus =
-/**  Provisioning an ephemeral VM */
-"provisioning" |
 /**  Idle (waiting for a prompt) */
 "idle" |
 /**  Running a turn */
@@ -2983,11 +2880,6 @@ export type UnifiedEventPayload =
 	fork_scope?: ForkScope | null,
 	/**  Optional native-only session operations (empty for ACP agents). */
 	native_features?: string[],
-} } |
-/**  A progress log line of ephemeral VM provisioning (`stderr`). */
-{ type: "provisioning_log"; data: {
-	/**  A single log line */
-	line: string,
 } } |
 /**
  *  An update of the context usage and accumulated cost (the `usage_update` of
@@ -3568,8 +3460,6 @@ export type WorkspaceGitSyncResponse = {
 export type WorkspaceSessionCounts = {
 	/**  Total non-deleted sessions (archived sessions included) */
 	total: number,
-	/**  Sessions provisioning an ephemeral VM */
-	provisioning: number,
 	/**  Idle sessions */
 	idle: number,
 	/**  Running sessions */

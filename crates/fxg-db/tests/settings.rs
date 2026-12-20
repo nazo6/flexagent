@@ -5,12 +5,40 @@ use std::collections::BTreeMap;
 use fxg_db::{Db, DbError, Role};
 use fxg_protocol::SecretId;
 use fxg_protocol::settings::{
-    AgentSettings, ConfigSource, NodeSettings, ProjectIdentity, ProvisionerDefinition,
-    SourcedValue, UpdateAgentSettingsRequest, UpdateHubSettingsRequest, UpdateNodeSettingsRequest,
+    AgentSettings, ConfigSource, NodeSettings, ProjectIdentity, SourcedValue,
+    UpdateAgentSettingsRequest, UpdateHubSettingsRequest, UpdateNodeSettingsRequest,
 };
+use fxg_protocol::util::now_ms;
 
 async fn db() -> Db {
     Db::open_in_memory(Role::Node).await.expect("db")
+}
+
+async fn insert_session(
+    db: &Db,
+    session_id: &str,
+    project_id: &str,
+    node_id: &str,
+    local_path: &str,
+) {
+    sqlx::query(
+        r#"
+        INSERT INTO sessions (
+            session_id, project_id, node_id, local_path, git_branch, is_worktree,
+            agent_id, title, status, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, NULL, 0, 'opencode', 'session', 'idle', ?, ?)
+        "#,
+    )
+    .bind(session_id)
+    .bind(project_id)
+    .bind(node_id)
+    .bind(local_path)
+    .bind(now_ms())
+    .bind(now_ms())
+    .execute(db.pool())
+    .await
+    .expect("insert session");
 }
 
 fn node_settings_request(revision: u64, name: &str) -> UpdateNodeSettingsRequest {
@@ -154,18 +182,7 @@ async fn prune_removes_unreported_bindings_and_relinks_sessions() {
         .expect("binding");
     }
 
-    db.upsert_provisional_session(&fxg_db::registration::ProvisionalSessionRecord {
-        session_id: "s1".to_owned(),
-        project_id: "github.com/acme/one".to_owned(),
-        project_name: "one".to_owned(),
-        node_id: "node-a".to_owned(),
-        local_path: "/src/one".to_owned(),
-        git_branch: None,
-        agent_id: "opencode".to_owned(),
-        title: "session".to_owned(),
-    })
-    .await
-    .expect("session");
+    insert_session(&db, "s1", "github.com/acme/one", "node-a", "/src/one").await;
 
     // Move the session to the new project and prune the old binding.
     db.reassign_sessions_project(
@@ -207,18 +224,7 @@ async fn project_list_reports_whether_a_project_has_sessions() {
         .await
         .expect("project");
     }
-    db.upsert_provisional_session(&fxg_db::registration::ProvisionalSessionRecord {
-        session_id: "s1".to_owned(),
-        project_id: "local:used".to_owned(),
-        project_name: "used".to_owned(),
-        node_id: "node-a".to_owned(),
-        local_path: "/src/used".to_owned(),
-        git_branch: None,
-        agent_id: "opencode".to_owned(),
-        title: "session".to_owned(),
-    })
-    .await
-    .expect("session");
+    insert_session(&db, "s1", "local:used", "node-a", "/src/used").await;
 
     let projects = db.list_projects().await.expect("projects");
     let has_sessions = |project_id: &str| {
@@ -233,7 +239,7 @@ async fn project_list_reports_whether_a_project_has_sessions() {
 }
 
 #[tokio::test]
-async fn hub_settings_and_provisioners() {
+async fn hub_settings_roundtrip() {
     let db = Db::open_in_memory(Role::Hub).await.expect("db");
     let initial = db.ensure_hub_settings().await.expect("ensure");
 
@@ -247,25 +253,6 @@ async fn hub_settings_and_provisioners() {
     assert_eq!(
         updated.vapid_subject.as_deref(),
         Some("mailto:admin@example.com")
-    );
-
-    db.upsert_provisioner(&ProvisionerDefinition {
-        name: "docker".to_owned(),
-        description: Some("Local".to_owned()),
-        command: "docker".to_owned(),
-        args: vec!["run".to_owned()],
-        idle_timeout_secs: Some(900),
-        env: BTreeMap::from([("KEY".to_owned(), "value".to_owned())]),
-        env_secrets: BTreeMap::from([("GH_TOKEN".to_owned(), SecretId::new("github-token"))]),
-    })
-    .await
-    .expect("provisioner");
-    let provisioners = db.provisioners().await.expect("list");
-    assert_eq!(provisioners["docker"].args, vec!["run"]);
-    assert_eq!(provisioners["docker"].env["KEY"], "value");
-    assert_eq!(
-        provisioners["docker"].env_secrets["GH_TOKEN"].as_str(),
-        "github-token"
     );
 }
 

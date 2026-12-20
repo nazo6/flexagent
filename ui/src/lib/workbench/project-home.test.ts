@@ -18,9 +18,6 @@ function node(nodeId: string, name: string, online = true): NodeSummary {
     os: "linux",
     arch: "x86_64",
     version: "0.0.0",
-    is_ephemeral: false,
-    provisioner: null,
-    lifecycle_status: "ready",
     is_online: online,
     last_seen_at: 10,
     installed_agents: ["opencode"],
@@ -202,7 +199,6 @@ describe("buildProjectHomeFromOverview", () => {
           node: node("node-1", "laptop"),
           session_counts: {
             total: 4,
-            provisioning: 0,
             idle: 1,
             running: 1,
             waiting_permission: 1,
@@ -230,7 +226,6 @@ describe("buildProjectHomeFromOverview", () => {
           node: node("node-2", "desktop"),
           session_counts: {
             total: 1,
-            provisioning: 0,
             idle: 0,
             running: 0,
             waiting_permission: 0,
@@ -294,7 +289,6 @@ describe("buildProjectHomeFromOverview", () => {
           node: null,
           session_counts: {
             total: 1,
-            provisioning: 0,
             idle: 1,
             running: 0,
             waiting_permission: 0,

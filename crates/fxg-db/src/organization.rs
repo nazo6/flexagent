@@ -61,7 +61,7 @@ pub async fn update_organization(
         // still verify the session exists (an empty PATCH on a missing session
         // must be a 404, not a 200 with a phantom broadcast).
         let exists = sqlx::query_scalar!(
-            r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL"#,
+            r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL"#,
             session_id.as_str(),
         )
         .fetch_optional(pool)
@@ -85,7 +85,7 @@ pub async fn update_organization(
 
     // The session must exist. A missing row here is a real 404, not "active".
     let exists = sqlx::query_scalar!(
-        r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL"#,
+        r#"SELECT 1 AS "found!: i64" FROM sessions WHERE session_id = ? AND deleted_at IS NULL"#,
         session_id.as_str(),
     )
     .fetch_optional(&mut *tx)

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT current_mode, config_options_json\n          FROM sessions\n         WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL\n        ",
+  "query": "\n        SELECT current_mode, config_options_json\n          FROM sessions\n         WHERE session_id = ? AND deleted_at IS NULL\n        ",
   "describe": {
     "columns": [
       {
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "b302daa528d0e33135504270a7ad4e49bef2e44dde7ae1272da9c1efc6075b12"
+  "hash": "bedd8bf14f5f066d65db021054e375fd7ad13440522731d003d8a32761ef1106"
 }

@@ -58,8 +58,6 @@ export function sessionAttentionBadgeLabel(status: SessionStatus): string | null
 /** English label for a session status. */
 export function sessionStatusLabel(status: SessionStatus): string {
   switch (status) {
-    case "provisioning":
-      return m.status_provisioning();
     case "idle":
       return m.status_idle();
     case "running":

@@ -167,18 +167,6 @@ pub(crate) async fn handle_client_ws(hub: HubState, socket: WebSocket) {
                         break;
                     }
                 }
-                Ok(ClientEvent::ProvisioningLog { session_id, line }) => {
-                    // Temporary VM bootstrap log (ephemeral; not persisted)
-                    if send_ws_json(
-                        &mut sender,
-                        &ServerWsMessage::ProvisioningLog { session_id, line },
-                    )
-                    .await
-                    .is_err()
-                    {
-                        break;
-                    }
-                }
                 Ok(ClientEvent::ProjectsUpdated) => {
                     if send_ws_json(&mut sender, &ServerWsMessage::ProjectsUpdated)
                         .await

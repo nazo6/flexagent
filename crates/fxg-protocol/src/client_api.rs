@@ -17,7 +17,7 @@ use crate::common::{
 };
 use crate::events::{SessionEventBatch, SessionEventEnvelope};
 use crate::settings::{CustomAgentConfig, ProjectIdentity};
-use crate::{CommandId, DraftId, NodeId, ProjectId, SecretId, SessionId};
+use crate::{CommandId, DraftId, NodeId, ProjectId, SessionId};
 
 /// State of the node ⇔ hub link (`GET /api/v1/control/info`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -173,55 +173,8 @@ pub struct ProjectsResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
 pub struct NodesResponse {
-    /// Nodes (including online state and ephemeral-node attributes)
+    /// Nodes (including online state)
     pub nodes: Vec<NodeSummary>,
-}
-
-/// An available ephemeral VM / sandbox provisioner (`GET /api/v1/provisioners`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[specta(collect)]
-pub struct ProvisionerSummary {
-    /// Provisioner identifier (`local-docker` / `colab-pro` etc.)
-    pub name: String,
-    /// Description
-    pub description: Option<String>,
-    /// Command to execute
-    pub command: String,
-    /// Command arguments
-    pub args: Vec<String>,
-    /// Seconds until the idle instance is discarded automatically
-    pub idle_timeout_secs: Option<u64>,
-    /// Environment variables injected into the process
-    pub env: std::collections::BTreeMap<String, String>,
-    /// Environment variables resolved from the secret store at launch time
-    pub env_secrets: std::collections::BTreeMap<String, SecretId>,
-}
-
-/// `GET /api/v1/provisioners` response.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[specta(collect)]
-pub struct ProvisionersResponse {
-    /// Provisioners
-    pub provisioners: Vec<ProvisionerSummary>,
-}
-
-/// `POST /api/v1/provisioners/:name/test` response (connectivity check).
-///
-/// Starts the provisioner and verifies up to the `NodeHello` handshake of
-/// `fxg internal stdio` (or reports a failure during provisioning).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[specta(collect)]
-pub struct ProvisionerTestResponse {
-    /// Name of the tested provisioner
-    pub name: String,
-    /// Whether the handshake succeeded
-    pub ok: bool,
-    /// Ephemeral node ID (when the handshake succeeded)
-    pub node_id: Option<NodeId>,
-    /// Bootstrap log written to `stderr` (the last N lines)
-    pub log_lines: Vec<String>,
-    /// Failure message
-    pub error: Option<String>,
 }
 
 /// Information about a git worktree (`GET /api/v1/projects/:id/worktrees`).
@@ -635,9 +588,8 @@ pub struct SessionForkSpec {
 
 /// `POST /api/v1/sessions` request (start a new session).
 ///
-/// Besides specifying an existing resident `node_id`, it supports on-demand
-/// start-up and automatic setup of an ephemeral VM via `provisioner`, creating a
-/// worktree at the same time, and a context fork.
+/// Besides specifying an existing resident `node_id`, it supports creating a
+/// worktree at the same time and a context fork.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]
 pub struct CreateSessionRequest {
@@ -645,10 +597,8 @@ pub struct CreateSessionRequest {
     pub command_id: CommandId,
     /// Logical project ID
     pub project_id: ProjectId,
-    /// ID of the resident node to run on (mutually exclusive with `provisioner`)
+    /// ID of the resident node to run on
     pub node_id: Option<NodeId>,
-    /// Ephemeral VM provisioner name (mutually exclusive with `node_id`; requires the hub)
-    pub provisioner: Option<String>,
     /// Working directory (an existing worktree or the repository root)
     pub local_path: Option<String>,
     /// Specification used when creating and starting in a new worktree
@@ -1196,17 +1146,6 @@ pub enum ServerWsMessage {
         session_id: SessionId,
         /// The delta body
         delta: StreamDeltaPayload,
-    },
-    /// A progress log line of ephemeral VM provisioning (`stderr`) (ephemeral).
-    ///
-    /// Provisioning happens before the ephemeral node's `node.db` exists, so it is
-    /// streamed directly from the hub instead of being persisted in the
-    /// event log.
-    ProvisioningLog {
-        /// Target session ID
-        session_id: SessionId,
-        /// A single log line
-        line: String,
     },
     /// A session's archive / pin state changed in the connected store.
     ///

@@ -4,7 +4,7 @@
 //! Operations routed through the hub are recorded in `hub.db`, while
 //! operations made directly against the local node (CLI / `localhost:7860`) are also
 //! recorded in the executing node's `node.db`
-//! (design: `docs/01-architecture-and-sync.md` §7.5).
+//! (design: `docs/01-architecture-and-sync.md` §6.5).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,8 +36,6 @@ pub mod actions {
     pub const SESSION_DELETE: AuditAction = AuditAction::SessionDelete;
     /// Session renamed
     pub const SESSION_RENAME: AuditAction = AuditAction::SessionRename;
-    /// Ephemeral VM / sandbox provisioning (start, drain, failure)
-    pub const PROVISIONING: AuditAction = AuditAction::Provisioning;
     /// Permission resolved (Approve / Reject)
     pub const PERMISSION_RESOLVED: AuditAction = AuditAction::PermissionResolved;
     /// Elicitation (question) resolved

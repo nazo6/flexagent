@@ -99,7 +99,6 @@ impl EnumParseError {
 crate::impl_sqlx_text!(
     SessionStatus,
     ForkScope,
-    NodeLifecycleStatus,
     PermissionRequestStatus,
     ElicitationRequestStatus,
 );

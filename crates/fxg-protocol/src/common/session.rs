@@ -15,8 +15,6 @@ use crate::{NodeId, ProjectId, SessionId};
 #[serde(rename_all = "snake_case")]
 #[specta(collect)]
 pub enum SessionStatus {
-    /// Provisioning an ephemeral VM
-    Provisioning,
     /// Idle (waiting for a prompt)
     Idle,
     /// Running a turn
@@ -44,7 +42,6 @@ impl SessionStatus {
     /// String representation used in the DB / JSON.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Provisioning => "provisioning",
             Self::Idle => "idle",
             Self::Running => "running",
             Self::WaitingPermission => "waiting_permission",
@@ -66,7 +63,6 @@ impl FromStr for SessionStatus {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "provisioning" => Ok(Self::Provisioning),
             "idle" => Ok(Self::Idle),
             "running" => Ok(Self::Running),
             "waiting_permission" => Ok(Self::WaitingPermission),

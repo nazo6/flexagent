@@ -488,29 +488,6 @@ pub struct CustomAgentConfig {
     pub capabilities: AgentAcpCapabilities,
 }
 
-/// Definition of an ephemeral VM / sandbox provisioner (`provisioners` in `hub.db`).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
-#[specta(collect)]
-#[serde(default)]
-pub struct ProvisionerDefinition {
-    /// Provisioner name (`local-docker` / `colab-pro` etc.)
-    pub name: String,
-    /// Description (shown in the UI)
-    pub description: Option<String>,
-    /// Command to execute (`docker` / `incus` / `uvx` / `ssh` etc.)
-    pub command: String,
-    /// Command arguments.
-    ///
-    /// Placeholders: `{INSTANCE_NAME}` / `{SESSION_ID}` / `{NODE_ID}`.
-    pub args: Vec<String>,
-    /// Seconds until the idle instance is discarded automatically
-    pub idle_timeout_secs: Option<u64>,
-    /// Environment variables injected into the process
-    pub env: BTreeMap<String, String>,
-    /// Environment variables resolved from the secret store at launch time
-    pub env_secrets: BTreeMap<String, SecretId>,
-}
-
 /// Metadata of a stored user secret (never the value itself).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[specta(collect)]

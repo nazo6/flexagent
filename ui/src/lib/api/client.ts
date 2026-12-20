@@ -41,10 +41,6 @@ import type {
   ProjectUnlinkResponse,
   ProjectSummary,
   ProjectsResponse,
-  ProvisionerDefinition,
-  ProvisionerSummary,
-  ProvisionerTestResponse,
-  ProvisionersResponse,
   PruneWorktreesRequest,
   PushSubscribeRequest,
   PushSubscribeResponse,
@@ -546,38 +542,6 @@ export class ApiClient {
     return this.#request("POST", `/api/v1/nodes/${encodeURIComponent(nodeId)}/projects/add`, {
       body: { local_path: localPath } satisfies ProjectPreviewRequest,
     });
-  }
-
-  /** `GET /api/v1/provisioners` */
-  async provisioners(): Promise<ProvisionerSummary[]> {
-    const response = await this.#request<ProvisionersResponse>("GET", "/api/v1/provisioners");
-    return response.provisioners;
-  }
-
-  /** `PUT /api/v1/provisioners/:name` (create or update). */
-  async upsertProvisioner(
-    name: string,
-    definition: ProvisionerDefinition,
-  ): Promise<ProvisionerSummary[]> {
-    const response = await this.#request<ProvisionersResponse>(
-      "PUT",
-      `/api/v1/provisioners/${encodeURIComponent(name)}`,
-      { body: definition },
-    );
-    return response.provisioners;
-  }
-
-  /** `DELETE /api/v1/provisioners/:name`. */
-  async deleteProvisioner(name: string): Promise<void> {
-    await this.#request("DELETE", `/api/v1/provisioners/${encodeURIComponent(name)}`);
-  }
-
-  /** `POST /api/v1/provisioners/:name/test` (connectivity check). */
-  testProvisioner(name: string): Promise<ProvisionerTestResponse> {
-    return this.#request<ProvisionerTestResponse>(
-      "POST",
-      `/api/v1/provisioners/${encodeURIComponent(name)}/test`,
-    );
   }
 
   // ------------------------------------------------------------------

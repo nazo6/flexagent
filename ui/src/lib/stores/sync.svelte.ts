@@ -241,17 +241,6 @@ export class SyncStore {
   pendingPrompts = new SvelteMap<string, PendingPrompt>();
   /** Sessions with unread completed agent messages (per-device state). */
   unreadSessions = new SvelteSet<string>();
-  /**
-   * Progress logs for ephemeral VM provisioning (ephemeral; not persisted).
-   *
-   * The server delivers `stderr` output from before the node's `node.db` exists
-   * as `ServerWsMessage::ProvisioningLog`. It is not restored on reconnect.
-   *
-   * These (and `pendingPrompts`) are [`SvelteMap`]: Svelte 5 does not proxy
-   * `Map` inside `$state`, so mutating one would not re-render its consumers.
-   */
-  provisioningLogs = new SvelteMap<string, string[]>();
-
   /** Identity cache for the per-session timelines (not reactive state). */
   #timelines = new Map<string, SessionTimeline>();
   #ws: WebSocket | null = null;
@@ -902,18 +891,6 @@ export class SyncStore {
     return timeline;
   }
 
-  /** Ephemeral provisioning logs (most recent first, at most 500 lines). */
-  provisioningLinesFor(sessionId: string): string[] {
-    return this.provisioningLogs.get(sessionId) ?? [];
-  }
-
-  #appendProvisioningLog(sessionId: string, line: string): void {
-    const current = this.provisioningLogs.get(sessionId) ?? [];
-    const next = [...current, line];
-    if (next.length > 500) next.splice(0, next.length - 500);
-    this.provisioningLogs.set(sessionId, next);
-  }
-
   /**
    * Whether a session has unread completed agent messages.
    *
@@ -1044,7 +1021,7 @@ export class SyncStore {
    *
    * The newest page is fetched with `before_cursor` paging. When the session is
    * longer than one page, the oldest page is also kept aside so session-level
-   * metadata (capabilities, provisioning log, ...) stays available without
+   * metadata (capabilities, plan, ...) stays available without
    * rendering the whole conversation. Older pages are loaded on demand with
    * [`SyncStore.loadOlderSessionEvents`].
    */
@@ -1328,7 +1305,6 @@ export class SyncStore {
   async deleteSession(sessionId: string): Promise<void> {
     await this.connection.client.deleteSession(sessionId);
     this.#timelines.delete(sessionId);
-    this.provisioningLogs.delete(sessionId);
     this.#forgetSessionReadState(sessionId);
     await this.refreshSessions();
   }
@@ -1361,9 +1337,6 @@ export class SyncStore {
         break;
       case "live_stream_delta":
         this.timelineFor(message.session_id).applyDelta(message.delta);
-        break;
-      case "provisioning_log":
-        this.#appendProvisioningLog(message.session_id, message.line);
         break;
       case "command_result":
         this.#resolveCommand(message);
@@ -1461,7 +1434,6 @@ export class SyncStore {
         cursor,
       });
       this.#timelines.clear();
-      this.provisioningLogs.clear();
       void this.refreshAll();
     }
 
@@ -1515,7 +1487,6 @@ export class SyncStore {
           // local timeline is discarded (only the tombstone event remains after)
           const deleted = this.sessions.find((session) => session.session_id === event.session_id);
           this.#timelines.delete(event.session_id);
-          this.provisioningLogs.delete(event.session_id);
           this.#forgetSessionReadState(event.session_id);
           this.sessions = this.sessions.filter(
             (session) => session.session_id !== event.session_id,

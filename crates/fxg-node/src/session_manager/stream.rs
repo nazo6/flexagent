@@ -213,8 +213,7 @@ pub(super) async fn pump_events(
     if matches!(
         previous,
         Some(
-            SessionStatus::Provisioning
-                | SessionStatus::Idle
+            SessionStatus::Idle
                 | SessionStatus::Running
                 | SessionStatus::WaitingPermission
                 | SessionStatus::WaitingInput

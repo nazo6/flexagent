@@ -45,7 +45,7 @@ function firstLine(text: string): string {
 /**
  * Split the timeline into turns at user messages.
  *
- * Items before the first user message (a partially loaded page, provisioning
+ * Items before the first user message (a partially loaded page)
  * notices) belong to no turn; the rail renders them as a lead-in segment.
  */
 export function buildChatTurns(items: readonly TimelineItem[]): ChatTurn[] {

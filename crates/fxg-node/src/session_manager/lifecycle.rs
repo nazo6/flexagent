@@ -686,8 +686,6 @@ impl SessionManager {
     /// - Resumability is based on `sessions.active` (the actual running state).
     ///   On forced termination no transition to `stopped` is written, so resuming
     ///   is allowed even when the DB `status` is still `idle` / `running`.
-    /// - Ephemeral VM (`provisioning`) sessions cannot be resumed in v1
-    ///   (design: `docs/04-agent-drivers-and-windows.md` §4.1).
     pub async fn resume(&self, params: ResumeParams<'_>) -> Result<ResumeOutcome, NodeError> {
         if !self.begin_command(params.command_id) {
             return Err(NodeError::CommandDuplicate(params.command_id.to_string()));
@@ -756,8 +754,7 @@ impl SessionManager {
     /// Validates a stopped session, launches the driver, and records up to
     /// `StatusChanged(Idle)` (shared by explicit resume / auto-resume on send).
     ///
-    /// - Ephemeral VM (`provisioning`) sessions and missing
-    ///   working directories are rejected with [`NodeError::InvalidState`].
+    /// - Missing working directories are rejected with [`NodeError::InvalidState`].
     /// - When native restore is impossible in [`ResumeMode::NativeOnly`], the driver
     ///   returns [`NativeResumeUnavailable`], which reaches the caller as
     ///   [`NodeError::ResumeRequired`] (the session remains stopped).
@@ -775,13 +772,6 @@ impl SessionManager {
             .get_session(session_id)
             .await?
             .ok_or_else(|| NodeError::InvalidSession(session_id.to_owned()))?;
-
-        // Resuming an ephemeral VM (provisioner) session is v2 (not yet supported)
-        if session.status == SessionStatus::Provisioning {
-            return Err(NodeError::InvalidState(format!(
-                "resuming ephemeral sessions is not supported yet: {session_id}"
-            )));
-        }
 
         // Cannot resume if the working directory is gone (e.g. worktree removed)
         let cwd = PathBuf::from(&session.local_path);

@@ -87,13 +87,6 @@ pub enum ClientEvent {
         /// Delta body
         delta: fxg_protocol::common::StreamDeltaPayload,
     },
-    /// Progress log from temporary VM provisioning (`stderr`) (not persisted)
-    ProvisioningLog {
-        /// Target session ID
-        session_id: SessionId,
-        /// One log line
-        line: String,
-    },
     /// Project registry or node bindings changed on the server
     ProjectsUpdated,
     /// A draft was created, updated, or deleted in `hub.db`
@@ -105,8 +98,8 @@ pub enum ClientEvent {
         /// Whether the draft was deleted (tombstone)
         deleted: bool,
     },
-    /// Session list / projection changed outside the event log (for example a
-    /// hub-owned deletion of a terminated ephemeral session).
+    /// Non-persisted session list state changed outside the event log (for
+    /// example after the WS subscription lagged).
     SessionsInvalidated,
     /// A session's archive / pin state changed in `hub.db`
     SessionOrganizationChanged {
@@ -453,19 +446,6 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
         .route(
             "/api/v1/nodes/{node_id}/agents",
             get(handlers::settings::list_agents_node),
-        )
-        .route(
-            "/api/v1/provisioners",
-            get(handlers::projects::list_provisioners),
-        )
-        .route(
-            "/api/v1/provisioners/{provisioner}",
-            put(handlers::projects::upsert_provisioner)
-                .delete(handlers::projects::delete_provisioner),
-        )
-        .route(
-            "/api/v1/provisioners/{provisioner}/test",
-            post(handlers::projects::test_provisioner),
         )
         .route(
             "/api/v1/sessions",

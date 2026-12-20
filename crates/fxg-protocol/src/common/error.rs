@@ -58,7 +58,7 @@ pub enum ErrorCode {
     RevisionMismatch,
     /// A referenced secret value does not exist
     SecretMissing,
-    /// The secret is still referenced by an agent or provisioner and cannot be deleted
+    /// The secret is still referenced by an agent and cannot be deleted
     SecretInUse,
     /// The secret ID or value is invalid
     SecretInvalid,
@@ -78,8 +78,6 @@ pub enum ErrorCode {
     SyncBacklog,
     /// The database is corrupt or a stored value cannot be decoded
     DbCorrupt,
-    /// Provisioning an ephemeral VM / sandbox failed
-    ProvisionerFailed,
     /// Incompatible node / hub / schema versions
     VersionMismatch,
     /// An operation timed out
@@ -128,7 +126,6 @@ impl ErrorCode {
         Self::WorktreeConflict,
         Self::SyncBacklog,
         Self::DbCorrupt,
-        Self::ProvisionerFailed,
         Self::VersionMismatch,
         Self::Timeout,
         Self::DiskFull,
@@ -169,7 +166,6 @@ impl ErrorCode {
             Self::WorktreeConflict => "WORKTREE_CONFLICT",
             Self::SyncBacklog => "SYNC_BACKLOG",
             Self::DbCorrupt => "DB_CORRUPT",
-            Self::ProvisionerFailed => "PROVISIONER_FAILED",
             Self::VersionMismatch => "VERSION_MISMATCH",
             Self::Timeout => "TIMEOUT",
             Self::DiskFull => "DISK_FULL",
@@ -232,7 +228,6 @@ impl FromStr for ErrorCode {
             "WORKTREE_CONFLICT" => Ok(Self::WorktreeConflict),
             "SYNC_BACKLOG" => Ok(Self::SyncBacklog),
             "DB_CORRUPT" => Ok(Self::DbCorrupt),
-            "PROVISIONER_FAILED" => Ok(Self::ProvisionerFailed),
             "VERSION_MISMATCH" => Ok(Self::VersionMismatch),
             "TIMEOUT" => Ok(Self::Timeout),
             "DISK_FULL" => Ok(Self::DiskFull),
@@ -546,7 +541,7 @@ mod tests {
         let troubleshooting = std::fs::read_to_string(workspace.join("docs/troubleshooting.md"))
             .expect("read docs/troubleshooting.md");
 
-        assert_eq!(ErrorCode::ALL.len(), 36, "update ALL when adding a code");
+        assert_eq!(ErrorCode::ALL.len(), 35, "update ALL when adding a code");
         for code in ErrorCode::ALL {
             let snake = code.as_str().to_ascii_lowercase();
             let message_key = format!("error_{snake}");

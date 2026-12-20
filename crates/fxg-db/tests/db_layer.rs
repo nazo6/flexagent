@@ -1265,9 +1265,6 @@ async fn node_and_hub_return_identical_client_responses() {
                     node.os,
                     node.arch,
                     node.version,
-                    node.is_ephemeral,
-                    node.provisioner,
-                    node.lifecycle_status,
                     node.is_online,
                     node.installed_agents,
                 )

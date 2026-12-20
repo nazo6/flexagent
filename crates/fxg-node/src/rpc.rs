@@ -1,7 +1,7 @@
 //! Generic node RPC dispatch.
 //!
 //! Runs a [`NodeRpcRequest`] requested by the hub and returns a typed
-//! [`NodeRpcOutcome`]. Transport concerns (WS / stdio framing, correlation and
+//! [`NodeRpcOutcome`]. Transport concerns (WS framing, correlation and
 //! resend) stay in [`crate::sync`].
 
 use std::path::{Path, PathBuf};

@@ -132,12 +132,12 @@ pub enum NodeError {
         /// Secret ID
         id: fxg_protocol::SecretId,
     },
-    /// A secret is still referenced by an agent or provisioner
+    /// A secret is still referenced by an agent
     #[error("secret {} is in use: {}", id.as_str(), used_by.join(", "))]
     SecretInUse {
         /// Secret ID
         id: fxg_protocol::SecretId,
-        /// Referencing agents / provisioners
+        /// Referencing agents
         used_by: Vec<String>,
     },
     /// The secret ID or value is invalid
@@ -216,7 +216,7 @@ impl NodeError {
     /// Builds the structured error exchanged by REST / WS.
     ///
     /// Recovery actions and data-safety hints are attached here so every
-    /// transport (REST / WS / stdio) exposes them consistently.
+    /// transport (REST / WS) exposes them consistently.
     pub fn info(&self) -> fxg_protocol::common::ErrorInfo {
         use fxg_protocol::common::{DataSafety, RecoveryAction};
 

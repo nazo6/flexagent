@@ -141,15 +141,7 @@ pub async fn used_by(db: &Db, id: &SecretId) -> Result<Vec<String>, DbError> {
             }
             Ok(used)
         }
-        Role::Hub => {
-            let mut used = Vec::new();
-            for (name, config) in db.provisioners().await? {
-                if config.env_secrets.values().any(|value| value == id) {
-                    used.push(format!("provisioner:{name}"));
-                }
-            }
-            Ok(used)
-        }
+        Role::Hub => Ok(Vec::new()),
     }
 }
 

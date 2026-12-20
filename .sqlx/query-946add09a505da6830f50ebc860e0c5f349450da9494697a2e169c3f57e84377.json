@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO nodes (\n            node_id, name, os, arch, version, installed_agents_json,\n            is_online, last_seen_at, created_at, state_revision\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ON CONFLICT(node_id) DO UPDATE SET\n            name = excluded.name,\n            os = excluded.os,\n            arch = excluded.arch,\n            version = excluded.version,\n            installed_agents_json = excluded.installed_agents_json,\n            is_online = excluded.is_online,\n            last_seen_at = excluded.last_seen_at,\n            state_revision = MAX(nodes.state_revision, excluded.state_revision)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "946add09a505da6830f50ebc860e0c5f349450da9494697a2e169c3f57e84377"
+}

@@ -14,18 +14,14 @@
 --    Hub: every node (hub-authoritative data updated by NodeHello; token_hash
 --    is used only by the hub).
 CREATE TABLE nodes (
-    node_id                 TEXT PRIMARY KEY,               -- UUID or fixed slug (e.g. "win-desktop", "eph-0195...")
-    name                    TEXT NOT NULL,                  -- Display name (e.g. "Home Windows PC", "Colab Pro (T4)")
+    node_id                 TEXT PRIMARY KEY,               -- UUID or fixed slug (e.g. "win-desktop")
+    name                    TEXT NOT NULL,                  -- Display name (e.g. "Home Windows PC")
     os                      TEXT NOT NULL,                  -- "windows" | "linux" | "macos"
     arch                    TEXT NOT NULL,                  -- "x86_64" | "aarch64"
     version                 TEXT NOT NULL,                  -- fxg binary version
     token_hash              TEXT,                           -- Node token hash (SHA-256); NULL = not issued
     token_issued_at         INTEGER,                        -- Last token issue time (Unix epoch ms, optional)
     installed_agents_json   TEXT NOT NULL DEFAULT '[]',     -- Installed agent IDs (JSON array)
-    is_ephemeral            INTEGER NOT NULL DEFAULT 0,     -- 0: resident node, 1: ephemeral VM/container node
-    provisioner             TEXT,                           -- Provisioner identifier of an ephemeral node
-    lifecycle_status        TEXT NOT NULL DEFAULT 'ready',  -- 'provisioning' | 'ready' | 'draining' | 'terminated' | 'error'
-    idle_timeout_secs       INTEGER,                        -- Idle time before automatic discard (ephemeral nodes)
     is_online               INTEGER NOT NULL DEFAULT 0,     -- 1: connected, 0: disconnected
     last_seen_at            INTEGER NOT NULL,               -- Unix epoch (ms)
     created_at              INTEGER NOT NULL,
@@ -72,7 +68,7 @@ CREATE TABLE sessions (
     agent_session_id        TEXT,                           -- Agent-internal session ID (set by SessionAgentBound)
     parent_session_id       TEXT REFERENCES sessions(session_id), -- Session this one was forked from
     title                   TEXT NOT NULL DEFAULT 'New Session',
-    status                  TEXT NOT NULL,                  -- 'provisioning' | 'idle' | 'running' | 'waiting_permission' | 'waiting_input' | 'stopped' | 'error'
+    status                  TEXT NOT NULL,                  -- 'idle' | 'running' | 'waiting_permission' | 'waiting_input' | 'stopped' | 'error'
     current_mode            TEXT,                           -- ACP SessionMode (e.g. 'code', 'plan')
     available_modes_json    TEXT NOT NULL DEFAULT '[]',     -- ACP ModeInfo[]
     available_commands_json TEXT NOT NULL DEFAULT '[]',     -- ACP AvailableCommand[]
@@ -251,22 +247,11 @@ CREATE TABLE project_path_links (
 CREATE INDEX idx_project_path_links_key
     ON project_path_links(project_key);
 
--- 14. Hub-owned runtime settings and provisioners (hub.db).
+-- 14. Hub-owned runtime settings (hub.db).
 CREATE TABLE hub_settings (
     id                      INTEGER PRIMARY KEY CHECK (id = 1),
     vapid_subject           TEXT,
     revision                INTEGER NOT NULL DEFAULT 1,
-    updated_at              INTEGER NOT NULL
-);
-
-CREATE TABLE provisioners (
-    name                    TEXT PRIMARY KEY,
-    description             TEXT,
-    command                 TEXT NOT NULL,
-    args_json               TEXT NOT NULL DEFAULT '[]',
-    idle_timeout_secs       INTEGER,
-    env_json                TEXT NOT NULL DEFAULT '{}',
-    env_secrets_json        TEXT NOT NULL DEFAULT '{}',     -- Secret IDs read from <data>/hub/secrets/<id> at spawn time
     updated_at              INTEGER NOT NULL
 );
 

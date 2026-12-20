@@ -34,10 +34,10 @@ use std::collections::HashMap;
 
 use fxg_protocol::common::{
     ArchiveState, AuditAction, AuditLogEntry, ConfigOptionInfo, ElicitationMode,
-    ElicitationRequestEntry, ElicitationRequestStatus, EventType, ForkScope, NodeLifecycleStatus,
-    NodeSummary, PermissionPolicy, PermissionRequestEntry, PermissionRequestStatus,
-    ProjectBindingSummary, ProjectOverview, ProjectSummary, ProjectWorkspaceOverview, ResolvedBy,
-    SearchHit, SessionCursor, SessionStatus, SessionSummary, SessionUsage, WorkspaceSessionCounts,
+    ElicitationRequestEntry, ElicitationRequestStatus, EventType, ForkScope, NodeSummary,
+    PermissionPolicy, PermissionRequestEntry, PermissionRequestStatus, ProjectBindingSummary,
+    ProjectOverview, ProjectSummary, ProjectWorkspaceOverview, ResolvedBy, SearchHit,
+    SessionCursor, SessionStatus, SessionSummary, SessionUsage, WorkspaceSessionCounts,
 };
 use fxg_protocol::events::SessionEventBatch;
 use fxg_protocol::node_hub::SessionSyncState;
@@ -132,7 +132,7 @@ pub async fn find_session_by_agent_session(
           FROM sessions s
           LEFT JOIN session_organization o ON o.session_id = s.session_id
          WHERE s.agent_id = ? AND s.agent_session_id = ?
-           AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL
+           AND s.deleted_at IS NULL
            AND o.archived_at IS NULL
          ORDER BY s.updated_at DESC
          LIMIT 1
@@ -458,7 +458,7 @@ fn push_session_cursor(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilte
 /// consistent (and index-friendly) across the page, count and column queries.
 /// The query must join `session_organization` as `o`.
 fn push_session_filters(builder: &mut QueryBuilder<Sqlite>, filter: &SessionFilter) {
-    builder.push(" WHERE s.deleted_at IS NULL AND s.hub_deleted_at IS NULL");
+    builder.push(" WHERE s.deleted_at IS NULL");
     match filter.archive_state {
         ArchiveState::Active => builder.push(" AND o.archived_at IS NULL"),
         ArchiveState::Archived => builder.push(" AND o.archived_at IS NOT NULL"),
@@ -597,7 +597,6 @@ pub async fn list_session_sync_states_after(
                last_node_seq
           FROM sessions
          WHERE deleted_at IS NULL
-           AND hub_deleted_at IS NULL
            AND session_id > ?
          ORDER BY session_id ASC
          LIMIT ?
@@ -661,7 +660,6 @@ pub async fn list_agent_session_bindings(
           FROM sessions s
           LEFT JOIN session_organization o ON o.session_id = s.session_id
          WHERE s.deleted_at IS NULL
-           AND s.hub_deleted_at IS NULL
            AND o.archived_at IS NULL
            AND s.agent_session_id IS NOT NULL
         "#,
@@ -703,7 +701,7 @@ pub async fn get_session(
                o.archived_at AS "org_archived_at", o.pinned_at AS "org_pinned_at"
           FROM sessions s
           LEFT JOIN session_organization o ON o.session_id = s.session_id
-         WHERE s.session_id = ? AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL
+         WHERE s.session_id = ? AND s.deleted_at IS NULL
         "#,
         session_id,
     )
@@ -735,7 +733,7 @@ pub async fn session_resume_config(
         r#"
         SELECT current_mode, config_options_json
           FROM sessions
-         WHERE session_id = ? AND deleted_at IS NULL AND hub_deleted_at IS NULL
+         WHERE session_id = ? AND deleted_at IS NULL
         "#,
         session_id,
     )
@@ -978,7 +976,6 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      FROM sessions s
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
-                      AND s.hub_deleted_at IS NULL
                ) AS "has_sessions!: bool",
                (
                    SELECT COUNT(*)
@@ -986,7 +983,6 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      LEFT JOIN session_organization o ON o.session_id = s.session_id
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
-                      AND s.hub_deleted_at IS NULL
                       AND o.archived_at IS NULL
                ) AS "active_session_count!: i64",
                (
@@ -995,7 +991,6 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      JOIN session_organization o ON o.session_id = s.session_id
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
-                      AND s.hub_deleted_at IS NULL
                       AND o.archived_at IS NOT NULL
                ) AS "archived_session_count!: i64",
                (
@@ -1003,7 +998,6 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      FROM sessions s
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
-                      AND s.hub_deleted_at IS NULL
                       AND s.status = 'running'
                ) AS "running_session_count!: i64",
                (
@@ -1011,7 +1005,6 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      FROM sessions s
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
-                      AND s.hub_deleted_at IS NULL
                       AND s.status IN ('waiting_permission', 'waiting_input')
                ) AS "waiting_session_count!: i64",
                (
@@ -1020,7 +1013,6 @@ pub async fn list_projects(pool: &SqlitePool) -> Result<Vec<ProjectSummary>, DbE
                      LEFT JOIN session_organization o ON o.session_id = s.session_id
                     WHERE s.project_id = projects.project_id
                       AND s.deleted_at IS NULL
-                      AND s.hub_deleted_at IS NULL
                       AND o.archived_at IS NULL
                       AND s.status = 'error'
                ) AS "error_session_count!: i64"
@@ -1107,7 +1099,6 @@ pub async fn project_overview(
     // Status columns come from the enum so a renamed variant cannot silently
     // count zero. Error excludes archived sessions; totals include them.
     for status in [
-        SessionStatus::Provisioning,
         SessionStatus::Idle,
         SessionStatus::Running,
         SessionStatus::WaitingPermission,
@@ -1130,9 +1121,7 @@ pub async fn project_overview(
          WHERE s.project_id = ",
     );
     count_builder.push_bind(project_id.as_str());
-    count_builder.push(
-        " AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL GROUP BY s.node_id, s.local_path",
-    );
+    count_builder.push(" AND s.deleted_at IS NULL GROUP BY s.node_id, s.local_path");
     let count_rows = count_builder
         .build_query_as::<WorkspaceCountRow>()
         .fetch_all(pool)
@@ -1153,9 +1142,7 @@ pub async fn project_overview(
          WHERE s.project_id = ",
     );
     latest_builder.push_bind(project_id.as_str());
-    latest_builder.push(
-        " AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL) ranked WHERE ranked.workspace_rank = 1",
-    );
+    latest_builder.push(" AND s.deleted_at IS NULL) ranked WHERE ranked.workspace_rank = 1");
     let latest_rows = latest_builder
         .build_query_as::<SessionRow>()
         .fetch_all(pool)
@@ -1176,8 +1163,7 @@ pub async fn project_overview(
          WHERE s.project_id = ",
     );
     attention_builder.push_bind(project_id.as_str());
-    attention_builder
-        .push(" AND s.deleted_at IS NULL AND s.hub_deleted_at IS NULL AND (s.status IN (");
+    attention_builder.push(" AND s.deleted_at IS NULL AND (s.status IN (");
     attention_builder.push_bind(SessionStatus::WaitingPermission.as_str());
     attention_builder.push(", ");
     attention_builder.push_bind(SessionStatus::WaitingInput.as_str());
@@ -1327,8 +1313,6 @@ pub async fn get_node(pool: &SqlitePool, node_id: &str) -> Result<Option<NodeSum
         r#"
         SELECT node_id AS "node_id!",
                name, os, arch, version, installed_agents_json,
-               is_ephemeral AS "is_ephemeral: bool",
-               provisioner, lifecycle_status AS "lifecycle_status: NodeLifecycleStatus",
                is_online AS "is_online: bool",
                last_seen_at
           FROM nodes
@@ -1341,15 +1325,13 @@ pub async fn get_node(pool: &SqlitePool, node_id: &str) -> Result<Option<NodeSum
     row.map(NodeRow::into_summary).transpose()
 }
 
-/// Retrieves the node list (including online state and ephemeral node attributes).
+/// Retrieves the node list (including online state).
 pub async fn list_nodes(pool: &SqlitePool) -> Result<Vec<NodeSummary>, DbError> {
     let rows = sqlx::query_as!(
         NodeRow,
         r#"
         SELECT node_id AS "node_id!",
                name, os, arch, version, installed_agents_json,
-               is_ephemeral AS "is_ephemeral: bool",
-               provisioner, lifecycle_status AS "lifecycle_status: NodeLifecycleStatus",
                is_online AS "is_online: bool",
                last_seen_at
           FROM nodes
@@ -1755,7 +1737,6 @@ struct WorkspaceCountRow {
     node_id: NodeId,
     local_path: String,
     total: i64,
-    provisioning: i64,
     idle: i64,
     running: i64,
     waiting_permission: i64,
@@ -1770,7 +1751,6 @@ impl WorkspaceCountRow {
     fn to_counts(&self) -> WorkspaceSessionCounts {
         WorkspaceSessionCounts {
             total: to_u32(self.total),
-            provisioning: to_u32(self.provisioning),
             idle: to_u32(self.idle),
             running: to_u32(self.running),
             waiting_permission: to_u32(self.waiting_permission),
@@ -1797,9 +1777,6 @@ struct NodeRow {
     arch: String,
     version: String,
     installed_agents_json: String,
-    is_ephemeral: bool,
-    provisioner: Option<String>,
-    lifecycle_status: NodeLifecycleStatus,
     is_online: bool,
     last_seen_at: i64,
 }
@@ -1819,9 +1796,6 @@ impl NodeRow {
             os: self.os,
             arch: self.arch,
             version: self.version,
-            is_ephemeral: self.is_ephemeral,
-            provisioner: self.provisioner,
-            lifecycle_status: self.lifecycle_status,
             is_online: self.is_online,
             last_seen_at: self.last_seen_at,
             installed_agents,

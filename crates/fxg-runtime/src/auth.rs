@@ -1,6 +1,6 @@
 //! Utilities for generating, saving and comparing tokens (Web access token / node pairing token).
 //!
-//! Design: `docs/01-architecture-and-sync.md` §7.3.
+//! Design: `docs/01-architecture-and-sync.md` §6.3.
 //!
 //! - **Access token** (`<data>/{node,hub}/auth_token`): owned by each role
 //!   (`fxg node start` / `fxg hub start`) and used to authenticate HTTP/WS

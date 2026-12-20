@@ -2,7 +2,7 @@
 //!
 //! `node.db` owns `node_settings` / `agent_settings` / `agent_aliases` /
 //! `custom_agents` / `project_path_links`.
-//! `hub.db` owns `hub_settings` / `provisioners`.
+//! `hub.db` owns `hub_settings`.
 //!
 //! Every mutable single-row/aggregate table carries an explicit `revision`
 //! column; updates take the revision the client observed and fail with
@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use fxg_protocol::SecretId;
 use fxg_protocol::settings::{
     AgentAcpCapabilities, AgentSettings, CustomAgentConfig, CustomAgentOrigin, HubSettings,
-    NodeSettings, ProvisionerDefinition, SecretSummary, UpdateAgentSettingsRequest,
-    UpdateHubSettingsRequest, UpdateNodeSettingsRequest,
+    NodeSettings, SecretSummary, UpdateAgentSettingsRequest, UpdateHubSettingsRequest,
+    UpdateNodeSettingsRequest,
 };
 use fxg_protocol::util::now_ms;
 use sqlx::SqlitePool;
@@ -563,90 +563,6 @@ pub async fn update_hub_settings(
     get_hub_settings(pool)
         .await?
         .ok_or_else(|| DbError::InvalidPayload("hub_settings row is missing".to_owned()))
-}
-
-// ----------------------------------------------------------------------
-// Provisioners
-// ----------------------------------------------------------------------
-
-/// Lists every provisioner definition.
-pub async fn list_provisioners(
-    pool: &SqlitePool,
-) -> Result<BTreeMap<String, ProvisionerDefinition>, DbError> {
-    let rows = sqlx::query!(
-        r#"
-        SELECT name AS "name!", description, command, args_json, idle_timeout_secs, env_json,
-               env_secrets_json
-          FROM provisioners
-         ORDER BY name
-        "#,
-    )
-    .fetch_all(pool)
-    .await?;
-    let mut provisioners = BTreeMap::new();
-    for row in rows {
-        provisioners.insert(
-            row.name.clone(),
-            ProvisionerDefinition {
-                name: row.name,
-                description: row.description,
-                command: row.command,
-                args: serde_json::from_str(&row.args_json)?,
-                idle_timeout_secs: row.idle_timeout_secs.and_then(positive_u64),
-                env: serde_json::from_str(&row.env_json)?,
-                env_secrets: serde_json::from_str(&row.env_secrets_json)?,
-            },
-        );
-    }
-    Ok(provisioners)
-}
-
-/// Inserts or replaces a provisioner definition.
-pub async fn upsert_provisioner(
-    pool: &SqlitePool,
-    definition: &ProvisionerDefinition,
-) -> Result<(), DbError> {
-    let args_json = serde_json::to_string(&definition.args)?;
-    let env_json = serde_json::to_string(&definition.env)?;
-    let env_secrets_json = serde_json::to_string(&definition.env_secrets)?;
-    let idle_timeout_secs = definition
-        .idle_timeout_secs
-        .map(|value| i64::try_from(value).unwrap_or(i64::MAX));
-    sqlx::query!(
-        r#"
-        INSERT INTO provisioners
-            (name, description, command, args_json, idle_timeout_secs, env_json,
-             env_secrets_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(name) DO UPDATE SET
-            description = excluded.description,
-            command = excluded.command,
-            args_json = excluded.args_json,
-            idle_timeout_secs = excluded.idle_timeout_secs,
-            env_json = excluded.env_json,
-            env_secrets_json = excluded.env_secrets_json,
-            updated_at = excluded.updated_at
-        "#,
-        definition.name,
-        definition.description,
-        definition.command,
-        args_json,
-        idle_timeout_secs,
-        env_json,
-        env_secrets_json,
-        now_ms(),
-    )
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-/// Deletes a provisioner definition (returns the number of deleted rows).
-pub async fn delete_provisioner(pool: &SqlitePool, name: &str) -> Result<u64, DbError> {
-    let result = sqlx::query!(r#"DELETE FROM provisioners WHERE name = ?"#, name)
-        .execute(pool)
-        .await?;
-    Ok(result.rows_affected())
 }
 
 // ----------------------------------------------------------------------

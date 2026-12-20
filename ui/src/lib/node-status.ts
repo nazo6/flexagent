@@ -1,4 +1,4 @@
-import type { HubLinkState, NodeLifecycleStatus, NodeSummary } from "#lib/generated/bindings.ts";
+import type { HubLinkState, NodeSummary } from "#lib/generated/bindings.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 /** Localized label for a node's link state to the hub. */
@@ -65,48 +65,10 @@ export function getNodeAvailability(
     };
   }
 
-  switch (node.lifecycle_status as NodeLifecycleStatus) {
-    case "ready":
-      return {
-        isAvailable: true,
-        statusText: m.status_online(),
-        dotColorClass: "bg-ok",
-        badgeVariant: "secondary",
-      };
-    case "provisioning":
-      return {
-        isAvailable: false,
-        statusText: m.status_preparing(),
-        dotColorClass: "bg-warn animate-pulse",
-        badgeVariant: "outline",
-      };
-    case "draining":
-      return {
-        isAvailable: false,
-        statusText: m.status_stopping(),
-        dotColorClass: "bg-warn",
-        badgeVariant: "outline",
-      };
-    case "terminated":
-      return {
-        isAvailable: false,
-        statusText: m.status_terminated(),
-        dotColorClass: "bg-muted-foreground",
-        badgeVariant: "outline",
-      };
-    case "error":
-      return {
-        isAvailable: false,
-        statusText: m.status_error(),
-        dotColorClass: "bg-danger",
-        badgeVariant: "destructive",
-      };
-    default:
-      return {
-        isAvailable: node.is_online,
-        statusText: node.is_online ? m.status_active() : m.status_offline(),
-        dotColorClass: node.is_online ? "bg-ok" : "bg-muted-foreground",
-        badgeVariant: "outline",
-      };
-  }
+  return {
+    isAvailable: true,
+    statusText: m.status_online(),
+    dotColorClass: "bg-ok",
+    badgeVariant: "secondary",
+  };
 }

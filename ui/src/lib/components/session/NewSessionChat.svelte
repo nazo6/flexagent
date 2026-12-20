@@ -2,7 +2,6 @@
   import { page } from "$app/state";
   import AgentIcon from "#lib/components/agent/AgentIcon.svelte";
   import BrandIcon from "#lib/components/BrandIcon.svelte";
-  import * as Dialog from "#lib/components/ui/dialog/index.ts";
   import { Button } from "#lib/components/ui/button/index.ts";
   import { Input } from "#lib/components/ui/input/index.ts";
   import { Label } from "#lib/components/ui/label/index.ts";
@@ -28,8 +27,6 @@
     ConfigOptionValue,
     InitialConfig,
     ModeInfo,
-    ProvisionerSummary,
-    ProvisionerTestResponse,
   } from "#lib/generated/bindings.ts";
   import { formatRelativeTime } from "#lib/format.ts";
   import { randomUuid } from "#lib/uuid.ts";
@@ -65,8 +62,6 @@
   import { problems } from "#lib/stores/problems.svelte.ts";
   import { toast } from "svelte-sonner";
   import { onDestroy, onMount, untrack } from "svelte";
-  import BoxIcon from "@lucide/svelte/icons/box";
-  import CheckCircle2Icon from "@lucide/svelte/icons/check-circle-2";
   import FileIcon from "@lucide/svelte/icons/file";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
@@ -74,11 +69,9 @@
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import ServerIcon from "@lucide/svelte/icons/server";
-  import XCircleIcon from "@lucide/svelte/icons/x-circle";
   import XIcon from "@lucide/svelte/icons/x";
 
   type PathMode = "existing" | "new_worktree";
-  type RunTarget = "node" | "provisioner";
 
   interface Props {
     /**
@@ -147,9 +140,6 @@
    */
   let manualAgentChoice = $state<boolean | null>(initialUrl.agent === "" ? false : null);
 
-  let runTarget = $state<RunTarget>("node");
-  let provisionerName = $state("");
-  const provisioners = $state<ProvisionerSummary[]>([]);
   /** ACP Registry catalog + per-node availability. */
   let catalog = $state<AgentSummary[]>([]);
   let catalogLoading = $state(true);
@@ -158,7 +148,6 @@
   let catalogNodeId = $state("");
   /** Guards against stale responses when the node changes / the user retries. */
   let catalogGeneration = 0;
-  let provisionerLoadError = $state<string | null>(null);
   let pathMode = $state<PathMode>("existing");
   let branch = $state("");
   let baseBranch = $state("");
@@ -220,11 +209,6 @@
   const capabilitiesCache = new Map<string, AgentCapabilitiesPreview>();
   let selectedConfigValues = $state<Record<string, ConfigOptionValue>>({});
 
-  // Provisioner connectivity test
-  let testBusy = $state(false);
-  let testResult = $state<ProvisionerTestResponse | null>(null);
-  let testDialogOpen = $state(false);
-
   const projects = $derived(sync.projects);
   const selectedProject = $derived(
     projects.find((project) => project.project_id === chosenProjectId) ??
@@ -233,7 +217,6 @@
       null,
   );
 
-  const isProvisionerMode = $derived(runTarget === "provisioner");
   const nodes = $derived(sync.nodes);
   const onlineNodes = $derived(nodes.filter((node) => node.is_online));
   const hasProjectHistory = $derived(
@@ -319,29 +302,8 @@
   );
 
   const agentsSettingsHref = $derived(
-    nodeSettingsPath(
-      "agents",
-      (!isProvisionerMode && nodeId !== "" ? nodeId : null) ?? resolveDefaultNodeId(nodes),
-    ),
+    nodeSettingsPath("agents", nodeId !== "" ? nodeId : resolveDefaultNodeId(nodes)),
   );
-  const selectedProvisioner = $derived(
-    provisioners.find((p) => p.name === provisionerName) ?? provisioners[0] ?? null,
-  );
-
-  /** Loads ephemeral VM provisioners (hub only; retryable from the UI). */
-  async function loadProvisioners(): Promise<void> {
-    try {
-      const list = await sync.connection.client.provisioners();
-      provisioners.splice(0, provisioners.length, ...list);
-      provisionerLoadError = null;
-      if (list.length > 0 && provisionerName === "") provisionerName = list[0].name;
-    } catch (error) {
-      // A local node has no provisioners, so treat this as a warning rather than
-      // a hard failure; the user can still start resident-node sessions.
-      provisionerLoadError = error instanceof Error ? error.message : String(error);
-      problems.report("load provisioners", error, "warning");
-    }
-  }
 
   /**
    * Loads the agent catalog for one node.
@@ -372,9 +334,7 @@
     }
   }
 
-  // Ephemeral VM provisioner definitions (only available when connected to the hub)
   onMount(() => {
-    void loadProvisioners();
     return onDocumentHidden(flushDraft);
   });
 
@@ -431,11 +391,9 @@
 
   /** Working directory used to probe the agent for models. */
   const probePath = $derived(
-    isProvisionerMode
-      ? ""
-      : pathMode === "existing"
-        ? localPath
-        : (pathCandidates.find((candidate) => candidate.exists)?.path ??
+    pathMode === "existing"
+      ? localPath
+      : (pathCandidates.find((candidate) => candidate.exists)?.path ??
           pathCandidates[0]?.path ??
           ""),
   );
@@ -471,8 +429,7 @@
 
   /** Stable key for the probe target (node / agent / working directory). */
   const probeKey = $derived(
-    isProvisionerMode ||
-      !catalogReady ||
+    !catalogReady ||
       !nodeAvailability.isAvailable ||
       nodeId === "" ||
       effectiveAgent === "" ||
@@ -669,35 +626,26 @@
     !busy &&
       selectedProject !== null &&
       effectiveAgent !== "" &&
-      (isProvisionerMode
-        ? selectedProvisioner !== null
-        : nodeId !== "" &&
-          nodeAvailability.isAvailable &&
-          (pathMode === "existing" ? localPath !== "" : branch.trim() !== "")),
+      nodeId !== "" &&
+      nodeAvailability.isAvailable &&
+      (pathMode === "existing" ? localPath !== "" : branch.trim() !== ""),
   );
 
   // Explain to the user why submit is unavailable (avoid a silent disabled state)
   const blockingHint = $derived.by(() => {
     // The project callout above the composer already explains these states.
     if (sync.projectsLoading || projects.length === 0 || sync.projectsError !== null) return "";
-    if (!isProvisionerMode) {
-      if (nodes.length === 0) return m.new_session_no_nodes();
-      if (onlineNodes.length === 0) return m.new_session_no_online_nodes();
-      if (hasProjectHistory && nodeId === "") return m.new_session_no_online_project_node();
-      if (selectedNode !== null && !nodeAvailability.isAvailable) {
-        return m.new_session_node_unavailable({
-          node: selectedNode.name,
-          status: nodeAvailability.statusText,
-        });
-      }
-    } else if (selectedProvisioner === null) {
-      return m.new_session_provisioner_undefined();
+    if (nodes.length === 0) return m.new_session_no_nodes();
+    if (onlineNodes.length === 0) return m.new_session_no_online_nodes();
+    if (hasProjectHistory && nodeId === "") return m.new_session_no_online_project_node();
+    if (selectedNode !== null && !nodeAvailability.isAvailable) {
+      return m.new_session_node_unavailable({
+        node: selectedNode.name,
+        status: nodeAvailability.statusText,
+      });
     }
     if (effectiveAgent === "") return m.new_session_agent_required();
-    if (
-      !isProvisionerMode &&
-      (pathMode === "existing" ? localPath.trim() === "" : branch.trim() === "")
-    ) {
+    if (pathMode === "existing" ? localPath.trim() === "" : branch.trim() === "") {
       return pathMode === "existing"
         ? m.new_session_path_required_existing()
         : m.new_session_path_required_branch();
@@ -726,45 +674,8 @@
         ? pathBasename(localPath)
         : "",
   );
-  const environmentLabel = $derived(
-    isProvisionerMode
-      ? (selectedProvisioner?.description ?? selectedProvisioner?.name ?? provisionerName)
-      : (selectedNode?.name ?? ""),
-  );
+  const environmentLabel = $derived(selectedNode?.name ?? "");
   const agentLabel = $derived(manualAgent ? effectiveAgent : (selectedAgent?.name ?? ""));
-
-  async function runProvisionerTest(name: string) {
-    if (testBusy || !name) return;
-    environmentOpen = false;
-    testBusy = true;
-    testResult = null;
-    testDialogOpen = true;
-    try {
-      const result = await sync.connection.client.testProvisioner(name);
-      testResult = result;
-      if (result.ok) {
-        toast.success(m.new_session_provisioner_test_success({ name }));
-      } else {
-        toast.error(
-          m.new_session_provisioner_test_failed({
-            name,
-            error: result.error ?? m.new_session_unknown_error(),
-          }),
-        );
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-      testResult = {
-        name,
-        ok: false,
-        node_id: null,
-        log_lines: [],
-        error: error instanceof Error ? error.message : String(error),
-      };
-    } finally {
-      testBusy = false;
-    }
-  }
 
   async function handleStartSession(initialPrompt?: string) {
     if (!canSubmit || !selectedProject) return;
@@ -773,7 +684,6 @@
     const draftId =
       draftBinding.draftId ?? composerDrafts.activeDraft(draftScope)?.draft_id ?? null;
     const promptToSend = (initialPrompt ?? draftBinding.text).trim();
-    const useProvisioner = isProvisionerMode && selectedProvisioner !== null;
     const extraArgs = extraArgsText.trim() ? extraArgsText.trim().split(/\s+/) : null;
     // Remember on the local device for the next new session
     persistPrefs();
@@ -783,14 +693,10 @@
       const response = await sync.connection.client.createSession({
         command_id: randomUuid(),
         project_id: selectedProject.project_id,
-        node_id: useProvisioner ? null : nodeId,
-        provisioner: useProvisioner ? selectedProvisioner.name : null,
-        local_path: useProvisioner || pathMode === "new_worktree" ? null : localPath,
-        worktree: useProvisioner
-          ? branch.trim() === ""
-            ? null
-            : { branch: branch.trim(), base_branch: null }
-          : pathMode === "new_worktree"
+        node_id: nodeId,
+        local_path: pathMode === "new_worktree" ? null : localPath,
+        worktree:
+          pathMode === "new_worktree"
             ? {
                 branch: branch.trim(),
                 base_branch: baseBranch.trim() === "" ? null : baseBranch.trim(),
@@ -802,7 +708,7 @@
             ? null
             : { text: promptToSend, attachments: outgoingAttachments },
         initial_config: initialConfig(),
-        mode: isProvisionerMode || sessionMode === "default" ? null : sessionMode,
+        mode: sessionMode === "default" ? null : sessionMode,
         extra_args: extraArgs,
         fork: forkSessionId
           ? {
@@ -812,13 +718,7 @@
           : null,
       });
 
-      toast.success(
-        useProvisioner
-          ? m.new_session_ephemeral_started()
-          : forkSessionId
-            ? m.new_session_fork_started()
-            : m.new_session_started(),
-      );
+      toast.success(forkSessionId ? m.new_session_fork_started() : m.new_session_started());
       await sync.refreshSessions();
       // Replace the consumed new-session screen so Back returns to where the
       // user came from instead of the submitted form. Keep the prompt and
@@ -860,8 +760,7 @@
   /** Save the launch settings for this project (best effort, local device only). */
   function persistPrefs() {
     const projectId = selectedProject?.project_id ?? "";
-    // Do not remember ephemeral VMs because agent availability differs per node
-    if (projectId === "" || isProvisionerMode) return;
+    if (projectId === "") return;
     saveNewSessionPrefs(projectId, {
       agent: effectiveAgent,
       mode: sessionMode,
@@ -903,17 +802,10 @@
   }
 
   function selectNode(id: string): void {
-    runTarget = "node";
     chosenNodeId = id;
     chosenPath = "";
     useCustomPath = false;
     environmentOpen = false;
-  }
-
-  function selectProvisioner(name: string): void {
-    runTarget = "provisioner";
-    provisionerName = name;
-    // Keep the popover open: it also hosts the clone branch and connectivity test.
   }
 
   function selectAgent(id: string): void {
@@ -969,16 +861,12 @@
 {/snippet}
 
 {#snippet environmentIcon()}
-  {#if isProvisionerMode}
-    <BoxIcon class="text-muted-foreground size-3.5" />
-  {:else}
-    <span class="relative inline-flex">
-      <ServerIcon class="text-muted-foreground size-3.5" />
-      <span
-        class="ring-background absolute -right-1 -bottom-0.5 size-1.5 rounded-full ring-1 {nodeAvailability.dotColorClass}"
-      ></span>
-    </span>
-  {/if}
+  <span class="relative inline-flex">
+    <ServerIcon class="text-muted-foreground size-3.5" />
+    <span
+      class="ring-background absolute -right-1 -bottom-0.5 size-1.5 rounded-full ring-1 {nodeAvailability.dotColorClass}"
+    ></span>
+  </span>
 {/snippet}
 
 {#snippet agentIcon()}
@@ -1109,11 +997,9 @@
             icon={directoryIcon}
             contentClass="w-[min(24rem,calc(100vw-1.5rem))]"
             bind:open={directoryOpen}
-            disabled={isProvisionerMode || selectedProject === null}
+            disabled={selectedProject === null}
           >
-            {#if isProvisionerMode}
-              <p class="text-muted-foreground p-2 text-[13px]">{m.new_session_ephemeral_note()}</p>
-            {:else if pathMode === "new_worktree"}
+            {#if pathMode === "new_worktree"}
               <div class="flex flex-col gap-2 p-2">
                 <div class="flex flex-col gap-1">
                   <span class="text-muted-foreground text-[11px]"
@@ -1255,7 +1141,7 @@
             icon={environmentIcon}
             contentClass="w-[min(20rem,calc(100vw-1.5rem))]"
             bind:open={environmentOpen}
-            disabled={nodes.length === 0 && provisioners.length === 0}
+            disabled={nodes.length === 0}
           >
             <div class="max-h-80 overflow-y-auto p-1">
               <div
@@ -1275,7 +1161,7 @@
                     sync.wsReconnecting,
                   )}
                   <PickerItem
-                    selected={!isProvisionerMode && node.node_id === nodeId}
+                    selected={node.node_id === nodeId}
                     disabled={!availability.isAvailable}
                     onselect={() => selectNode(node.node_id)}
                   >
@@ -1304,7 +1190,7 @@
                         sync.wsReconnecting,
                       )}
                       <PickerItem
-                        selected={!isProvisionerMode && node.node_id === nodeId}
+                        selected={node.node_id === nodeId}
                         disabled={!availability.isAvailable}
                         onselect={() => selectNode(node.node_id)}
                       >
@@ -1321,77 +1207,6 @@
                   </div>
                 {/if}
               {/if}
-
-              <div class="border-t p-1 pt-2">
-                <div
-                  class="text-muted-foreground px-2 py-1 text-[11px] font-medium tracking-wide uppercase"
-                >
-                  {m.new_session_ephemeral_section()}
-                </div>
-                {#if provisioners.length > 0}
-                  {#each provisioners as provisioner (provisioner.name)}
-                    <PickerItem
-                      selected={isProvisionerMode && provisioner.name === provisionerName}
-                      onselect={() => selectProvisioner(provisioner.name)}
-                    >
-                      <span class="block truncate">
-                        {provisioner.description ?? provisioner.name}
-                      </span>
-                      <span class="text-muted-foreground block truncate text-[11px]">
-                        {provisioner.name}
-                      </span>
-                    </PickerItem>
-                  {/each}
-                {:else if provisionerLoadError !== null}
-                  <div class="flex items-center gap-1.5 px-2 py-1 text-[11px]">
-                    <span class="text-destructive truncate">{m.common_load_failed()}</span>
-                    <button
-                      type="button"
-                      class="text-muted-foreground hover:text-foreground underline"
-                      onclick={() => void loadProvisioners()}
-                    >
-                      {m.common_retry()}
-                    </button>
-                  </div>
-                {:else}
-                  <p class="text-muted-foreground px-2 py-1 text-[11px]">
-                    {m.new_session_provisioner_undefined()}
-                  </p>
-                  <p class="text-muted-foreground px-2 pb-1 text-[11px]">
-                    {m.new_session_provisioner_config_hint()}
-                  </p>
-                {/if}
-
-                {#if isProvisionerMode && selectedProvisioner !== null}
-                  <div class="mt-2 flex flex-col gap-2 border-t px-2 pt-2">
-                    <div class="flex flex-col gap-1">
-                      <span class="text-muted-foreground text-[11px]">
-                        {m.new_session_clone_branch()}
-                      </span>
-                      <Input
-                        bind:value={branch}
-                        placeholder={m.new_session_clone_branch_placeholder()}
-                        class="h-8 text-[13px]"
-                      />
-                    </div>
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-muted-foreground min-w-0 truncate text-[11px]">
-                        {selectedProvisioner.name}
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        class="h-7 shrink-0 px-2 text-[13px]"
-                        disabled={testBusy}
-                        title={m.new_session_provisioner_test_button_title()}
-                        onclick={() => void runProvisionerTest(provisionerName)}
-                      >
-                        {m.new_session_test()}
-                      </Button>
-                    </div>
-                  </div>
-                {/if}
-              </div>
             </div>
           </PickerPill>
 
@@ -1493,32 +1308,22 @@
           </div>
         </PickerPill>
 
-        {#if !isProvisionerMode}
-          {#if probeKey !== "" && (capabilitiesLoading || capabilitiesKey !== probeKey)}
-            <ModePicker modes={[]} loading class="shrink-0" onchange={() => {}} />
-          {:else if availableModes !== null && availableModes.length > 0}
-            <ModePicker
-              modes={availableModes}
-              value={sessionMode === "default" ? null : sessionMode}
-              allowDefault
-              class="shrink-0"
-              onchange={(modeId) => {
-                chosenMode = modeId ?? "default";
-                persistPrefs();
-              }}
-            />
-          {/if}
+        {#if probeKey !== "" && (capabilitiesLoading || capabilitiesKey !== probeKey)}
+          <ModePicker modes={[]} loading class="shrink-0" onchange={() => {}} />
+        {:else if availableModes !== null && availableModes.length > 0}
+          <ModePicker
+            modes={availableModes}
+            value={sessionMode === "default" ? null : sessionMode}
+            allowDefault
+            class="shrink-0"
+            onchange={(modeId) => {
+              chosenMode = modeId ?? "default";
+              persistPrefs();
+            }}
+          />
         {/if}
 
-        {#if isProvisionerMode}
-          <PickerPill
-            label={m.new_session_model()}
-            value={m.new_session_models_after_start()}
-            icon={modelIcon}
-            class="shrink-0"
-            disabled
-          />
-        {:else if probeKey !== "" && (capabilitiesLoading || capabilitiesKey !== probeKey)}
+        {#if probeKey !== "" && (capabilitiesLoading || capabilitiesKey !== probeKey)}
           <PickerPill
             label={m.new_session_model()}
             value={m.new_session_models_loading()}
@@ -1595,7 +1400,7 @@
           contentClass="w-[min(20rem,calc(100vw-2rem))]"
         >
           <div class="flex flex-col gap-2 p-2">
-            {#if !isProvisionerMode && nodeId !== ""}
+            {#if nodeId !== ""}
               <button
                 type="button"
                 class="hover:bg-accent flex items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[13px]"
@@ -1669,60 +1474,3 @@
   title={m.chat_attach_file()}
   onSelect={composer.addLocalFile}
 />
-
-<Dialog.Root bind:open={testDialogOpen}>
-  <Dialog.Content class="max-w-lg">
-    <Dialog.Header>
-      <Dialog.Title>{m.new_session_provisioner_test_title({ name: provisionerName })}</Dialog.Title>
-      <Dialog.Description>
-        {m.new_session_provisioner_test_description()}
-      </Dialog.Description>
-    </Dialog.Header>
-    <div class="flex flex-col gap-3 py-2 text-[13px]">
-      {#if testBusy}
-        <div class="text-muted-foreground flex flex-col items-center justify-center gap-2 py-8">
-          <LoaderCircleIcon class="text-primary size-6 animate-spin" />
-          <span>{m.new_session_provisioner_starting()}</span>
-        </div>
-      {:else if testResult}
-        <div class="flex items-center gap-2 font-medium">
-          {#if testResult.ok}
-            <CheckCircle2Icon class="text-ok size-5" />
-            <span class="text-ok">{m.new_session_test_success()}</span>
-            {#if testResult.node_id}
-              <span class="text-muted-foreground font-mono text-[11px]">({testResult.node_id})</span
-              >
-            {/if}
-          {:else}
-            <XCircleIcon class="text-destructive size-5" />
-            <span class="text-destructive">{m.new_session_test_failed()}</span>
-          {/if}
-        </div>
-
-        {#if testResult.error}
-          <div
-            class="bg-destructive/10 text-destructive border-destructive/20 rounded-md border p-2.5 font-mono text-[11px] whitespace-pre-wrap"
-          >
-            {testResult.error}
-          </div>
-        {/if}
-
-        {#if testResult.log_lines && testResult.log_lines.length > 0}
-          <div class="flex flex-col gap-1">
-            <span class="text-muted-foreground text-[11px]">{m.new_session_run_log()}</span>
-            <div
-              class="bg-muted text-foreground max-h-48 overflow-y-auto rounded-md p-2 font-mono text-[11px] leading-tight whitespace-pre-wrap"
-            >
-              {testResult.log_lines.join("\n")}
-            </div>
-          </div>
-        {/if}
-      {/if}
-    </div>
-    <Dialog.Footer>
-      <Button variant="outline" size="sm" onclick={() => (testDialogOpen = false)}
-        >{m.common_close()}</Button
-      >
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>

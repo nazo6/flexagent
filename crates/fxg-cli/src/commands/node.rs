@@ -86,7 +86,6 @@ impl NodeStartArgs {
             },
             log_format: self.log_format.clone(),
             kind: crate::logging::CommandLogKind::Node,
-            is_stdio: false,
         }
     }
 

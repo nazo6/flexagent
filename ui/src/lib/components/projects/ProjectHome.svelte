@@ -333,11 +333,6 @@
                       title={nodeState.statusText}
                     ></span>
                     <span class="truncate">{node.name}</span>
-                    {#if node.isEphemeral}
-                      <span class="text-muted-foreground text-[9px] uppercase"
-                        >{m.projects_badge_vm()}</span
-                      >
-                    {/if}
                     {#if !nodeState.isAvailable && node.lastSeenAt > 0}
                       <span class="text-muted-foreground text-[9px] tabular-nums">
                         {formatRelativeTimeCompact(node.lastSeenAt)}

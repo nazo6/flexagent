@@ -17,20 +17,16 @@
   - Web UI / PWA / REST / Client WS / Push はハブ (`:8080`) だけが提供する。
     ノードは待受としては loopback の制御 API
     (`/healthz` / `/readyz` / `/api/v1/control/*`) のみを持ち、製品 API を
-    持たない（詳細は [`docs/01-architecture-and-sync.md`](docs/01-architecture-and-sync.md) §1・§7）。
-  - Node ⇔ Hub 間通信は、常駐ノード (Outbound WS) も一時VMノード
-    (`fxg internal stdio` の JSON Lines) も同一の `NodeToHubMsg` /
+    持たない（詳細は [`docs/01-architecture-and-sync.md`](docs/01-architecture-and-sync.md) §1・§6）。
+  - Node ⇔ Hub 間通信は、常駐ノードの Outbound WS 上で同一の `NodeToHubMsg` /
     `HubToNodeMsg` を使用する。ノードはアウトバウンド接続しかしない。
-- **一時VM (`fxg internal stdio`) の出力分離**: 環境構築・プロビジョナー
-  ログはすべて `stderr` (`>&2`) に出力し、`stdout`
-  はプロトコル通信 (JSON Lines) 専用として保護する。
 - **CLI はライフサイクルとエージェント認証のみ**: CLI (`fxg`) は `up` / `hub` / `node` / `service` /
   `agents` / `logs` / `doctor` と隠し `internal` だけを提供する。ノード操作は制御 API
   (`node.addr`、既定 `127.0.0.1:7860`) の loopback HTTP を使い、Local IPC
   (Named Pipe / UDS) は持たない。セッション・Worktree の操作は
   ハブ Web UI で行う。
 - **Windows ファーストクラス対応**:
-  - PTY とプロビジョナーの子プロセスは **Windows Job Object (`win32job`)**
+  - PTY のプロセスツリーは **Windows Job Object (`win32job`)**
     にバインドし、親終了時にプロセスツリーごと確実に終了させる。ACP
     エージェントは `agent-client-protocol` が起動し、Unix はプロセスグループ、
     Windows は `CREATE_NO_WINDOW` で管理する。
@@ -40,7 +36,7 @@
 - **設定の所有権と秘密ストア**:
   - 実行時に変更する設定は所有者の DB にのみ保存する (`node_settings` /
     `agent_settings` / `custom_agents` / `project_path_links` は `node.db`、
-    `hub_settings` / `provisioners` は `hub.db`)。ノード ⇔ ハブ間で設定を
+    `hub_settings` は `hub.db`)。ノード ⇔ ハブ間で設定を
     同期・マージしない。
   - `node.toml` / `hub.toml` は待受アドレス・ログ・セキュリティ境界（ハブの
     `allowed_hosts` / `allowed_origins` 等）のみを扱う。
@@ -77,8 +73,7 @@
     用）、ローカル PATH 実行
   - `fxg-node`: ノード (ループバック HTTP 制御 API、Outbox 同期、Git
     Worktree 管理、ACP ネイティブ Fork/Resume)
-  - `fxg-hub`: ハブ (Axum Client REST/WS/PTY WS・静的UI配信・Node Hub・VAPID Web Push・Stdio
-    Provisioner・監査ログ)
+  - `fxg-hub`: ハブ (Axum Client REST/WS/PTY WS・静的UI配信・Node Hub・VAPID Web Push・監査ログ)
   - `fxg-cli`: `fxg` バイナリエントリポイント (`fxg hub web` で Web UI
     をブラウザで自動オープン)
 - **Frontend (`ui/`)**:
@@ -94,13 +89,12 @@
 
 - [`docs/README.md`](docs/README.md): コアコンセプト・クレート構成
 - [`docs/01-architecture-and-sync.md`](docs/01-architecture-and-sync.md):
-  通信トポロジー、Outbox同期、論理プロジェクト・Worktree解決、一時VM
-  (`fxg internal stdio`)、セキュリティ
+  通信トポロジー、Outbox同期、論理プロジェクト・Worktree解決、セキュリティ
 - [`docs/02-database-schema.md`](docs/02-database-schema.md): `hub.db` /
   `node.db` のスキーマ原則・投影・ロール差分（DDL の正は
   `crates/fxg-db/migrations/`）
 - [`docs/03-protocol-and-api.md`](docs/03-protocol-and-api.md): `fxg-protocol`
-  のプロトコル設計、WS/Stdio の意味、REST API の境界（型の正は
+  のプロトコル設計、WS の意味、REST API の境界（型の正は
   `crates/fxg-protocol/` と生成済み bindings）
 - [`docs/04-agent-drivers-and-windows.md`](docs/04-agent-drivers-and-windows.md):
   `AgentDriver`、ACP / 3層拡張モデル、ACP ネイティブ Fork/Resume、Windows

@@ -1,4 +1,4 @@
-//! Shared implementation of daemon operations (used by hub relay and stdio).
+//! Shared implementation of daemon operations (used by the hub relay).
 //!
 //! Session creation, project resolution, worktree management, PTY opening and
 //! audit logging are driven by hub commands and Node RPC, so the implementation

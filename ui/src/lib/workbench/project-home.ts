@@ -22,7 +22,6 @@ export interface ProjectHomeNode {
   name: string;
   online: boolean;
   lastSeenAt: number;
-  isEphemeral: boolean;
 }
 
 export interface ProjectHomeWorkspace {
@@ -98,14 +97,13 @@ function nodeFromSummary(node: NodeSummary): ProjectHomeNode {
     name: node.name,
     online: node.is_online,
     lastSeenAt: node.last_seen_at,
-    isEphemeral: node.is_ephemeral,
   };
 }
 
 function fallbackNode(nodeId: string, nodes: NodeSummary[]): ProjectHomeNode {
   const node = nodes.find((candidate) => candidate.node_id === nodeId);
   return node === undefined
-    ? { nodeId, name: nodeId, online: false, lastSeenAt: 0, isEphemeral: false }
+    ? { nodeId, name: nodeId, online: false, lastSeenAt: 0 }
     : nodeFromSummary(node);
 }
 

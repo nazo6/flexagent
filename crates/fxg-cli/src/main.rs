@@ -28,7 +28,7 @@ mod output;
 mod service;
 mod spawn;
 
-use commands::{BackupArgs, HubCommands, InternalCommands, NodeCommands, RestoreArgs};
+use commands::{BackupArgs, HubCommands, NodeCommands, RestoreArgs};
 use fxg_protocol::config::{HubConfig, LogConfig, NodeConfig};
 use fxg_protocol::paths::{Paths, Role};
 
@@ -72,7 +72,7 @@ enum Commands {
     Backup(BackupArgs),
     /// Restore a backup created by `fxg backup` (stop node and hub first)
     Restore(RestoreArgs),
-    /// Internal commands invoked by Git, provisioners, or system integrations
+    /// Internal commands for system integrations and development
     #[usage(hide)]
     Internal(commands::InternalArgs),
 }
@@ -112,10 +112,7 @@ async fn main() -> ExitCode {
             HubCommands::Start(start) => start.logging_options(),
             _ => cli_logging(),
         },
-        Commands::Internal(args) => match &args.command {
-            InternalCommands::Stdio(stdio) => stdio.logging_options(),
-            InternalCommands::Wipe(_) => cli_logging(),
-        },
+        Commands::Internal(_) => cli_logging(),
         _ => cli_logging(),
     };
     logging::init_logging(&logging_options, &log_config, &paths);
@@ -146,10 +143,6 @@ fn cli_no_color(command: &Commands) -> bool {
         },
         Commands::Hub(args) => match &args.command {
             HubCommands::Start(start) => start.logging_options().no_color,
-            _ => false,
-        },
-        Commands::Internal(args) => match &args.command {
-            InternalCommands::Stdio(stdio) => stdio.logging_options().no_color,
             _ => false,
         },
         Commands::Up(up) => up.no_color(),

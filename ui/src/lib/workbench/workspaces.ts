@@ -403,7 +403,6 @@ export interface ProjectMachineGroup {
   nodeId: string;
   name: string;
   online: boolean;
-  isEphemeral: boolean;
   lastSeenAt: number;
   workspaces: ProjectWorkspaceRow[];
 }
@@ -472,7 +471,6 @@ export function buildProjectWorkspaceTree(
         nodeId: row.nodeId,
         name: node?.name ?? row.nodeId,
         online: node?.is_online ?? false,
-        isEphemeral: node?.is_ephemeral ?? false,
         lastSeenAt: node?.last_seen_at ?? 0,
         workspaces: [],
       };

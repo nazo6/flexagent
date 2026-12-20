@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT s.agent_id, s.agent_session_id AS \"agent_session_id!\",\n               s.session_id AS \"session_id!: SessionId\", s.title,\n               s.status AS \"status: SessionStatus\", s.updated_at\n          FROM sessions s\n          LEFT JOIN session_organization o ON o.session_id = s.session_id\n         WHERE s.deleted_at IS NULL\n           AND s.hub_deleted_at IS NULL\n           AND o.archived_at IS NULL\n           AND s.agent_session_id IS NOT NULL\n        ",
+  "query": "\n        SELECT s.agent_id, s.agent_session_id AS \"agent_session_id!\",\n               s.session_id AS \"session_id!: SessionId\", s.title,\n               s.status AS \"status: SessionStatus\", s.updated_at\n          FROM sessions s\n          LEFT JOIN session_organization o ON o.session_id = s.session_id\n         WHERE s.deleted_at IS NULL\n           AND o.archived_at IS NULL\n           AND s.agent_session_id IS NOT NULL\n        ",
   "describe": {
     "columns": [
       {
@@ -82,5 +82,5 @@
       false
     ]
   },
-  "hash": "fc71112cf8908747071a03c4156bceb2ca5534dff3edba053e859d5573795585"
+  "hash": "a774c5df10a1c8d4527164c51d9e4173f5142122505f1a7879d875e717c9ec46"
 }

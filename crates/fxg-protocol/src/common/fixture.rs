@@ -8,7 +8,7 @@ use crate::settings::ProjectIdentity;
 use crate::{NodeId, ProjectId, SessionId};
 
 use super::acp::PermissionPolicy;
-use super::project::{NodeLifecycleStatus, NodeSummary, ProjectSummary};
+use super::project::{NodeSummary, ProjectSummary};
 use super::session::{ForkScope, SessionStatus, SessionSummary};
 
 impl SessionSummary {
@@ -69,9 +69,6 @@ impl NodeSummary {
             os: "linux".to_owned(),
             arch: "x86_64".to_owned(),
             version: "0.0.0-test".to_owned(),
-            is_ephemeral: false,
-            provisioner: None,
-            lifecycle_status: NodeLifecycleStatus::Ready,
             is_online: true,
             last_seen_at: 0,
             installed_agents: Vec::new(),

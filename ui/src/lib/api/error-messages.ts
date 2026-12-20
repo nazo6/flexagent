@@ -75,8 +75,6 @@ export function errorCodeMessage(
       return m.error_sync_backlog();
     case "DB_CORRUPT":
       return m.error_db_corrupt();
-    case "PROVISIONER_FAILED":
-      return m.error_provisioner_failed();
     case "VERSION_MISMATCH":
       return m.error_version_mismatch();
     case "TIMEOUT":

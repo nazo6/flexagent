@@ -88,9 +88,6 @@
         <dt class="text-muted-foreground">{m.session_details_node()}</dt>
         <dd class="flex min-w-0 flex-wrap items-center gap-1.5">
           <NodeStatusBadge {node} showNodeName />
-          {#if node?.is_ephemeral}
-            <Badge variant="secondary">{m.session_details_ephemeral()}</Badge>
-          {/if}
         </dd>
 
         <dt class="text-muted-foreground">{m.session_details_working_dir()}</dt>

@@ -37,11 +37,6 @@ Protocol）対応コーディングエージェントを「好きな場所から
      暗号論的トークン認証、Host/Originヘッダ検証（DNS
      Rebinding/CSWSH対策）、リモートPTY制御、および緊急キルスイッチ（Panic
      Button）を標準装備します。
-7. **ネットワーク非依存の一時VM・サンドボックスノード (`fxg internal stdio`)**:
-   - 自前サーバー上の権限分離環境（Docker / Rootless Podman / Incus VM）や
-     **Google Colab Pro (`google-colab-cli`)**
-     などをオンデマンドにスポーンし、**標準入出力パイプ (`stdin/stdout`)
-     上のJSON通信**で直結します。特定VPN（Tailscale等）へのロックインやポート開放を一切不要とし、環境セットアップはDockerfileやVM環境側で事前に用意することで高速・安全な完全ステートレス運用を実現します。
 
 ---
 
@@ -57,9 +52,9 @@ Protocol）対応コーディングエージェントを「好きな場所から
 
 | ドキュメント                                                             | 内容                                                                                                                   |
 | :----------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
-| **[01-architecture-and-sync.md](./01-architecture-and-sync.md)**         | 全体トポロジー、ローカルファースト同期、一時VMノード (`fxg internal stdio`)、論理プロジェクト解決、セキュリティ        |
+| **[01-architecture-and-sync.md](./01-architecture-and-sync.md)**         | 全体トポロジー、ローカルファースト同期、論理プロジェクト解決、セキュリティ                                             |
 | **[02-database-schema.md](./02-database-schema.md)**                     | `node.db` / `hub.db` のスキーマ原則・ロール差分・イベント投影・FTS5検索（DDL の正は `crates/fxg-db/migrations/`）      |
-| **[03-protocol-and-api.md](./03-protocol-and-api.md)**                   | プロトコルの境界・不変条件、Node⇔Hub間通信 (WS & Stdio)、Client API（型の正は `crates/fxg-protocol/`）                 |
+| **[03-protocol-and-api.md](./03-protocol-and-api.md)**                   | プロトコルの境界・不変条件、Node⇔Hub間通信 (WS)、Client API（型の正は `crates/fxg-protocol/`）                         |
 | **[04-agent-drivers-and-windows.md](./04-agent-drivers-and-windows.md)** | `AgentDriver` トレイト、エージェント実装の3層モデル、ACP Registry・PATH探索、ACPネイティブFork/Resume、Windows固有実装 |
 | **[05-cli-and-config.md](./05-cli-and-config.md)**                       | `fxg` CLI の設計原則（コマンドの正は `fxg --help`）、設定所有権、ディレクトリ構成、`node.toml` / `hub.toml`            |
 | **[06-type-safety.md](./06-type-safety.md)**                             | 型安全性ガイド (`open_string_enum!` / `RawJson` / 文字列判定の禁止 / `check:rust`)                                     |
@@ -79,13 +74,13 @@ flexagent/
 ├── compose.yaml                # ハブ (`hub`) / ノード (`node`) の compose 定義
 ├── docs/                       # 設計・実装ドキュメント
 ├── crates/
-│   ├── fxg-protocol/           # 共通型定義・ACP正規化イベント・WS/Stdioメッセージ (specta対応)
+│   ├── fxg-protocol/           # 共通型定義・ACP正規化イベント・WSメッセージ (specta対応)
 │   ├── fxg-db/                 # SQLiteスキーマ管理・クエリレイヤー (hub.db / node.db 共用・分離)
 │   ├── fxg-pty/                # ConPTY/Unix PTY・Windows Job Object・プロセスツリー管理・PTY 中継チャネル型
 │   ├── fxg-runtime/            # 共通ランタイム基盤 (listen addr 解決・Host/Origin 検証・認証トークン・カウンタ・ログ解決・shutdown)
 │   ├── fxg-agent/              # ACP Driver（extension 込） / ACP Registry / OpenCodeNativeDriver・AgentCatalog・ローカル PATH コマンド解決
 │   ├── fxg-node/               # ノード実装 (loopback 制御 API・Outbox同期・Project解決)
-│   ├── fxg-hub/                # ハブ実装 (Axum Client REST/WS/PTY WS/Push・静的UI配信・ノード管理・イベント集約・プロビジョナー)
+│   ├── fxg-hub/                # ハブ実装 (Axum Client REST/WS/PTY WS/Push・静的UI配信・ノード管理・イベント集約)
 │   ├── fxg-ui-assets/          # `ui/build` を rust-embed でバイナリに同梱
 │   └── fxg-cli/                # `fxg` バイナリエントリポイント (CLI / node / hub サブコマンド・`fxg hub web` でUI表示)
 └── ui/                         # 共通フロントエンド (SvelteKit / Svelte 5 SPA + TypeScript + Tailwind v4 + shadcn-svelte)

@@ -22,9 +22,6 @@ function sampleNode(): NodeSummary {
     os: "linux",
     arch: "x86_64",
     version: "0.0.0",
-    is_ephemeral: false,
-    provisioner: null,
-    lifecycle_status: "ready",
     is_online: true,
     last_seen_at: 0,
     installed_agents: ["agent-1"],
@@ -95,7 +92,6 @@ beforeEach(() => {
   sync.nodes = [sampleNode()];
   sync.projects = [sampleProject()];
   sync.sessions = [];
-  sync.connection.client.provisioners = async () => [];
   sync.connection.client.nodeAgents = async () => [sampleAgent()];
   sync.connection.client.probeAgent = async () =>
     ({ available_modes: [], config_options: [] }) as AgentCapabilitiesPreview;

@@ -110,7 +110,7 @@ pub struct RawJson(pub serde_json::Value);
 | DB TEXT → Rust                  | `fxg-protocol` の `sqlx` feature | row struct のフィールドを直接 enum にする。閉じた enum の未知値は decode エラー |
 | JSON → Rust                     | `serde`                          | `Unknown` を持つ open enum。同期 payload に `deny_unknown_fields` を付けない    |
 | DB TEXT → Rust                  | `fxg-db` の row 変換             | `FromStr` / `TryFrom` を境界で1回だけ呼ぶ                                       |
-| HTTP / WS / stdio → Rust        | 各ハンドラ                       | parse 後は型だけを渡す。文字列 `op` 判定をしない                                |
+| HTTP / WS → Rust                | 各ハンドラ                       | parse 後は型だけを渡す。文字列 `op` 判定をしない                                |
 | Rust → TypeScript               | `specta` + `mise run types`      | 生成物を直接編集しない。UI は生成型を import する                               |
 | エンティティ ID → newtype       | `fxg-protocol/src/ids.rs`        | protocol の公開 DTO とクレート間 API のみ型化。内部は `&str` + `as_str()`       |
 

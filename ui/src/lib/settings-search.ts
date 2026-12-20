@@ -47,8 +47,6 @@ export function settingsTabLabel(tab: SettingsTabId): string {
       return m.settings_tab_pairing();
     case "tokens":
       return m.settings_tab_tokens();
-    case "provisioners":
-      return m.settings_tab_provisioners();
     case "agents":
       return m.settings_tab_agents();
     case "audit":
@@ -187,12 +185,6 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntryDef[] = [
     tab: "tokens",
     label: m.settings_tab_tokens,
     keywords: "token issue revoke node pairing",
-  },
-  {
-    scope: "hub",
-    tab: "provisioners",
-    label: m.settings_tab_provisioners,
-    keywords: "provisioner docker incus colab vm sandbox ephemeral",
   },
   {
     scope: "node",

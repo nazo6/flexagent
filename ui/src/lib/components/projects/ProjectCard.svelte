@@ -249,10 +249,6 @@
               title={availability.statusText}
             ></span>
             <span class="text-[11px] font-semibold">{group.name}</span>
-            {#if group.isEphemeral}
-              <span class="text-muted-foreground text-[9px] uppercase">{m.projects_badge_vm()}</span
-              >
-            {/if}
             <span class="text-muted-foreground text-[10px] tabular-nums">
               {m.projects_workspaces_count({ count: group.workspaces.length })}
             </span>

@@ -1,11 +1,7 @@
 //! Regression tests for pre-dogfooding lifecycle and persistence fixes.
 
-use fxg_db::registration::ProvisionalSessionRecord;
 use fxg_db::{Db, NodeRecord, ProjectBindingRecord, ProjectRecord, Role, SessionFilter};
-use fxg_protocol::common::{
-    ArchiveState, ClientSource, NodeLifecycleStatus, PermissionOption, PermissionOptionKind,
-    SessionStatus,
-};
+use fxg_protocol::common::{ArchiveState, ClientSource};
 use fxg_protocol::events::{SessionEventEnvelope, UnifiedEventPayload};
 use fxg_protocol::settings::ProjectIdentity;
 use fxg_protocol::util::{now_ms, uuid_v7};
@@ -49,7 +45,7 @@ async fn register_project(db: &Db, node_id: &str) {
 }
 
 #[tokio::test]
-async fn hub_delete_session_hides_and_survives_projection_rebuild() {
+async fn session_deleted_tombstone_survives_projection_rebuild() {
     let db = Db::open_in_memory(Role::Hub).await.expect("db");
     let node_id = "node-1";
     db.upsert_node(&NodeRecord::new(
@@ -79,11 +75,15 @@ async fn hub_delete_session_hides_and_survives_projection_rebuild() {
                 agent_message_id: None,
             },
         },
+        SessionEventEnvelope {
+            event_id: EventId::from(uuid_v7()),
+            session_id: SessionId::from(session_id.as_str()),
+            node_seq: 3,
+            created_at: now_ms() + 2,
+            payload: UnifiedEventPayload::SessionDeleted {},
+        },
     ];
     db.append_events(&events).await.expect("append");
-    assert!(db.get_session(&session_id).await.expect("get").is_some());
-
-    assert!(db.hub_delete_session(&session_id).await.expect("delete"));
     assert!(db.get_session(&session_id).await.expect("get").is_none());
     let listed = db
         .list_sessions(&SessionFilter {
@@ -97,25 +97,24 @@ async fn hub_delete_session_hides_and_survives_projection_rebuild() {
         .session_events_after(&session_id, 0, 100)
         .await
         .expect("events");
-    assert!(remaining.events.is_empty());
-    assert!(
-        !db.hub_delete_session(&session_id)
-            .await
-            .expect("idempotent")
-    );
+    assert_eq!(remaining.events.len(), 1);
+    assert!(matches!(
+        remaining.events[0].payload,
+        UnifiedEventPayload::SessionDeleted {}
+    ));
 
     db.rebuild_projections().await.expect("rebuild");
     assert!(
         db.get_session(&session_id).await.expect("get").is_none(),
-        "hub-owned deletion must survive projection rebuild"
+        "deletion must survive projection rebuild"
     );
 
     // A stale event replayed after deletion must not resurrect the session.
     let stale = SessionEventEnvelope {
         event_id: EventId::from(uuid_v7()),
         session_id: SessionId::from(session_id.as_str()),
-        node_seq: 3,
-        created_at: now_ms() + 2,
+        node_seq: 4,
+        created_at: now_ms() + 3,
         payload: UnifiedEventPayload::UserMessage {
             text: "stale".to_owned(),
             attachments: Vec::new(),
@@ -129,120 +128,17 @@ async fn hub_delete_session_hides_and_survives_projection_rebuild() {
 }
 
 #[tokio::test]
-async fn reconcile_hub_startup_clears_stale_nodes_and_ephemeral_sessions() {
+async fn reconcile_hub_startup_marks_nodes_offline() {
     let db = Db::open_in_memory(Role::Hub).await.expect("db");
     let regular = "node-regular";
-    let ephemeral = "eph-1";
-    let mut regular_record = NodeRecord::new(regular, "Regular", "linux", "x86_64", "0.1.0");
-    regular_record.is_online = true;
-    db.upsert_node(&regular_record).await.expect("regular node");
-    let mut ephemeral_record = NodeRecord::new(ephemeral, "VM", "linux", "x86_64", "0.1.0");
-    ephemeral_record.is_online = true;
-    ephemeral_record.is_ephemeral = true;
-    ephemeral_record.lifecycle_status = NodeLifecycleStatus::Ready;
-    db.upsert_node(&ephemeral_record)
-        .await
-        .expect("ephemeral node");
-    register_project(&db, ephemeral).await;
-
-    let session_id = uuid_v7();
-    db.upsert_provisional_session(&ProvisionalSessionRecord {
-        session_id: session_id.clone(),
-        project_id: PROJECT_ID.into(),
-        project_name: "flexagent".to_owned(),
-        node_id: ephemeral.to_owned(),
-        local_path: "/repo".to_owned(),
-        git_branch: Some("main".to_owned()),
-        agent_id: "opencode".to_owned(),
-        title: "Test".to_owned(),
-    })
-    .await
-    .expect("provisional");
-    let request = SessionEventEnvelope {
-        event_id: EventId::from(uuid_v7()),
-        session_id: SessionId::from(session_id.as_str()),
-        node_seq: 1,
-        created_at: now_ms(),
-        payload: UnifiedEventPayload::PermissionRequest {
-            request_id: "req-1".to_owned(),
-            tool_name: "bash".to_owned(),
-            summary: "run".to_owned(),
-            options: vec![PermissionOption {
-                option_id: "allow".to_owned(),
-                name: "Allow".to_owned(),
-                kind: PermissionOptionKind::AllowOnce,
-            }],
-            details: serde_json::json!({}).into(),
-            subagent_id: None,
-        },
-    };
-    db.append_events(&[request]).await.expect("request");
+    let mut record = NodeRecord::new(regular, "Regular", "linux", "x86_64", "0.1.0");
+    record.is_online = true;
+    db.upsert_node(&record).await.expect("regular node");
 
     let result = db.reconcile_hub_startup().await.expect("reconcile");
-    assert_eq!(result.offline_nodes, 2);
-    assert_eq!(result.terminated_ephemeral_nodes, 1);
-    assert_eq!(result.pruned_bindings, 1);
-    assert_eq!(result.stopped_sessions, 1);
-
-    let regular_row = db.get_node(regular).await.expect("get").expect("node");
-    assert!(!regular_row.is_online);
-    let ephemeral_row = db.get_node(ephemeral).await.expect("get").expect("node");
-    assert!(!ephemeral_row.is_online);
-    assert_eq!(
-        ephemeral_row.lifecycle_status,
-        NodeLifecycleStatus::Terminated
-    );
-    let session = db
-        .get_session(&session_id)
-        .await
-        .expect("get")
-        .expect("session");
-    assert_eq!(session.status, SessionStatus::Stopped);
-    assert!(db.pending_permissions().await.expect("pending").is_empty());
-    let projects = db.list_projects().await.expect("projects");
-    let project = projects
-        .iter()
-        .find(|project| project.project_id.as_str() == PROJECT_ID)
-        .expect("project");
-    assert!(project.bindings.is_empty());
-}
-
-#[tokio::test]
-async fn discard_provisional_session_removes_node_and_orphan_project() {
-    let db = Db::open_in_memory(Role::Hub).await.expect("db");
-    let ephemeral = "eph-failed";
-    let mut record = NodeRecord::new(ephemeral, "VM", "linux", "x86_64", "0.1.0");
-    record.is_ephemeral = true;
-    record.lifecycle_status = NodeLifecycleStatus::Provisioning;
-    db.upsert_node(&record).await.expect("node");
-    let session_id = uuid_v7();
-    db.upsert_provisional_session(&ProvisionalSessionRecord {
-        session_id: session_id.clone(),
-        project_id: "local:new".into(),
-        project_name: "new".to_owned(),
-        node_id: ephemeral.to_owned(),
-        local_path: String::new(),
-        git_branch: None,
-        agent_id: "opencode".to_owned(),
-        title: "Test".to_owned(),
-    })
-    .await
-    .expect("provisional");
-
-    assert!(
-        db.discard_provisional_session(&session_id, ephemeral)
-            .await
-            .expect("discard")
-    );
-    assert!(db.get_session(&session_id).await.expect("get").is_none());
-    assert!(db.get_node(ephemeral).await.expect("get").is_none());
-    assert!(
-        !db.list_projects()
-            .await
-            .expect("projects")
-            .iter()
-            .any(|project| project.project_id.as_str() == "local:new")
-    );
+    assert_eq!(result.offline_nodes, 1);
+    let row = db.get_node(regular).await.expect("get").expect("node");
+    assert!(!row.is_online);
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT session_id AS \"session_id!: SessionId\",\n               project_id AS \"project_id!: ProjectId\",\n               last_node_seq\n          FROM sessions\n         WHERE deleted_at IS NULL\n           AND hub_deleted_at IS NULL\n           AND session_id > ?\n         ORDER BY session_id ASC\n         LIMIT ?\n        ",
+  "query": "\n        SELECT session_id AS \"session_id!: SessionId\",\n               project_id AS \"project_id!: ProjectId\",\n               last_node_seq\n          FROM sessions\n         WHERE deleted_at IS NULL\n           AND session_id > ?\n         ORDER BY session_id ASC\n         LIMIT ?\n        ",
   "describe": {
     "columns": [
       {
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "f7b0dfe57e3cae836e022a3fd6b6736522985afe5bb4dfbbb28d17f77260332f"
+  "hash": "bcc7599ce5ea2d2b1beffefc1c2f84c74363d37be1dc76c2cf54e2d6eb0e268e"
 }

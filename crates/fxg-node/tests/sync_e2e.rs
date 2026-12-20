@@ -2069,7 +2069,6 @@ async fn node_hello_protocol_mismatch_receives_hello_rejected() {
         arch: "x86_64".to_owned(),
         version: "0.1.0".to_owned(),
         protocol_version: PROTOCOL_VERSION + 1,
-        is_ephemeral: false,
         installed_agents: Vec::new(),
         projects: Vec::new(),
         projects_complete: true,

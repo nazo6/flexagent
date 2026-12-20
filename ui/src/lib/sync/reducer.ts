@@ -1073,7 +1073,7 @@ export function buildTimelineItems(sources: TimelineSources): TimelineItem[] {
 }
 
 // ----------------------------------------------------------------------
-// Metadata extraction helpers (session header, control bar, provisioning log)
+// Metadata extraction helpers (session header, control bar)
 // ----------------------------------------------------------------------
 
 /** Session capabilities (the latest applied `CapabilitiesUpdated`). */
@@ -1206,16 +1206,4 @@ function compactionStatusLabel(status: CompactionStatus, detail: string | null):
     case "failed":
       return detail ?? m.timeline_compaction_failed();
   }
-}
-
-/**
- * Extract provisioning log lines from the event list (`stderr` output when starting
- * a temporary VM).
- */
-export function provisioningLogLines(events: SessionEventEnvelope[], maxLines = 500): string[] {
-  const lines: string[] = [];
-  for (const event of events) {
-    if (event.payload.type === "provisioning_log") lines.push(event.payload.data.line);
-  }
-  return lines.length > maxLines ? lines.slice(lines.length - maxLines) : lines;
 }

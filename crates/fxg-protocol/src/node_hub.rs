@@ -1,8 +1,8 @@
-//! Node <-> Hub protocol (shared by WebSocket and stdio pipe).
+//! Node <-> Hub protocol (outbound WebSocket from resident nodes).
 //!
-//! A resident node (outbound WebSocket) and an ephemeral VM node (JSON Lines of
-//! `fxg internal stdio`) differ only in the transport layer and share **exactly the
-//! same message types** (design: `docs/03-protocol-and-api.md` §2).
+//! Resident nodes share these message types with the hub, and — not shown here —
+//! the protocol is what both sides serialize on the wire (design:
+//! `docs/03-protocol-and-api.md` §2).
 //!
 //! This is the internal protocol of the hub implementation and is not exposed
 //! to the UI, so it is excluded from `specta` export.
@@ -617,8 +617,6 @@ pub enum NodeToHubMsg {
         version: String,
         /// Protocol version of the message set
         protocol_version: u32,
-        /// Whether this is an ephemeral VM / container node
-        is_ephemeral: bool,
         /// Agent IDs available on this node
         installed_agents: Vec<String>,
         /// Project binding report
@@ -739,12 +737,6 @@ pub enum NodeToHubMsg {
         code: String,
         /// Human-readable message
         message: String,
-    },
-    /// Notification that a graceful drain completed (after receiving it the central
-    /// server discards the child process / VM).
-    DrainComplete {
-        /// Node ID
-        node_id: NodeId,
     },
     /// Response to [`HubToNodeMsg::NodeRpc`].
     NodeRpcResult {
@@ -916,11 +908,6 @@ pub enum HubToNodeMsg {
         /// PTY ID
         pty_id: String,
     },
-    /// Request to flush the ephemeral VM before shutdown.
-    DrainAndShutdown {
-        /// Reason for shutting down (for logs)
-        reason: String,
-    },
     /// Emergency kill switch: immediately and forcibly stop every session, process
     /// tree and PTY running on the node.
     KillAllSessions {
@@ -965,7 +952,6 @@ mod tests {
                     arch: "x86_64".into(),
                     version: "0.1.0".into(),
                     protocol_version: PROTOCOL_VERSION,
-                    is_ephemeral: false,
                     installed_agents: vec!["opencode2".into()],
                     projects: vec![],
                     projects_complete: true,
@@ -1221,7 +1207,6 @@ mod tests {
             arch: "x86_64".into(),
             version: "0.1.0".into(),
             protocol_version: PROTOCOL_VERSION,
-            is_ephemeral: false,
             installed_agents: vec![],
             projects: vec![],
             projects_complete: true,

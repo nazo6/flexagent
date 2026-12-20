@@ -47,8 +47,6 @@ pub struct LoggingOptions {
     pub log_format: Option<String>,
     /// Command kind
     pub kind: CommandLogKind,
-    /// Whether stdio mode is active (ephemeral VM)
-    pub is_stdio: bool,
 }
 
 /// Decide whether ANSI color should be emitted.
@@ -136,11 +134,7 @@ pub fn resolve_log_file_path(
         return Some(resolve_relative_path(path_str, &paths.log_dir()));
     }
 
-    // 3. Default behavior:
-    //    For a resident Node / Hub process outside stdio mode, use the role's log file.
-    if opts.is_stdio {
-        return None;
-    }
+    // 3. Default behavior: a resident Node / Hub process uses the role's log file.
     match opts.kind {
         CommandLogKind::Node | CommandLogKind::Hub => Some(paths.log_path()),
         CommandLogKind::Cli => None,
@@ -249,8 +243,6 @@ pub fn init_logging(opts: &LoggingOptions, config: &LogConfig, paths: &Paths) ->
 }
 
 /// Print the daemon startup banner to stderr.
-///
-/// Do not call this in `fxg internal stdio` mode, where it would corrupt the protocol.
 pub fn print_node_banner(
     node_id: &str,
     http_addr: &str,

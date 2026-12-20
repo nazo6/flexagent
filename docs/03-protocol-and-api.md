@@ -1,6 +1,6 @@
 # 03. プロトコル・API仕様 (`fxg-protocol`)
 
-`crates/fxg-protocol` は、Node ⇔ Hub（WebSocket / Stdio）と
+`crates/fxg-protocol` は、Node ⇔ Hub（WebSocket）と
 Client ⇔ Hub（HTTP / WebSocket）、およびノードの制御 API で共有する型を定義します。
 型・enum・フィールドの正はソースと生成済み bindings です。
 
@@ -69,7 +69,6 @@ Client ⇔ Hub（HTTP / WebSocket）、およびノードの制御 API で共有
 | `ElicitationRequest` / `ElicitationResolved` | 構造化入力と解決。`elicitation_requests` の投影。                                                                                                    |
 | `TerminalOutput`                             | ターミナル出力。FTS の `searchable_text` からは除外。                                                                                                |
 | `CapabilitiesUpdated`                        | モード・コマンド・設定。`sessions.current_mode` などの投影。                                                                                         |
-| `ProvisioningLog`                            | 一時VMのプロビジョニングログ。                                                                                                                       |
 | `UsageUpdated`                               | コンテキスト使用量・コスト。`sessions.usage_json`（最新値）。                                                                                        |
 | `SubagentUpdated`                            | 子セッションの作成・状態更新。`sessions` 行は作らない。                                                                                              |
 | `SubagentMessage`                            | 親子間メッセージ。送信元 / 宛先で方向を保持する。                                                                                                    |
@@ -158,9 +157,8 @@ ACP は `crates/fxg-agent/src/acp/mapping/`、OpenCode native は
 
 ## 2. Node ⇔ Hub 間プロトコル
 
-常駐ノード（Outbound WebSocket）と一時VMノード（`fxg internal stdio` の
-JSON Lines）は、トランスポートだけが異なり、同じ `NodeToHubMsg` /
-`HubToNodeMsg` を使います。メッセージ型の正は
+常駐ノードはハブへ Outbound WebSocket で接続し、`NodeToHubMsg` /
+`HubToNodeMsg` をやり取りします。メッセージ型の正は
 `crates/fxg-protocol/src/node_hub.rs` です。
 
 ### 2.1 トランスポートとバージョン
@@ -168,8 +166,6 @@ JSON Lines）は、トランスポートだけが異なり、同じ `NodeToHubMs
 - **WebSocket**: `wss://<hub-host>/api/v1/node/ws`。
   `Authorization: Bearer <NODE_TOKEN>` で認証し、`NodeHello.node_id` が
   トークン発行対象と一致することを検証する。
-- **Stdio**: ハブが子プロセスとして起動したプロビジョナーの `stdin` / `stdout`
-  で JSON Lines をやり取りする。初期化ログは `stderr` に出す。
 - `NodeHello.protocol_version` は `PROTOCOL_VERSION`。ハブはバージョンが一致しない
   ノードに対して `HelloRejected` を返して接続を拒否する。ノードとハブは同一 `fxg` リリースで同時に更新する。
 
@@ -188,7 +184,7 @@ JSON Lines）は、トランスポートだけが異なり、同じ `NodeToHubMs
   `RespondElicitation`、`ControlSession`。結果は `CommandResult`。
 - **汎用 Node RPC**: `NodeRpc` / `NodeRpcResult`。Git、Worktree、プロジェクト、
   エージェント、設定、秘密、セッションのライフサイクルを扱う。
-- **ライフサイクル**: `DrainAndShutdown`、`DrainComplete`、`KillAllSessions`。
+- **ライフサイクル**: `KillAllSessions`。
 
 `NodeHello` は `state_revision` と `projects_complete` を含む全量スナップショットです。
 `projects_complete = true` のときだけ、今回のレポートに含まれないバインディングを
@@ -243,7 +239,7 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
   （CSWSH 対策）。
 - 監査ログは、セッション起動、承認 / 質問の解決、kill switch、ノード停止、
   Worktree 操作、プロジェクト紐付け、エージェント管理、ノードトークン、
-  認証トークン再生成、設定更新、ペアリング、秘密管理、一時VMプロビジョニングを
+  認証トークン再生成、設定更新、ペアリング、秘密管理を
   記録する。プロンプト送信は `UserMessage` イベントとして `session_events` に残す。
 
 ### 3.1 REST API
@@ -277,7 +273,7 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 | `POST /api/v1/nodes/:node_id/projects/scan`                        | ディレクトリ配下を一括スキャン。                                                                                                                       |
 | `POST /api/v1/nodes/:node_id/projects/link`                        | 任意ディレクトリを論理プロジェクトへ手動紐付け。                                                                                                       |
 | `POST /api/v1/nodes/:node_id/projects/unlink`                      | バインディングを削除。                                                                                                                                 |
-| `GET /api/v1/nodes`                                                | ノード一覧、オンライン状態、一時ノード属性、利用可能エージェント。                                                                                     |
+| `GET /api/v1/nodes`                                                | ノード一覧、オンライン状態、利用可能エージェント。                                                                                                     |
 | `GET /api/v1/nodes/:node_id/fs/browse`                             | ノードのファイルシステム閲覧（フォルダピッカー用）。                                                                                                   |
 | `GET /api/v1/nodes/:node_id/workspace/fs/list`                     | 登録済み workspace 内のディレクトリ一覧。                                                                                                              |
 | `GET /api/v1/nodes/:node_id/workspace/fs/file`                     | workspace 内のファイル内容（テキスト / 画像 / バイナリ / 大きすぎる）。                                                                                |
@@ -372,21 +368,12 @@ driver 側のキャッシュを無視する（UI の明示的な Refresh 用）�
 ハブ経由の場合は `NodeRpcRequest::AgentUsage` でノードに中継する。ローカル
 ノードの API は同じ経路を in-process で実行する。
 
-#### プロビジョナー
-
-| Method / Path                          | 内容                                      |
-| :------------------------------------- | :---------------------------------------- |
-| `GET /api/v1/provisioners`             | ハブのプロビジョナー一覧。                |
-| `PUT /api/v1/provisioners/:name`       | 定義の作成・更新（ハブのみ）。            |
-| `DELETE /api/v1/provisioners/:name`    | 定義の削除（ハブのみ）。                  |
-| `POST /api/v1/provisioners/:name/test` | 起動と `NodeHello` ハンドシェイクを検証。 |
-
 #### セッション
 
 | Method / Path                                                    | 内容                                                                                                                                                                                                                                                                                                                                                                                             |
 | :--------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v1/sessions`                                           | 一覧。`project_id` / `node_id` / `agent_id` / `status`（カンマ区切り可）/ `archive_state`（`active` / `archived` / `all`、既定 `active`）/ `q`（メタデータ検索）/ `per_project_limit` / `limit`（既定 100）/ `cursor`。応答の `next_cursor` を次の `cursor` に渡してページングする。`project_cursors` はページに含まれるプロジェクトごとの続きカーソルで、プロジェクト単位の追加読み込みに使う。 |
-| `POST /api/v1/sessions`                                          | 新規セッション（常駐ノード / プロビジョナー / Worktree / Fork）。                                                                                                                                                                                                                                                                                                                                |
+| `POST /api/v1/sessions`                                          | 新規セッション（常駐ノード / Worktree / Fork）。                                                                                                                                                                                                                                                                                                                                                 |
 | `GET /api/v1/sessions/:id`                                       | 詳細。`recent_events`（既定 20、最大 500）。                                                                                                                                                                                                                                                                                                                                                     |
 | `GET /api/v1/sessions/:id/events`                                | 履歴。`after_cursor` / `before_cursor` / `tail`（最新ページ）/ `limit`。                                                                                                                                                                                                                                                                                                                         |
 | `POST /api/v1/sessions/:id/prompt`                               | `{ command_id, input, client_source }`。`CommandResult`。                                                                                                                                                                                                                                                                                                                                        |
@@ -399,7 +386,7 @@ driver 側のキャッシュを無視する（UI の明示的な Refresh 用）�
 | `POST /api/v1/sessions/:id/resume`                               | 停止セッションの再開。                                                                                                                                                                                                                                                                                                                                                                           |
 | `POST /api/v1/sessions/:id/title`                                | タイトル変更。                                                                                                                                                                                                                                                                                                                                                                                   |
 | `PATCH /api/v1/sessions/:id/organization`                        | アーカイブ / Pin。`{ archived?, pinned? }`（省略したフィールドは変更しない）。Archive 時に自動 Unpin、Archive 済みへの Pin は `INVALID_STATE`。ハブのみが実装する（ノードは持たない）。                                                                                                                                                                                                          |
-| `DELETE /api/v1/sessions/:id`                                    | 削除（tombstone）。終了済み一時VMのセッションはオフラインでもハブ所有の削除 tombstone で削除できる。                                                                                                                                                                                                                                                                                             |
+| `DELETE /api/v1/sessions/:id`                                    | 削除（tombstone）。                                                                                                                                                                                                                                                                                                                                                                              |
 
 セッション一覧の並びは `archive_state` で変わる。`active` / `all` は
 Pin 済み (`pinned_at IS NOT NULL`) を先頭に、`updated_at` 降順 → `session_id`
@@ -446,7 +433,7 @@ tombstone はハブの定期メンテナンス（6 時間間隔）が回収す�
 `since_cursor` は接続先ストアの `session_events.cursor` です。
 
 - 上り: `Subscribe` / `SendPrompt` / `ControlSession` / `Ping`。
-- 下り: `EventBatch` / `LiveStreamDelta` / `ProvisioningLog` / `CommandResult` /
+- 下り: `EventBatch` / `LiveStreamDelta` / `CommandResult` /
   `ProjectsUpdated` / `SessionOrganizationChanged` / `SessionsInvalidated` /
   `DraftChanged` / `Error` / `Pong`（正は `crates/fxg-protocol/src/client_api.rs` の `ServerWsMessage`）。
 

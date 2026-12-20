@@ -359,11 +359,6 @@ pub enum UnifiedEventPayload {
         #[serde(default)]
         native_features: Vec<crate::common::NativeSessionFeature>,
     },
-    /// A progress log line of ephemeral VM provisioning (`stderr`).
-    ProvisioningLog {
-        /// A single log line
-        line: String,
-    },
     /// An update of the context usage and accumulated cost (the `usage_update` of
     /// ACP `session/update`). The update source of the hub-side `sessions.usage_json`
     /// projection.
@@ -482,7 +477,6 @@ impl UnifiedEventPayload {
             Self::TerminalOutput { .. } => EventType::TerminalOutput,
             Self::TerminalInput { .. } => EventType::TerminalInput,
             Self::CapabilitiesUpdated { .. } => EventType::CapabilitiesUpdated,
-            Self::ProvisioningLog { .. } => EventType::ProvisioningLog,
             Self::UsageUpdated { .. } => EventType::UsageUpdated,
             Self::SubagentUpdated { .. } => EventType::SubagentUpdated,
             Self::SubagentMessage { .. } => EventType::SubagentMessage,

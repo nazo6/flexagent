@@ -43,8 +43,6 @@ crate::open_string_enum! {
         TerminalInput => "terminal_input",
         /// Capabilities updated
         CapabilitiesUpdated => "capabilities_updated",
-        /// Provisioning log
-        ProvisioningLog => "provisioning_log",
         /// Usage updated
         UsageUpdated => "usage_updated",
         /// Subagent announced or updated
@@ -93,8 +91,6 @@ crate::open_string_enum! {
         SessionDelete => "session_delete",
         /// Session renamed
         SessionRename => "session_rename",
-        /// Ephemeral VM / sandbox provisioning (start, drain, failure)
-        Provisioning => "provisioning",
         /// Permission resolved
         PermissionResolved => "permission_resolved",
         /// Elicitation resolved

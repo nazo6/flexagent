@@ -4,7 +4,7 @@
 //!
 //! - **Authentication**: hash `Authorization: Bearer <NODE_TOKEN>`, compare it against
 //!   `hub.db.nodes.token_hash`, then verify that `NodeHello.node_id` matches the node the
-//!   token was issued for (§7.3)
+//!   token was issued for (§6.3)
 //! - **Handshake**: `NodeHello` → the hub replies with `ResyncRequest` for sessions that are
 //!   missing or behind, and the node resends from the given `from_node_seq` onward
 //! - **Event ingestion**: apply `EventBatchPush` idempotently with `INSERT OR IGNORE` +
@@ -259,24 +259,6 @@ impl NodeHub {
         self.inner.nodes.read().await.keys().cloned().collect()
     }
 
-    /// Registers a temporary VM (`fxg internal stdio`) connection.
-    ///
-    /// The provisioner manager forwards `HubToNodeMsg` items arriving on the returned receiver
-    /// to the child process's `stdin` (JSON Lines).
-    pub(crate) async fn attach_ephemeral(
-        &self,
-        node_id: &NodeId,
-    ) -> (mpsc::Receiver<HubToNodeMsg>, String) {
-        let (tx, rx) = mpsc::channel(NODE_CHANNEL_CAPACITY);
-        let conn_id = uuid_v7();
-        self.register(node_id, &conn_id, tx).await;
-        tracing::info!(
-            node_id = node_id.as_str(),
-            "ephemeral node attached (stdio)"
-        );
-        (rx, conn_id)
-    }
-
     /// Drops a session's current connection and marks the node offline.
     ///
     /// Used by token revocation / re-issuance so a compromised or rotated
@@ -301,87 +283,6 @@ impl NodeHub {
             );
         }
         true
-    }
-
-    /// Detaches a temporary VM connection unconditionally (shutdown / forced cleanup).
-    pub(crate) async fn detach_ephemeral(&self, node_id: &NodeId, exit_code: Option<i32>) {
-        // The connection generation is unknown, so remove the registered connection and clean up.
-        let conn_id = {
-            let nodes = self.inner.nodes.read().await;
-            nodes
-                .get(node_id.as_str())
-                .map(|entry| entry.conn_id.clone())
-        };
-        if let Some(conn_id) = conn_id {
-            self.disconnect(node_id, &conn_id).await;
-        }
-        self.mark_ephemeral_terminated(node_id, exit_code).await;
-    }
-
-    /// Detaches a specific temporary VM connection (the child process exited).
-    ///
-    /// A stale process exiting after a reconnect must not terminate the new
-    /// connection's node row.
-    pub(crate) async fn detach_ephemeral_connection(
-        &self,
-        node_id: &NodeId,
-        conn_id: &str,
-        exit_code: Option<i32>,
-    ) {
-        if self.disconnect(node_id, conn_id).await {
-            self.mark_ephemeral_terminated(node_id, exit_code).await;
-        } else {
-            tracing::info!(
-                node_id = node_id.as_str(),
-                exit_code,
-                "stale ephemeral connection closed"
-            );
-        }
-    }
-
-    async fn mark_ephemeral_terminated(&self, node_id: &NodeId, exit_code: Option<i32>) {
-        if let Err(err) = self.db().set_node_online(node_id.as_str(), false).await {
-            tracing::debug!(
-                node_id = node_id.as_str(),
-                "failed to mark ephemeral node offline: {err}"
-            );
-        }
-        if let Err(err) = self
-            .db()
-            .set_node_lifecycle(
-                node_id.as_str(),
-                fxg_protocol::common::NodeLifecycleStatus::Terminated,
-            )
-            .await
-        {
-            tracing::debug!(
-                node_id = node_id.as_str(),
-                "failed to mark ephemeral node terminated: {err}"
-            );
-        }
-        if let Err(err) = self
-            .db()
-            .prune_ephemeral_node_bindings(node_id.as_str())
-            .await
-        {
-            tracing::warn!(
-                node_id = node_id.as_str(),
-                "failed to prune terminated ephemeral bindings: {err}"
-            );
-        }
-        tracing::info!(
-            node_id = node_id.as_str(),
-            exit_code,
-            "ephemeral node detached (stdio)"
-        );
-    }
-
-    /// Removes temporary VM connections unconditionally (e.g. on server shutdown).
-    pub(crate) async fn detach_all_ephemeral(&self, node_ids: &[String]) {
-        for node_id in node_ids {
-            self.detach_ephemeral(&NodeId::from(node_id.as_str()), None)
-                .await;
-        }
     }
 
     /// Registers a node connection (replacing any existing one).
@@ -1156,7 +1057,6 @@ async fn handle_node_connection(state: HubState, token_owner: String, socket: We
         arch,
         version,
         protocol_version,
-        is_ephemeral,
         installed_agents,
         projects,
         projects_complete,
@@ -1223,10 +1123,6 @@ async fn handle_node_connection(state: HubState, token_owner: String, socket: We
         arch,
         version,
         installed_agents,
-        is_ephemeral,
-        provisioner: None,
-        lifecycle_status: fxg_protocol::common::NodeLifecycleStatus::Ready,
-        idle_timeout_secs: None,
         is_online: true,
         state_revision,
     };
@@ -1337,7 +1233,7 @@ async fn handle_node_message(state: &HubState, node_id: &NodeId, text: &str) {
     handle_node_message_value(state, node_id, message).await;
 }
 
-/// Handles an already-parsed node message (shared by WS and stdio transports).
+/// Handles an already-parsed node message.
 async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: NodeToHubMsg) {
     match message {
         NodeToHubMsg::NodeHello {
@@ -1347,7 +1243,6 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
             arch,
             version,
             protocol_version,
-            is_ephemeral,
             installed_agents,
             projects,
             projects_complete,
@@ -1390,10 +1285,6 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
                 arch,
                 version,
                 installed_agents,
-                is_ephemeral,
-                provisioner: None,
-                lifecycle_status: fxg_protocol::common::NodeLifecycleStatus::Ready,
-                idle_timeout_secs: None,
                 is_online: true,
                 state_revision,
             };
@@ -1657,31 +1548,7 @@ async fn handle_node_message_value(state: &HubState, node_id: &NodeId, message: 
                 .await;
             state.hub().remove_pty(&pty_id).await;
         }
-        NodeToHubMsg::DrainComplete { node_id: drained } => {
-            if &drained != node_id {
-                tracing::warn!(
-                    node_id = node_id.as_str(),
-                    drained = drained.as_str(),
-                    "rejecting DrainComplete from a non-owning node"
-                );
-                return;
-            }
-            tracing::info!(node_id = node_id.as_str(), "drain complete");
-            crate::provisioner::on_drain_complete(state, drained.as_str());
-        }
     }
-}
-
-/// Handles a message received from a temporary VM (`fxg internal stdio`).
-///
-/// Uses the same message types and the same processing path ([`handle_node_message`]) as a
-/// WebSocket node (design: docs/03 §2).
-pub(crate) async fn handle_stdio_message(
-    state: &HubState,
-    node_id: &NodeId,
-    message: NodeToHubMsg,
-) {
-    handle_node_message_value(state, node_id, message).await;
 }
 
 /// Requests one page of session sync states from a connected node.
@@ -2110,10 +1977,6 @@ mod tests {
                 arch: "x86_64".to_owned(),
                 version: "0.1.0".to_owned(),
                 installed_agents: Vec::new(),
-                is_ephemeral: false,
-                provisioner: None,
-                lifecycle_status: fxg_protocol::common::NodeLifecycleStatus::Ready,
-                idle_timeout_secs: None,
                 is_online: true,
                 state_revision: 1,
             })
@@ -2187,10 +2050,6 @@ mod tests {
                     arch: "x86_64".to_owned(),
                     version: "0.1.0".to_owned(),
                     installed_agents: Vec::new(),
-                    is_ephemeral: false,
-                    provisioner: None,
-                    lifecycle_status: fxg_protocol::common::NodeLifecycleStatus::Ready,
-                    idle_timeout_secs: None,
                     is_online: true,
                     state_revision: 1,
                 })

@@ -16,7 +16,7 @@ PC ブラウザと Android スマートフォン（ホーム画面追加 PWA）�
   - ハブの `cursor` を保存し、再接続時に `Subscribe { since_cursor }` で差分再開する。DB 再作成・リセット時はカーソルの巻き戻りを検知してタイムラインを破棄し、0 から全量を再同期する。
   - イベントは `event_id` / `(session_id, node_seq)` で upsert し、`LiveStreamDelta` と永続イベントを `message_id` でマージする。
 - **Runes のリアクティブ境界 (`Map` / `Set`)**:
-  - `$state` が深く Proxy 化するのは plain object と配列だけのため、時間とともに書き換わるコレクション（`messageDeltas` / `thoughtDeltas` / `toolProgress` / `terminalDeltas` / `pendingPrompts` / `provisioningLogs` 等）は `svelte/reactivity` の `SvelteMap` / `SvelteSet` を使うか、更新のたびに値ごと再代入する（`ui/src/lib/sync/timeline-reactivity.test.svelte.ts` で回帰防止）。
+  - `$state` が深く Proxy 化するのは plain object と配列だけのため、時間とともに書き換わるコレクション（`messageDeltas` / `thoughtDeltas` / `toolProgress` / `terminalDeltas` / `pendingPrompts` 等）は `svelte/reactivity` の `SvelteMap` / `SvelteSet` を使うか、更新のたびに値ごと再代入する（`ui/src/lib/sync/timeline-reactivity.test.svelte.ts` で回帰防止）。
 - **`$effect` の使い分け**:
   - `$effect` は DOM・タイマー・ネットワーク・`localStorage` など外部系への副作用に限定する。
   - prop をローカル state に写す、既定値を選ぶ、URL パラメータを反映するといった「値から値を作る」処理は `$derived` と明示的な上書き状態で表す。effect で「適用済みフラグ」を立てる初期化も行わない。
@@ -75,7 +75,7 @@ PC ブラウザと PWA を単一 SPA で提供するため、レイアウトの�
 | `/external`                                               | エージェント側の既存セッション一覧と取り込み                                                                                                                                                                      |
 | `/search`                                                 | FTS5 全文検索（3 文字以上または LIKE フォールバック、`?seq=` で該当イベントへ）                                                                                                                                   |
 | `/projects/[project_key]/workspaces/[node_id]/[path_key]` | 正規の Workspace ワークベンチ。`?session=` で対象 chat タブ、`?seq=` で該当イベントを開き、`?new=1` で新規セッションのドラフトビューを開く（保存済みのペイン構成を復元。復元だけでは URL を書き換えない）         |
-| `/settings/hub/[tab]`                                     | Hub スコープ設定（`general`, `process`, `tokens`, `provisioners`, `audit`）                                                                                                                                       |
+| `/settings/hub/[tab]`                                     | Hub スコープ設定（`general`, `process`, `tokens`, `audit`）                                                                                                                                                       |
 | `/settings/nodes/[node_id]/[tab]`                         | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`）                                                                                                                                           |
 | `/settings/browser/[tab]`                                 | Browser スコープ設定（`appearance`, `notifications`）                                                                                                                                                             |
 
@@ -103,7 +103,7 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 2. **Project Home（`/projects/[project_key]`）**:
    - Project の全 Workspace を 1 画面で俯瞰する。ヘッダーに Project 名・Git URL・参加ノード数・running / waiting / error・最終活動を出し、New session / Refresh / Manage project を置く。
    - 本文は **Workstream（branch。不明時はフォルダ）× ノード** のマトリクス。セルは `(node_id, local_path)` の Workspace レプリカで、running / waiting / error / path missing / offline / 最終活動 / セッション数を表示する。セルをクリックすると Workspace を開き、最新セッションがあれば `?session=` を付ける。空セルからはそのノードの New session を開ける。
-   - マトリクスの下に全ノードの横断セッション（最近の更新順、node / branch バッジ付き、Load older sessions）と Needs attention（`waiting_permission` / `waiting_input` / `error`）を並べる。オフラインノードは `last_seen_at` 付きで残し、一時 VM はバッジで区別する。
+   - マトリクスの下に全ノードの横断セッション（最近の更新順、node / branch バッジ付き、Load older sessions）と Needs attention（`waiting_permission` / `waiting_input` / `error`）を並べる。オフラインノードは `last_seen_at` 付きで残す。
    - マトリクスの counts / 最新セッション / node online / Needs attention は `GET /api/v1/projects/:project_id/overview` を正とする。読み込み中・取得失敗時は読み込み済みセッションから組み立てたローカル値でフォールバックし、ページは停止しない。横断セッション一覧は既存の `GET /api/v1/sessions` ページングを使う。
    - オンラインなノードの可視 Workspace については、`GET /api/v1/nodes/:node_id/workspace/git/status` を遅延取得して各セルに HEAD SHA と ahead / behind を表示する（overview レスポンスは肥大化させない）。
    - 同じ branch の複数ノードは 1 つの Workstream 行にまとめるが、セッション・状態・カウントはマージしない。branch 不明時は `(project_id, local_path)` を Workstream として扱う。
@@ -114,12 +114,11 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 3. **セッション詳細（チャット & ワークスペース）**:
    - **ヘッダー**: 独立した上部のワークスペースバーは置かず、デスクトップでは最上段のタブバー（左上ペインの左端にサイドバー閉時の再表示ボタンと常時表示のワークスペースチップ、右端にプリセット・コマンドパレット・新規セッション）と左サイドバーのプロジェクト / ワークスペースメニューへ統合する。ワークスペースチップは現在のワークスペース（`branch @ node`）を表示し、クリックでワークスペース切替ポップオーバーを開く。各 chat ペインはコンパクトなセッションヘッダー（タイトル・実行ステータス・コンテキストピル・利用上限・操作）で構成する。新規セッションは現在のワークスペースを初期値にしたドラフトビューとしてワークベンチの中央領域に表示する。ダイアログにも永続化される Workbench タブにもせず、Workspace URL の `?new=1` で表す一時的なビュー状態として扱う（ペインツリー・保存レイアウト・プリセットには追加しない）。閉じると元のレイアウトに戻り、入力内容は Composer Drafts に残る。ワークスペースを特定できない起動（Project Home のプロジェクト単位など）や起動パラメータ付きディープリンクは `/new` にフォールバックし、作成後は対象セッションの Workspace URL へ置き換える。`/` は起動パラメータ付きディープリンクの入口として扱う。モバイルではチャット表示中に独立した 2 段目のグローバルバーを作らず（チャット外では 1 行のコンパクトバー）、chat ヘッダーの文脈行へ畳む。chat ペインのヘッダーはタイトル、実行ステータス、コンテキストピル（実行ノード・ブランチ）、利用上限アイコンのみ常時表示し、詳細メタデータ（node 接続状態・作業ディレクトリ・agent・mode・権限ポリシー・使用量・ID・Fork 元）は「Session details」ポップオーバーに集約。利用上限は数値を常時出さず、ヘッダー（狭い split ペインではコンテキスト行）にエージェントアイコンだけを置く。アイコンは `AgentSummary.icon`（エージェントカタログ）から取得し、停止中でも消さない。usage が未取得のときはポップオーバーで再開を促す。source（例: `OpenCode Go` / `Antigravity`）・group・window はポップオーバーで示し、アイコンの title / aria-label に `OpenCode Go · 1m 15% left` のような要約を入れる。
    - **チャットタイムライン**:
-     - `provisioning` 状態時は「Provisioner Log」カードに `stderr` をリアルタイム表示。
      - `LiveStreamDelta` を逐次描画し、確定イベントで置換。思考プロセスはストリーミング中のみ自動展開し、確定後に自動折りたたみ（ユーザーの手動開閉を優先）。
      - 確定イベント由来のアイテム列はイベント列が変わったときだけ再構築し、ストリーミング差分はその末尾に重ねる。差分ごとに全会話を作り直さないため、長いセッションでもチャンク受信で他メッセージが再レンダリングされない。
      - 連続する思考・ツール実行・サブエージェント・端末出力・Plan は「作業ブロック」として 1 行に集約・折りたたみ（承認・入力要求・通知は折りたたまず常に表示）。
      - 端末カードはコマンドとライブ出力を表示する。コマンドは開始イベントで確定するため、実行中も ID ではなくコマンド名が出る。**実行中の端末出力および `ToolCall` の `terminal_id` から参照される端末カードは終了後も折りたたまず**、実行中は停止ボタンを出したまま残す（ツールカードから `#terminal-<id>` アンカーで遷移できるよう DOM を維持する）。停止は `kill_terminal` でそのコマンドだけを終了し（ターンやセッションは止めない）、終了すると exit code バッジに変わる。fxg 所有の ACP `terminal/*` ではない、エージェント内蔵の bash ツールや OpenCode ネイティブドライバのコマンド（`terminal_id` なし）は個別停止できないため、実行中のツールカードに個別停止不可（ターンの Stop のみ）である旨を明示する。
-     - 履歴は `before_cursor` で最新ページから読み込み、上部の「Load earlier messages」で古いページを追加する。セッション先頭のページ（capabilities / provisioning log などセッション全体のメタデータ）は別に保持し、会話のページングが先頭へ到達した時点で表示に統合する。開いていないセッションのイベントは保持上限を超えると古いものから破棄し、開いたときに再取得する。
+     - 履歴は `before_cursor` で最新ページから読み込み、上部の「Load earlier messages」で古いページを追加する。セッション先頭のページ（capabilities などセッション全体のメタデータ）は別に保持し、会話のページングが先頭へ到達した時点で表示に統合する。開いていないセッションのイベントは保持上限を超えると古いものから破棄し、開いたときに再取得する。
      - **ターン間の移動**: タイムライン右端に常時表示するターンレール（`TurnRail`）が、レンダリング済みの高さに比例した位置へターン開始のティックを置き、いま読んでいるターンだけ色を変える。表示範囲を囲う枠は持たず、スクロールバーと役割が重ならないようにする。未解決の承認・質問は点で示し、エラー通知は最後のターンのものだけを点・目次バッジにする（過去ターンの通知は本文に残し、次の `user` イベントで注意喚起から外す）。クリックでそのターン先頭へ、ドラッグでスクラブし、上端のシェブロンは未読み込みの古い履歴（追加読み込みのみ）。ヘッダーの Turns ボタンで開くターン目次（`TurnOutline`）は本文に重ねるオーバーレイで、発言の先頭行と要対応バッジを一覧し、スクロール位置に追従する。上部の検索欄は `session_id` を付けた `GET /api/v1/search` でそのセッションだけを検索し、ヒットを選ぶとタイムラインの該当イベントへ移動して点滅させる（古いページは必要に応じて追加読み込みする）。ターンは `user` イベントで区切って作る（`ActivityBlock` で畳まれる作業を単位にしない）。
      - 本文の Markdown リンクが workspace 内のファイルを指す場合（相対 / 絶対パス、`file:` URI、Windows ドライブ / UNC）は、新しいブラウザタブではなくワークベンチの file タブで開く（プレビュータブとして開き、同じペインの既存プレビュータブを置き換える）。`#L12` / `:42` の行番号は該当行へスクロールして強調し、行番号付きの Markdown ファイルは Source 表示を既定にする。ハブ経由でも同じように Files ツールで開き、workspace 外のパスはリンクの既定動作を変えない。
    - `native_features` に `revert` があるエージェントでは、メッセージ境界の
@@ -232,4 +231,4 @@ HTTP アドレスで直接開かれることが多いため、使えない機能
   Notification API 自体が無い環境では権限を「拒否」ではなく「未要求」として扱う。
 - 制限を解除するには、TLS リバースプロキシで HTTPS 配信するか `localhost` で開く。
   HTTP のまま公開する場合も、ハブは LAN / VPN の内側に限定する
-  （[`docs/01-architecture-and-sync.md`](./01-architecture-and-sync.md) §7）。
+  （[`docs/01-architecture-and-sync.md`](./01-architecture-and-sync.md) §6）。

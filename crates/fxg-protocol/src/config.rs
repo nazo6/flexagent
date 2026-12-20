@@ -5,8 +5,8 @@
 //!
 //! Only values that are needed **before** the DB opens live here: bind addresses,
 //! allowed hosts/origins and logging. Everything changed at runtime (node
-//! settings, agent definitions, provisioners, project profiles, secrets) is owned
-//! by `node.db` / `hub.db` and edited through the client API.
+//! settings, agent definitions, project profiles, secrets) is owned by `node.db` /
+//! `hub.db` and edited through the client API.
 //!
 //! Each role reads only its own file (`<config>/node.toml` or
 //! `hub.toml`), so node and hub bootstrap settings cannot be mixed.

@@ -30,7 +30,7 @@ export class SessionTimeline {
   /**
    * Oldest page of the session, kept aside until the reader pages back to it.
    *
-   * It supplies session-level metadata (capabilities, provisioning log, ...)
+   * It supplies session-level metadata (capabilities, ...)
    * while the conversation window only contains the recent tail.
    */
   headEvents = $state<SessionEventEnvelope[]>([]);
@@ -77,8 +77,7 @@ export class SessionTimeline {
   }
 
   /**
-   * Events used to derive session-level metadata (capabilities, provisioning
-   * log, plan). `headEvents` precedes the rendered window in `node_seq` order.
+   * Events used to derive session-level metadata (capabilities, plan). `headEvents` precedes the rendered window in `node_seq` order.
    */
   metadataEvents(): SessionEventEnvelope[] {
     return this.headEvents.length === 0 ? this.events : [...this.headEvents, ...this.events];
