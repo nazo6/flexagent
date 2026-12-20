@@ -3,7 +3,6 @@
 use crate::api::{ApiError, ClientInfo};
 use fxg_protocol::SecretId;
 use fxg_protocol::client_api::{ProvisionerSummary, ProvisionersResponse};
-use fxg_protocol::common::ErrorCode;
 use fxg_protocol::settings::{
     ConfigSource, HubBootstrapView, HubSettingsSnapshot, ProvisionerDefinition, SecretsResponse,
     SourcedValue, UpdateHubSettingsRequest, UpsertSecretRequest, sourced_bool, sourced_list,
@@ -119,15 +118,26 @@ impl HubState {
         })
     }
 
-    /// Updates hub settings and reloads provisioners / VAPID subject.
+    /// Updates hub settings, reloads provisioners / VAPID subject, and records an audit entry.
     pub async fn update_hub_settings(
         &self,
         request: &UpdateHubSettingsRequest,
+        client: &ClientInfo,
     ) -> Result<HubSettingsSnapshot, HubError> {
         let settings = self.db().update_hub_settings(request).await?;
         self.provisioners()
             .apply_settings(self.db().provisioners().await?);
         self.push().set_subject(settings.vapid_subject.as_deref());
+        self.record_audit(
+            fxg_db::audit::actions::SETTINGS_UPDATE,
+            client,
+            None,
+            serde_json::json!({
+                "section": "hub",
+                "revision": settings.revision,
+            }),
+        )
+        .await;
         self.hub_settings_snapshot().await
     }
 
@@ -210,29 +220,48 @@ impl HubState {
         })
     }
 
-    /// Stores a hub-owned secret.
+    /// Stores a hub-owned secret and records an audit entry.
     pub async fn upsert_hub_secret(
         &self,
         id: &SecretId,
         request: &UpsertSecretRequest,
+        client: &ClientInfo,
     ) -> Result<SecretsResponse, HubError> {
-        Ok(SecretsResponse {
-            secrets: fxg_db::secrets::upsert_secret(
-                self.db(),
-                &self.inner.options.paths,
-                id,
-                request,
-            )
-            .await?,
-        })
+        let secrets =
+            fxg_db::secrets::upsert_secret(self.db(), &self.inner.options.paths, id, request)
+                .await?;
+        self.record_audit(
+            fxg_db::audit::actions::SECRET_MANAGE,
+            client,
+            None,
+            serde_json::json!({
+                "action": "upsert",
+                "secret_id": id.as_str(),
+            }),
+        )
+        .await;
+        Ok(SecretsResponse { secrets })
     }
 
-    /// Deletes a hub-owned secret.
-    pub async fn delete_hub_secret(&self, id: &SecretId) -> Result<SecretsResponse, HubError> {
-        Ok(SecretsResponse {
-            secrets: fxg_db::secrets::delete_secret(self.db(), &self.inner.options.paths, id)
-                .await?,
-        })
+    /// Deletes a hub-owned secret and records an audit entry.
+    pub async fn delete_hub_secret(
+        &self,
+        id: &SecretId,
+        client: &ClientInfo,
+    ) -> Result<SecretsResponse, HubError> {
+        let secrets =
+            fxg_db::secrets::delete_secret(self.db(), &self.inner.options.paths, id).await?;
+        self.record_audit(
+            fxg_db::audit::actions::SECRET_MANAGE,
+            client,
+            None,
+            serde_json::json!({
+                "action": "delete",
+                "secret_id": id.as_str(),
+            }),
+        )
+        .await;
+        Ok(SecretsResponse { secrets })
     }
 }
 
@@ -268,20 +297,6 @@ fn validate_provisioner(name: &str, definition: &ProvisionerDefinition) -> Resul
         }
     }
     Ok(())
-}
-
-pub(crate) fn secret_error(err: HubError) -> ApiError {
-    match err {
-        HubError::SecretInvalid(message) => ApiError::from_code(ErrorCode::SecretInvalid, message),
-        HubError::Db(fxg_db::DbError::SecretInUse { id, used_by }) => ApiError::from_code(
-            ErrorCode::SecretInUse,
-            format!("secret {} is in use: {}", id.as_str(), used_by.join(", ")),
-        ),
-        HubError::Db(fxg_db::DbError::SecretInvalid(message)) => {
-            ApiError::from_code(ErrorCode::SecretInvalid, message)
-        }
-        other => ApiError::internal(other),
-    }
 }
 
 #[cfg(test)]

@@ -17,11 +17,10 @@ pub(crate) async fn healthz() -> Response {
 pub(crate) async fn readyz(State(state): State<ApiState>) -> Response {
     match state.hub.db().list_projects().await {
         Ok(_) => (StatusCode::OK, "ok").into_response(),
-        Err(err) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("database not ready: {err}"),
-        )
-            .into_response(),
+        Err(err) => {
+            tracing::warn!("database not ready for /readyz: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "database not ready").into_response()
+        }
     }
 }
 

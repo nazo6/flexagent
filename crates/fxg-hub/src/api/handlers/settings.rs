@@ -22,11 +22,12 @@ pub(crate) async fn hub_settings(State(state): State<ApiState>) -> Response {
 
 pub(crate) async fn update_hub_settings(
     State(state): State<ApiState>,
+    Extension(client): Extension<ClientInfo>,
     Json(request): Json<UpdateHubSettingsRequest>,
 ) -> Response {
-    match state.hub.update_hub_settings(&request).await {
+    match state.hub.update_hub_settings(&request, &client).await {
         Ok(snapshot) => Json(snapshot).into_response(),
-        Err(err) => ApiError::internal(err).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
     }
 }
 
@@ -258,26 +259,32 @@ pub(crate) async fn hub_secrets(State(state): State<ApiState>) -> Response {
 
 pub(crate) async fn upsert_hub_secret(
     State(state): State<ApiState>,
+    Extension(client): Extension<ClientInfo>,
     UrlPath(secret_id): UrlPath<String>,
     Json(request): Json<UpsertSecretRequest>,
 ) -> Response {
     match state
         .hub
-        .upsert_hub_secret(&SecretId::new(secret_id), &request)
+        .upsert_hub_secret(&SecretId::new(secret_id), &request, &client)
         .await
     {
         Ok(response) => Json(response).into_response(),
-        Err(err) => crate::state::settings::secret_error(err).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
     }
 }
 
 pub(crate) async fn delete_hub_secret(
     State(state): State<ApiState>,
+    Extension(client): Extension<ClientInfo>,
     UrlPath(secret_id): UrlPath<String>,
 ) -> Response {
-    match state.hub.delete_hub_secret(&SecretId::new(secret_id)).await {
+    match state
+        .hub
+        .delete_hub_secret(&SecretId::new(secret_id), &client)
+        .await
+    {
         Ok(response) => Json(response).into_response(),
-        Err(err) => crate::state::settings::secret_error(err).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
     }
 }
 

@@ -34,12 +34,15 @@ pub(crate) async fn security(
     if let Some(response) = verify_origin(&state, &request) {
         return response;
     }
-    if !is_auth_exempt(&request)
-        && let Some(response) = verify_auth(&state, request.headers())
-    {
-        return response;
-    }
-    let info = client_info(&request);
+    let auth_subject = if is_auth_exempt(&request) {
+        "local"
+    } else {
+        match verify_auth(&state, request.headers()) {
+            Ok(subject) => subject,
+            Err(response) => return response,
+        }
+    };
+    let info = client_info(&request, auth_subject);
     request.extensions_mut().insert(info);
     next.run(request).await
 }
@@ -55,12 +58,12 @@ fn is_auth_exempt(request: &Request) -> bool {
 ///
 /// `ConnectInfo` is inserted into the extensions via `into_make_service_with_connect_info`
 /// (treated as `local` when absent, e.g. in tests).
-fn client_info(request: &Request) -> ClientInfo {
+fn client_info(request: &Request, auth_subject: &str) -> ClientInfo {
     let addr = request
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
         .map(|ConnectInfo(addr)| *addr);
-    ClientInfo::from_request(request.headers(), addr)
+    ClientInfo::from_request(request.headers(), addr, auth_subject)
 }
 
 /// Host header validation (DNS rebinding mitigation). Returns an error response on rejection.
@@ -104,31 +107,29 @@ fn verify_origin(state: &ApiState, request: &Request) -> Option<Response> {
 }
 
 /// Authentication (Bearer header or the session cookie). Returns 401 on rejection.
-fn verify_auth(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
+fn verify_auth(state: &ApiState, headers: &HeaderMap) -> Result<&'static str, Response> {
     let expected = state.hub.auth_token();
 
     if let Some(value) = header_str(headers, header::AUTHORIZATION)
         && let Some(provided) = value.strip_prefix("Bearer ")
         && token_matches(&expected, provided.trim())
     {
-        return None;
+        return Ok("bearer");
     }
 
     if let Some(cookie_header) = header_str(headers, header::COOKIE)
         && let Some(provided) = extract_cookie(cookie_header, super::session::SESSION_COOKIE_NAME)
         && token_matches(&expected, &provided)
     {
-        return None;
+        return Ok("cookie");
     }
 
-    Some(
-        ApiError::new(
-            axum::http::StatusCode::UNAUTHORIZED,
-            fxg_protocol::common::ErrorCode::Unauthorized,
-            "missing or invalid auth token",
-        )
-        .into_response(),
+    Err(ApiError::new(
+        axum::http::StatusCode::UNAUTHORIZED,
+        fxg_protocol::common::ErrorCode::Unauthorized,
+        "missing or invalid auth token",
     )
+    .into_response())
 }
 
 /// Extracts the value of the given key from a `Cookie` header.

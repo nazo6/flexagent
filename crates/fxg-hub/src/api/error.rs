@@ -226,11 +226,33 @@ impl std::error::Error for ApiError {}
 impl From<DbError> for ApiError {
     fn from(err: DbError) -> Self {
         match &err {
-            DbError::SessionNotFound(_) | DbError::NodeNotFound(_) => {
-                Self::not_found(err.to_string())
-            }
+            DbError::SessionNotFound(_)
+            | DbError::NodeNotFound(_)
+            | DbError::PermissionRequestNotFound(_) => Self::not_found(err.to_string()),
             DbError::InvalidState(message) => Self::bad_request(message.clone()),
+            DbError::RevisionMismatch => {
+                Self::from_code(ErrorCode::RevisionMismatch, err.to_string())
+            }
+            DbError::SecretInUse { id, used_by } => Self::from_code(
+                ErrorCode::SecretInUse,
+                format!("secret {} is in use: {}", id.as_str(), used_by.join(", ")),
+            ),
+            DbError::SecretInvalid(message) => {
+                Self::from_code(ErrorCode::SecretInvalid, message.clone())
+            }
             _ => Self::internal(err),
+        }
+    }
+}
+
+impl From<crate::error::HubError> for ApiError {
+    fn from(err: crate::error::HubError) -> Self {
+        match err {
+            crate::error::HubError::Db(db) => Self::from(db),
+            crate::error::HubError::SecretInvalid(message) => {
+                Self::from_code(ErrorCode::SecretInvalid, message)
+            }
+            other => Self::internal(other),
         }
     }
 }

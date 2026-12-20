@@ -227,3 +227,95 @@ async fn draft_blob_upload_download_and_reference_roundtrip() {
         Some(uploaded.sha256.as_str())
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hub_settings_conflicts_return_409_and_secrets_record_cookie_audit_subject() {
+    use fxg_protocol::client_api::AuditLogsResponse;
+    use fxg_protocol::common::{AuditAction, ErrorCode};
+    use fxg_protocol::settings::{
+        HubSettingsSnapshot, UpdateHubSettingsRequest, UpsertSecretRequest,
+    };
+
+    let (home, server) = start_hub().await;
+    let http = reqwest::Client::new();
+    let token = auth_token(&home);
+    let base = format!("http://{}", server.listen_addr());
+
+    let snapshot: HubSettingsSnapshot = http
+        .get(format!("{base}/api/v1/hub/settings"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .expect("get hub settings")
+        .json()
+        .await
+        .expect("settings json");
+
+    let stale = http
+        .patch(format!("{base}/api/v1/hub/settings"))
+        .bearer_auth(&token)
+        .json(&UpdateHubSettingsRequest {
+            vapid_subject: Some("mailto:admin@example.com".to_owned()),
+            expected_revision: snapshot.hub.revision + 99,
+        })
+        .send()
+        .await
+        .expect("stale hub settings");
+    assert_eq!(stale.status(), reqwest::StatusCode::CONFLICT);
+    let stale_err: fxg_protocol::client_api::ApiErrorResponse =
+        stale.json().await.expect("error json");
+    assert_eq!(stale_err.error.code, ErrorCode::RevisionMismatch);
+
+    // Send a bogus Bearer header alongside a valid session cookie to verify
+    // `verify_auth` attributes the audit log to `cookie`, not `bearer`.
+    let upsert = http
+        .put(format!("{base}/api/v1/hub/secrets/OPENAI_API_KEY"))
+        .header(reqwest::header::AUTHORIZATION, "Bearer invalid-token")
+        .header(reqwest::header::COOKIE, format!("fxg_session_hub={token}"))
+        .json(&UpsertSecretRequest {
+            value: "sk-test".to_owned(),
+            description: Some("test key".to_owned()),
+        })
+        .send()
+        .await
+        .expect("upsert secret");
+    assert_eq!(upsert.status(), reqwest::StatusCode::OK);
+
+    let ok_patch = http
+        .patch(format!("{base}/api/v1/hub/settings"))
+        .bearer_auth(&token)
+        .json(&UpdateHubSettingsRequest {
+            vapid_subject: Some("mailto:admin@example.com".to_owned()),
+            expected_revision: snapshot.hub.revision,
+        })
+        .send()
+        .await
+        .expect("patch hub settings");
+    assert_eq!(ok_patch.status(), reqwest::StatusCode::OK);
+
+    let logs: AuditLogsResponse = http
+        .get(format!("{base}/api/v1/audit/logs?limit=20"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .expect("audit logs")
+        .json()
+        .await
+        .expect("audit json");
+    let secret_entry = logs
+        .logs
+        .iter()
+        .find(|entry| entry.action == AuditAction::SecretManage)
+        .expect("secret audit entry");
+    assert_eq!(
+        secret_entry.auth_subject, "cookie",
+        "expected cookie auth subject, got {}",
+        secret_entry.auth_subject
+    );
+    assert!(
+        logs.logs
+            .iter()
+            .any(|entry| entry.action == AuditAction::SettingsUpdate),
+        "expected hub settings audit entry"
+    );
+}

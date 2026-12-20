@@ -52,15 +52,9 @@ pub struct ClientInfo {
 }
 
 impl ClientInfo {
-    /// Builds from request headers and the peer address (`local` when ConnectInfo is absent).
-    pub fn from_request(headers: &HeaderMap, addr: Option<SocketAddr>) -> Self {
-        let auth_subject = if headers.contains_key(header::AUTHORIZATION) {
-            "bearer"
-        } else if headers.contains_key(header::COOKIE) {
-            "cookie"
-        } else {
-            "local"
-        };
+    /// Builds from request headers, peer address (`local` when ConnectInfo is absent),
+    /// and the authenticated subject determined by the security middleware.
+    pub fn from_request(headers: &HeaderMap, addr: Option<SocketAddr>, auth_subject: &str) -> Self {
         Self {
             ip: addr
                 .map(|addr| addr.ip().to_string())
