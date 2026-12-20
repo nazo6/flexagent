@@ -12,7 +12,7 @@
 use anyhow::{Context, Result, bail};
 use fxg_protocol::client_api::{
     ApiErrorResponse, IssueNodeTokenRequest, IssueNodeTokenResponse, NodeTokensResponse,
-    RotateAuthTokenResponse,
+    RotateAuthTokenResponse, ShutdownResponse,
 };
 use fxg_protocol::config::{EnvLookup, HubConfig};
 use fxg_protocol::paths::{Paths, Role};
@@ -130,13 +130,6 @@ impl HubClient {
         self.token = response.token.clone();
         Ok(response.token)
     }
-}
-
-/// `POST /api/v1/system/shutdown` response.
-#[derive(serde::Deserialize)]
-struct ShutdownResponse {
-    #[allow(dead_code)]
-    ok: bool,
 }
 
 /// Decode an HTTP response (unwraps the error body `{ error: { code, message } }`).
