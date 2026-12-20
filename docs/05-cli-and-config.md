@@ -13,8 +13,7 @@ CLI のコマンド・引数の正は `fxg --help` / `fxg <noun> --help` と
 - **用語**: ローカルプロセスは `node`、中央プロセスは `hub`。コマンド名・設定名に
   `daemon` / `server` / `central server` は使わない。
 - **責務**: CLI はプロセスのライフサイクルだけを扱う。セッション作成・一覧・
-  整理・承認・エージェント管理はハブ Web UI で行う（設計:
-  [`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §7）。
+  整理・承認・エージェント管理はハブ Web UI で行う。
 - **プロセス**: `fxg node start|stop|restart|status` と
   `fxg hub start|stop|restart|status`。前景起動が既定で、`--detach` で
   バックグラウンド起動。単一マシンでも hub と node の 2 プロセスを起動する。

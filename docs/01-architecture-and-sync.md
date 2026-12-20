@@ -51,8 +51,7 @@ flowchart TB
 
 > **クライアント面はハブのみ**。ノードは Web UI / REST / Client WS / Web Push を
 > 提供せず、待受は loopback の制御 API（`healthz` / `info` / `pairing` /
-> `shutdown`）だけである（設計:
-> [`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md)）。
+> `shutdown`）だけである。
 >
 > 制御 API の待受は既定で `127.0.0.1:7860`。7860 が使用中で
 > `--listen` / `node.toml` の `listen_addr` が明示されていない場合のみ、`127.0.0.1:0`

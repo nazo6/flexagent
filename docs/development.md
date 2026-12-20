@@ -43,7 +43,7 @@ GC 設定に依存します。
 ## 3. 言語ポリシーと i18n (`paraglide-js`)
 
 - **コードは英語**: Rust / TypeScript / Svelte のコメント、doc コメント、ログ、CLI 出力、エラーメッセージ、UI 文言はすべて英語で記述する（多バイト境界テスト等の例外には `// allow-japanese: <理由>` を付記）。
-- **ドキュメントは日本語**: `docs/` 配下（ステート docs・`proposals/`）は日本語で維持する。変更履歴は Conventional Commits と GitHub PR / Releases に委ね、`docs/changelog/` は持たない。
+- **ドキュメントは日本語**: `docs/` 配下（ステート docs）は日本語で維持する。設計提案・残タスク・変更履歴は GitHub Issues / PR / Releases に委ね、`docs/proposals/`・`docs/backlog.md`・`docs/changelog/` は持たない。
 - **UI 多言語化**: `paraglide-js` を前提とし、Rust 側の API エラーは `ErrorCode` を i18n キーとして扱い、`message` は英語フォールバックとして返す（サーバー側でロケール交渉は行わない）。
 
 ---
@@ -53,7 +53,7 @@ GC 設定に依存します。
 CI は領域ごとに 4 つのワークフローへ分割している。目的は「変更していない領域のジョブを走らせない」こと。
 
 - `.github/workflows/ci-fmt.yml`: 整形チェック (rustfmt / tombi / oxfmt)。`docs/` の Markdown も整形対象なので常時実行する。
-- `.github/workflows/ci-docs.yml`: `AGENTS.md`・`docs/*.md`・`docs/proposals/README.md` の相対リンク切れや廃止済みコマンド参照を検査する。
+- `.github/workflows/ci-docs.yml`: `AGENTS.md`・`docs/*.md` の相対リンク切れや廃止済みディレクトリ・コマンド参照を検査する。
 - `.github/workflows/ci-rust.yml`: `crates/**`、TOML マニフェスト、`.sqlx/**`、生成 TS 型などの変更時に clippy / 3 OS テスト / specta 型同期を実行する。
 - `.github/workflows/ci-ui.yml`: `ui/**` の変更時に ESLint / svelte-check / Vitest / ビルドを実行する。Vitest には `ui/src/lib/architecture.test.ts`（直接の viewport API 参照・生のカラー値・静的 UI 文言の検出）が含まれ、ESLint は `svelte/no-at-html-tags` を許可された 4 ファイル以外で禁止し、`window.innerWidth` / `window.matchMedia` の直接参照を共有ヘルパー外でエラーにする。
 

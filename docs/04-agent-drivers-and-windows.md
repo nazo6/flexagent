@@ -637,6 +637,5 @@ Linux / macOS は登録時に起動し、Windows は次回ログオン時に起�
 
 タスクトレイ常駐は廃止しました。単一マシンでは hub と node の両方を
 `fxg service install` で登録し、状態は `fxg node status` / `fxg hub status` と
-ハブの Web UI で確認します（設計:
-[`docs/proposals/2026-11-30-hub-only-client-surface.md`](./proposals/2026-11-30-hub-only-client-surface.md) §7）。
+ハブの Web UI で確認します。
 `node_settings.tray` カラムは DB マイグレーション `0009` で削除済みです。

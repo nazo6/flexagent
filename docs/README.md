@@ -66,7 +66,6 @@ Protocol）対応コーディングエージェントを「好きな場所から
 | **[07-web-ui-and-pwa.md](./07-web-ui-and-pwa.md)**                       | Web UI / Desk デザインシステム・URL ルーティング・統一コンポーザー・Web ターミナル・Android PWA & Web Push             |
 | **[troubleshooting.md](./troubleshooting.md)**                           | 診断・ヘルス基盤および `ErrorCode` ごとの対処リファレンス                                                              |
 | **[development.md](./development.md)**                                   | 開発ワークフロー（`mise` タスク）・型/DB スキーマ同期・言語ポリシー・i18n (`paraglide-js`)                             |
-| **[proposals/](./proposals/README.md)**                                  | 複数クレートに跨がる設計提案・計画・ADR・調査メモ（残タスクは GitHub Issues で管理）                                   |
 
 ---
 

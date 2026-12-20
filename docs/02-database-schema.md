@@ -171,11 +171,9 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 ### 1.3 下書き（イベントログの例外）
 
 `drafts` はユーザーが書く可変データであり、セッションの実行履歴ではないため、
-`session_events` / Outbox には載せません（設計:
-[`docs/proposals/2026-11-27-composer-drafts-and-sync.md`](./proposals/2026-11-27-composer-drafts-and-sync.md)）。
+`session_events` / Outbox には載せません。
 
-- クライアント面はハブのみ（`docs/proposals/2026-11-30-hub-only-client-surface.md`）
-  なので、`hub.db` が唯一の権威。`node.db` のテーブルは単一スキーマ原則のために
+- クライアント面はハブのみなので、`hub.db` が唯一の権威。`node.db` のテーブルは単一スキーマ原則のために
   存在するが未使用。
 - 更新は `revision` + `expected_revision` の楽観ロック。競合は `REVISION_MISMATCH`。
 - 削除は `deleted_at` の tombstone。ハブの定期メンテナンスが 30 日より古い tombstone を物理削除する。

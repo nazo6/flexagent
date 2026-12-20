@@ -17,7 +17,7 @@
   - Web UI / PWA / REST / Client WS / Push はハブ (`:8080`) だけが提供する。
     ノードは待受としては loopback の制御 API
     (`/healthz` / `/readyz` / `/api/v1/control/*`) のみを持ち、製品 API を
-    持たない (設計: [`docs/proposals/2026-11-30-hub-only-client-surface.md`](docs/proposals/2026-11-30-hub-only-client-surface.md))。
+    持たない（詳細は [`docs/01-architecture-and-sync.md`](docs/01-architecture-and-sync.md) §1・§7）。
   - Node ⇔ Hub 間通信は、常駐ノード (Outbound WS) も一時VMノード
     (`fxg internal stdio` の JSON Lines) も同一の `NodeToHubMsg` /
     `HubToNodeMsg` を使用する。ノードはアウトバウンド接続しかしない。
@@ -117,7 +117,6 @@
   `ErrorCode` ごとの対処リファレンス
 - [`docs/development.md`](docs/development.md): 開発ワークフロー (`mise` タスク)・
   型/DB スキーマ同期・言語ポリシー・i18n
-- [`docs/proposals/README.md`](docs/proposals/README.md): 設計提案・実装計画（ADR）
 
 ### 3.1 ドキュメントにコードを複製しない
 
@@ -151,7 +150,7 @@
   - `fxg-protocol` の doc コメントは `specta` 経由で
     `ui/src/lib/generated/bindings.ts` に出力されるため、英語化の効果は UI
     側の型ドキュメントにも及ぶ (生成物は直接編集しない)。
-  - `docs/` 配下全体（ステート docs・`proposals/`）は**日本語のまま維持**する。
+  - `docs/` 配下全体（ステート docs）は**日本語のまま維持**する。
   - 多バイト境界のテストなど意図的に日本語を残す行には
     `// allow-japanese: <理由>` を付ける。
   - UI の多言語化は **`paraglide-js`** を前提とする。Rust 側の API エラーは
@@ -183,11 +182,9 @@
     enum のメソッド (`is_always()` など) を使う。
   - `cargo clippy --workspace --all-targets -- -D warnings` (`mise run check:rust`) を通す。
   - 詳細: [`docs/06-type-safety.md`](docs/06-type-safety.md)
-- **タスク管理・設計提案 (Proposal)・変更記録の運用**:
-  - 残タスク・技術的負債・未完了フェーズは **GitHub Issues** で管理し、リポジトリ内に `backlog.md` のような手動タスクリストを作らない。
-  - 複数クレートに跨がる設計変更や複数フェーズの設計提案は `docs/proposals/YYYY-MM-DD-title.md`
-    に記録し、完了時にステート docs（`docs/01`〜`07`, `development.md`, `troubleshooting.md`）へ
-    仕様・不変条件を昇格させて凍結（ADR 化）する。残る未実装フェーズは GitHub Issues に切り出す。
-  - 変更履歴の専用ファイル（`docs/changelog/`）は作成しない。変更サマリは Conventional Commits と
-    GitHub PR / Releases に委ね、設計上の不変条件・境界・トレードオフは対応するステート docs と
-    コードのコメントに直接記載する。
+- **タスク・設計提案 (Proposal)・変更記録の運用**:
+  - 残タスク・技術的負債・設計提案 (Proposal) はすべて **GitHub Issues** で管理し、リポジトリ内に `docs/backlog.md` / `docs/proposals/` / `docs/changelog/` を置かない。
+  - **Proposal の命名・ラベル規約** (`.github/ISSUE_TEMPLATE/proposal.yml`):
+    - タイトルは `[Proposal] <英語の簡潔なタイトル>` とし、`proposal` ラベルと状態ラベル（`status:draft` → `status:accepted`）を付与する。
+    - 設計確定・実装完了時は対応するステート docs（`docs/01`〜`07`, `development.md`, `troubleshooting.md`）へ仕様・不変条件を昇格させ、PR の `Closes #<issue>` で自動クローズする（別案で置き換えた場合は `status:superseded` を付けてクローズし、残る未実装フェーズは通常 Issue に切り出す）。
+  - 変更サマリは Conventional Commits と GitHub PR / Releases (`.github/release.yml`) に委ね、設計上の不変条件・境界・トレードオフは対応するステート docs とコードのコメントに直接記載する。
