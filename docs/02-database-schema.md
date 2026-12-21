@@ -44,6 +44,7 @@ E2E暗号化を行わないため、ハブ側で会話履歴の構造化クエ�
 | `session_events`                     | 自分のセッションのイベント。水位より後が Outbox 対象 | 全イベントの冪等追記。`cursor` はハブ配信用カーソル                |
 | `session_events_fts`                 | 未使用（トリガは維持）                               | 全セッション横断検索用                                             |
 | `drafts`                             | 未使用                                               | コンポーザー下書き（イベントログには載せない）                     |
+| `plugins` / `plugin_kv`              | 未使用                                               | ハブ専用プラグイン台帳 / プラグイン専用 KV（同期対象外）           |
 | `permission_requests`                | 自分のセッション分の投影                             | 全会話分の投影（未解決の承認）                                     |
 | `push_subscriptions`                 | 未使用                                               | PWA 購読管理（VAPID）                                              |
 | `audit_logs`                         | ノードが受けた操作（ハブの RPC / コマンド）の記録    | ハブ経由操作の記録（同期対象外。各ストアが自分の観測事実のみ記録） |
@@ -133,6 +134,7 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 | `session_events`                                                                              | Append-only のイベントログ。`cursor` はストアへの取り込み順、`node_seq` はセッション内の論理順。                      |
 | `session_events_fts`                                                                          | `session_events` の FTS5 (trigram) 検索インデックス。                                                                 |
 | `drafts`                                                                                      | コンポーザーの下書き。セッションに従属せず、イベントログには載せない。ハブのみが読み書きする。                        |
+| `plugins` / `plugin_kv`                                                                       | ハブ専用プラグインのマニフェスト・付与権限と、プラグイン専用の KV ストア。ハブのみが読み書きする。                    |
 | `permission_requests` / `elicitation_requests`                                                | 未解決の承認 / 質問を引くための投影テーブル。                                                                         |
 | `push_subscriptions`                                                                          | ハブの Web Push (VAPID) 購読（ノードは未使用）。                                                                      |
 | `audit_logs`                                                                                  | 各ストアが自分の観測した操作を記録する監査ログ。同期対象外。                                                          |
@@ -186,6 +188,18 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 - 未参照の blob はハブの定期メンテナンスが削除する（tombstone が参照している間は保持）。
   アップロード直後でドラフトにまだ参照されていない blob を誤って消さないよう、1 時間の猶予期間を置く。
 - クライアント面はハブのみのため node ⇔ hub の下書き複製は行わない。`node.db` の `drafts` は単一スキーマ原則のための未使用テーブル。
+
+### 1.4 プラグイン（ハブ専用）
+
+プラグインはハブだけでインストール・有効化・実行され、ノードには存在しない
+（`node.db` の `plugins` / `plugin_kv` は単一スキーマ原則のための未使用テーブル）。
+台帳（`plugins`）は検証済みマニフェスト、ユーザーが付与した権限の部分集合、
+有効フラグを持つ。要求権限はマニフェストの `ui` / `worker` / `capabilities`
+宣言から導出される。プラグインのファイルは
+`<data>/hub/plugins/<id>/` に置き、`plugin.json` と、マニフェストが宣言した
+自己完結の UI エントリ（`ui.entry`）または背景 worker の単一スクリプト
+（`worker.entry`）だけをコピーする。`plugin_kv` はプラグインごとに名前空間を
+分けた可変 JSON ストアで、イベントログや同期対象には含めない。
 
 ## 2. 正データと派生カラム
 

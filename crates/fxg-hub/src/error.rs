@@ -18,4 +18,16 @@ pub enum HubError {
     /// The secret ID or value is invalid
     #[error("invalid secret: {0}")]
     SecretInvalid(String),
+    /// Plugin manifest / filesystem payload is invalid
+    #[error("invalid plugin: {0}")]
+    PluginInvalid(String),
+    /// Plugin is not installed, disabled, or has no active contribution
+    #[error("plugin not found: {0}")]
+    PluginNotFound(String),
+    /// Plugin is installed but lacks the capability required for this operation
+    #[error("plugin is not allowed to do this: {0}")]
+    PluginForbidden(String),
+    /// A plugin worker RPC call failed
+    #[error("plugin RPC failed: {0}")]
+    PluginRpc(String),
 }

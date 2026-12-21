@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Generative UI</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 12px;
+        background: transparent;
+        color: var(--foreground, #1f1f1f);
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .card {
+        border: 1px solid var(--border, #d0d7de);
+        border-radius: 10px;
+        background: var(--card, #ffffff);
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .body {
+        margin: 0;
+        color: var(--muted-foreground, #666666);
+        white-space: pre-wrap;
+      }
+      .options {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      button {
+        border: 1px solid var(--border, #cccccc);
+        border-radius: 8px;
+        background: var(--card, #ffffff);
+        color: inherit;
+        padding: 7px 10px;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) {
+        background: var(--accent, #f2f2f2);
+      }
+      button.primary {
+        border-color: var(--primary, #2563eb);
+        background: var(--primary, #2563eb);
+        color: var(--primary-foreground, #ffffff);
+        text-align: center;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .option {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .option small {
+        color: var(--muted-foreground, #666666);
+        font-size: 11px;
+      }
+      .status {
+        margin: 0;
+        min-height: 1.2em;
+        color: var(--muted-foreground, #666666);
+        font-size: 12px;
+      }
+      .error {
+        color: var(--destructive, #b42318);
+      }
+      .ok {
+        color: var(--ok, #1a7f37);
+      }
+      .muted {
+        color: var(--muted-foreground, #666666);
+      }
+      pre {
+        margin: 0;
+        padding: 8px;
+        overflow-x: auto;
+        border: 1px solid var(--border, #cccccc);
+        border-radius: 8px;
+        background: var(--muted, #f6f8fa);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .pill {
+        border: 1px solid var(--border, #cccccc);
+        border-radius: 999px;
+        padding: 2px 8px;
+        color: var(--muted-foreground, #666666);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="root"></main>
+
+    <script>
+      (function () {
+        "use strict";
+        /** @type {MessagePort | null} */
+        var port = null;
+        var nextId = 1;
+        /** @type {Map<string, {resolve: (value: any) => void, reject: (error: Error) => void}>} */
+        var pending = new Map();
+        /** @type {{ sessionId: string | null, chatBlock: { language: string, source: string, title: string } | null } | null} */
+        var context = null;
+        var root = document.getElementById("root");
+        var resizeQueued = false;
+
+        var EXAMPLE = JSON.stringify(
+          {
+            title: "Pick a next step",
+            body: "Choose what the agent should do next.",
+            options: [
+              {
+                label: "Run tests",
+                description: "Ask the agent to test the branch",
+                reply: "Run the tests and fix failures.",
+              },
+              { label: "Summarize changes", reply: "Summarize the changes in this branch." },
+            ],
+          },
+          null,
+          2,
+        );
+
+        function scheduleResize() {
+          if (resizeQueued || !port) return;
+          resizeQueued = true;
+          requestAnimationFrame(function () {
+            resizeQueued = false;
+            if (!port) return;
+            var height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+            port.postMessage({ type: "fxg-plugin:resize", height: height });
+          });
+        }
+
+        function call(method, params) {
+          return new Promise(function (resolve, reject) {
+            if (!port) {
+              reject(new Error("host bridge is not connected"));
+              return;
+            }
+            var id = String(nextId++);
+            pending.set(id, { resolve: resolve, reject: reject });
+            port.postMessage({ type: "fxg-plugin:rpc", id: id, method: method, params: params });
+          });
+        }
+
+        function el(tag, className, text) {
+          var node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text !== undefined && text !== null) node.textContent = String(text);
+          return node;
+        }
+
+        function setStatus(node, message, tone) {
+          node.textContent = message || "";
+          node.className = "status" + (tone ? " " + tone : "");
+          scheduleResize();
+        }
+
+        function parseCard(source) {
+          var parsed;
+          try {
+            parsed = JSON.parse(source);
+          } catch (error) {
+            throw new Error("The ```ui block is not valid JSON: " + error.message);
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("The ```ui block must be a JSON object.");
+          }
+          var options = Array.isArray(parsed.options) ? parsed.options : [];
+          return {
+            title: typeof parsed.title === "string" ? parsed.title : "Generative UI",
+            body: typeof parsed.body === "string" ? parsed.body : "",
+            options: options
+              .filter(function (option) {
+                return option && typeof option === "object" && typeof option.reply === "string";
+              })
+              .map(function (option) {
+                return {
+                  label:
+                    typeof option.label === "string" && option.label ? option.label : option.reply,
+                  description: typeof option.description === "string" ? option.description : "",
+                  reply: option.reply,
+                };
+              }),
+          };
+        }
+
+        function renderChatBlock() {
+          root.replaceChildren();
+          var block = context && context.chatBlock;
+          if (!block) return;
+          var card;
+          try {
+            card = parseCard(block.source);
+          } catch (error) {
+            var broken = el("div", "card");
+            broken.appendChild(el("p", "title", "Invalid Generative UI block"));
+            broken.appendChild(el("p", "body error", error.message));
+            root.appendChild(broken);
+            scheduleResize();
+            return;
+          }
+
+          var panel = el("div", "card");
+          panel.appendChild(el("h2", "title", card.title));
+          if (card.body) panel.appendChild(el("p", "body", card.body));
+
+          var status = el("p", "status");
+          var options = el("div", "options");
+          var buttons = [];
+
+          card.options.forEach(function (option) {
+            var button = el("button", "option");
+            button.type = "button";
+            button.appendChild(el("span", "", option.label));
+            if (option.description) button.appendChild(el("small", "", option.description));
+            button.addEventListener("click", async function () {
+              buttons.forEach(function (entry) {
+                entry.disabled = true;
+              });
+              setStatus(status, "Queueing reply…");
+              var notes = [];
+              try {
+                await call("worker.call", {
+                  method: "record_choice",
+                  params: {
+                    label: option.label,
+                    reply: option.reply,
+                    session_id: context ? context.sessionId : null,
+                  },
+                });
+              } catch (error) {
+                notes.push("worker unavailable: " + error.message);
+              }
+              try {
+                await call("composer.queue", { text: option.reply });
+                setStatus(
+                  status,
+                  "Queued in the composer — review it and press Send." +
+                    (notes.length ? " (" + notes.join("; ") + ")" : ""),
+                  "ok",
+                );
+              } catch (error) {
+                setStatus(status, error.message, "error");
+                buttons.forEach(function (entry) {
+                  entry.disabled = false;
+                });
+              }
+              scheduleResize();
+            });
+            buttons.push(button);
+            options.appendChild(button);
+          });
+
+          if (card.options.length === 0) {
+            panel.appendChild(el("p", "body muted", "This card has no reply options."));
+          } else {
+            panel.appendChild(options);
+          }
+          panel.appendChild(status);
+          root.appendChild(panel);
+          scheduleResize();
+        }
+
+        async function refreshStats() {
+          var output = document.getElementById("stats-output");
+          if (!output) return;
+          output.textContent = "Loading…";
+          try {
+            var stats = await call("worker.call", { method: "stats", params: {} });
+            output.textContent = JSON.stringify(stats);
+            output.className = "muted";
+          } catch (error) {
+            output.textContent = error.message;
+            output.className = "muted error";
+          }
+          scheduleResize();
+        }
+
+        function renderPanel() {
+          root.replaceChildren();
+          var panel = el("div", "card");
+          var heading = el("div", "row");
+          heading.appendChild(el("h2", "title", "Generative UI"));
+          heading.appendChild(el("span", "pill", "```ui"));
+          panel.appendChild(heading);
+          panel.appendChild(
+            el(
+              "p",
+              "body",
+              "Assistant messages containing a ```ui fenced block are rendered as interactive cards in the chat timeline. Clicking an option calls the plugin worker and queues the reply text into the composer.",
+            ),
+          );
+          panel.appendChild(el("p", "body muted", "Example block:"));
+          panel.appendChild(el("pre", "", "```ui\n" + EXAMPLE + "\n```"));
+          panel.appendChild(
+            el("p", "body muted", "Worker stats (fxg.rpc.handle via worker.call):"),
+          );
+          var output = el("pre", "muted", "Not loaded");
+          output.id = "stats-output";
+          panel.appendChild(output);
+          var row = el("div", "row");
+          var button = el("button", "primary", "Call worker stats");
+          button.type = "button";
+          button.addEventListener("click", function () {
+            void refreshStats();
+          });
+          row.appendChild(button);
+          panel.appendChild(row);
+          root.appendChild(panel);
+          scheduleResize();
+        }
+
+        window.addEventListener("message", function (event) {
+          var data = event.data;
+          if (!data || data.type !== "fxg-plugin:init") return;
+          port = event.ports[0];
+          if (!port) return;
+          context = data.context || { sessionId: null, chatBlock: null };
+          port.onmessage = function (messageEvent) {
+            var message = messageEvent.data;
+            if (!message || message.type !== "fxg-plugin:rpc-result") return;
+            var entry = pending.get(message.id);
+            if (!entry) return;
+            pending.delete(message.id);
+            if (message.ok) {
+              entry.resolve(message.result);
+            } else {
+              var code = message.error && message.error.code ? message.error.code + ": " : "";
+              var text =
+                message.error && message.error.message ? message.error.message : "request failed";
+              entry.reject(new Error(code + text));
+            }
+          };
+          port.start();
+          if (context.chatBlock) {
+            renderChatBlock();
+          } else {
+            renderPanel();
+          }
+          scheduleResize();
+        });
+
+        if (typeof ResizeObserver !== "undefined") {
+          new ResizeObserver(scheduleResize).observe(document.body);
+        }
+        window.addEventListener("load", scheduleResize);
+      })();
+    </script>
+  </body>
+</html>

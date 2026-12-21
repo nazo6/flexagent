@@ -17,6 +17,8 @@ pub mod api;
 mod draft_blobs;
 mod error;
 pub mod hub;
+mod plugin_runtime;
+mod plugins;
 mod process;
 pub mod push;
 pub mod state;

@@ -326,6 +326,21 @@ export class ComposerDraftStore {
     this.#schedule(scope, draftId);
   }
 
+  /**
+   * Appends reply text to the active draft (creating the first draft when the
+   * composer is empty). Used by plugin `composer.queue` bridge calls; the user
+   * still reviews and sends the message from the composer.
+   */
+  queueText(scope: string, text: string): void {
+    const active = this.activeDraft(scope);
+    if (active === null) {
+      this.setText(scope, null, text);
+      return;
+    }
+    const body = active.body.trimEnd();
+    this.setText(scope, active.draft_id, body === "" ? text : `${body}\n${text}`);
+  }
+
   /** Updates the display title locally and schedules a debounced save. */
   rename(scope: string, draftId: string, title: string): void {
     const drafts = this.list(scope);

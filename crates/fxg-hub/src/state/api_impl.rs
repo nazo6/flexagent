@@ -33,6 +33,22 @@ impl HubState {
     /// Executes a command from Client WS or REST and returns a `CommandResult`.
     pub(crate) async fn dispatch_command(&self, command: ClientCommand) -> CommandResult {
         let command_id = command.command_id().to_owned();
+        if let ClientCommand::SendPrompt {
+            session_id,
+            input,
+            client_source,
+            ..
+        } = &command
+            && let Some(reason) = self
+                .plugin_runtime()
+                .check_prompt_before_send(session_id, input, client_source)
+                .await
+        {
+            return command_failure(
+                command_id,
+                ApiError::from_code(fxg_protocol::common::ErrorCode::Forbidden, reason),
+            );
+        }
         let (node_id, message) = match &command {
             ClientCommand::SendPrompt {
                 session_id,

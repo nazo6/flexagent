@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT manifest_json, granted_permissions_json, enabled AS \"enabled: bool\",\n               installed_at, updated_at\n          FROM plugins\n         ORDER BY installed_at ASC, id ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "manifest_json",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plugins",
+            "name": "manifest_json"
+          }
+        }
+      },
+      {
+        "name": "granted_permissions_json",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plugins",
+            "name": "granted_permissions_json"
+          }
+        }
+      },
+      {
+        "name": "enabled: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "plugins",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "name": "installed_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "plugins",
+            "name": "installed_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "plugins",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b4aa21eb9c342faf23d31cfeee4572e39c88c9c71e12ad082c027c9cfbb8ec66"
+}

@@ -23,6 +23,7 @@ use tokio::sync::{broadcast, watch};
 use crate::api::{ApiError, ClientEvent, ClientInfo};
 use crate::error::HubError;
 use crate::hub::NodeHub;
+use crate::plugin_runtime::PluginRuntimeManager;
 use crate::push::{PushService, RunningTurns};
 
 /// Broadcast capacity for Client WS / Node Hub delivery.
@@ -57,6 +58,8 @@ struct HubInner {
     options: HubOptions,
     client_events: broadcast::Sender<ClientEvent>,
     push: PushService,
+    /// Embedded QuickJS workers for background plugins.
+    plugin_runtime: PluginRuntimeManager,
     /// Sessions whose current turn has been observed as `Running` (completion notifications).
     running_turns: RunningTurns,
     diagnostics_counters: std::sync::Arc<DiagnosticsCounters>,
@@ -118,6 +121,13 @@ impl HubState {
             .into_iter()
             .map(|session_id| session_id.as_str().to_owned()),
         );
+        let plugin_runtime = PluginRuntimeManager::new(
+            db.clone(),
+            options.paths.clone(),
+            tokio::runtime::Handle::current(),
+        );
+        let installed_plugins = fxg_db::plugins::list_plugins(db.pool()).await?;
+        plugin_runtime.sync_installed(&installed_plugins);
         Ok(Self {
             inner: Arc::new(HubInner {
                 db,
@@ -126,6 +136,7 @@ impl HubState {
                 options,
                 client_events,
                 push,
+                plugin_runtime,
                 running_turns,
                 diagnostics_counters: std::sync::Arc::new(DiagnosticsCounters::new()),
                 shutdown_tx: std::sync::OnceLock::new(),
@@ -136,6 +147,11 @@ impl HubState {
     /// `hub.db`.
     pub fn db(&self) -> &Db {
         &self.inner.db
+    }
+
+    /// Background plugin worker supervisor.
+    pub(crate) fn plugin_runtime(&self) -> &PluginRuntimeManager {
+        &self.inner.plugin_runtime
     }
 
     /// Node connection registry.
@@ -227,5 +243,6 @@ impl HubState {
 }
 
 mod api_impl;
+mod plugins;
 mod sessions;
 pub(crate) mod settings;

@@ -251,6 +251,16 @@ impl From<crate::error::HubError> for ApiError {
             crate::error::HubError::SecretInvalid(message) => {
                 Self::from_code(ErrorCode::SecretInvalid, message)
             }
+            crate::error::HubError::PluginInvalid(message) => {
+                Self::from_code(ErrorCode::ConfigInvalid, message)
+            }
+            crate::error::HubError::PluginNotFound(message) => Self::not_found(message),
+            crate::error::HubError::PluginForbidden(message) => {
+                Self::from_code(ErrorCode::PermissionDenied, message)
+            }
+            crate::error::HubError::PluginRpc(message) => {
+                Self::new(StatusCode::BAD_GATEWAY, ErrorCode::HubError, message)
+            }
             other => Self::internal(other),
         }
     }

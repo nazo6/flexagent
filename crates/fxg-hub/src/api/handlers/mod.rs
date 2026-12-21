@@ -6,6 +6,7 @@ pub(crate) mod agent_usage;
 pub(crate) mod agents;
 pub(crate) mod drafts;
 pub(crate) mod nodes;
+pub(crate) mod plugins;
 pub(crate) mod projects;
 pub(crate) mod sessions;
 pub(crate) mod settings;

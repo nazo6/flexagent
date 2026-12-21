@@ -262,6 +262,34 @@ pub fn client_router(hub: HubState, options: ClientApiOptions) -> Router {
                 .patch(handlers::drafts::update_draft)
                 .delete(handlers::drafts::delete_draft),
         )
+        .route("/api/v1/plugins", get(handlers::plugins::list_plugins))
+        .route(
+            "/api/v1/plugins/inspect",
+            post(handlers::plugins::inspect_plugin),
+        )
+        .route(
+            "/api/v1/plugins/install",
+            post(handlers::plugins::install_plugin),
+        )
+        .route(
+            "/api/v1/plugins/{plugin_id}",
+            axum::routing::patch(handlers::plugins::update_plugin)
+                .delete(handlers::plugins::delete_plugin),
+        )
+        .route(
+            "/api/v1/plugins/{plugin_id}/ui",
+            get(handlers::plugins::plugin_ui),
+        )
+        .route(
+            "/api/v1/plugins/{plugin_id}/kv/{key}",
+            get(handlers::plugins::plugin_kv_get).put(handlers::plugins::plugin_kv_set),
+        )
+        .route(
+            "/api/v1/plugins/{plugin_id}/rpc",
+            post(handlers::plugins::plugin_rpc).layer(DefaultBodyLimit::max(
+                fxg_protocol::plugin::PLUGIN_RPC_PAYLOAD_MAX_BYTES + 8 * 1024,
+            )),
+        )
         .route(
             "/api/v1/projects/{project_id}/worktrees",
             get(handlers::projects::list_worktrees)

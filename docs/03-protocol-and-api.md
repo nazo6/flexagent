@@ -239,7 +239,8 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
   （CSWSH 対策）。
 - 監査ログは、セッション起動、承認 / 質問の解決、kill switch、ノード停止、
   Worktree 操作、プロジェクト紐付け、エージェント管理、ノードトークン、
-  認証トークン再生成、設定更新、ペアリング、秘密管理を
+  認証トークン再生成、設定更新、ペアリング、秘密管理、プラグインの
+  インストール / 更新 / アンインストールを
   記録する。プロンプト送信は `UserMessage` イベントとして `session_events` に残す。
 
 ### 3.1 REST API
@@ -259,6 +260,39 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 | `GET/PATCH /api/v1/hub/settings`     | ハブ設定（VAPID subject）。                                                            |
 | `POST /api/v1/system/kill-switch`    | `{ reason }`。全ノードへ `KillAllSessions` を配信し、`{ notified_nodes }` を返す。     |
 | `POST /api/v1/system/shutdown`       | ハブの graceful shutdown。ノードは制御 API の `POST /api/v1/control/shutdown` を使う。 |
+
+#### プラグイン（ハブのみ）
+
+型の正は `crates/fxg-protocol/src/plugin.rs` です。プラグインはハブにだけ
+インストールされ、マニフェストは `plugin.json`（`ui.entry` / `worker.entry` として
+宣言したファイルのみをサイズ上限付きでコピーする）。`ui` / `worker` /
+`capabilities` の宣言から要求権限を導出し、付与権限はインストール時にその部分集合
+として選び、後から `PATCH` で取り消せる。`permissions` を直接書く旧形式は受け付けない。
+
+| Method / Path                                | 内容                                                                                                                                                                                |
+| :------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/plugins`                        | インストール済みプラグインの一覧（マニフェスト・導出した要求権限・付与権限・有効状態）。                                                                                            |
+| `POST /api/v1/plugins/inspect`               | `{ path }` のローカルディレクトリから `plugin.json` を読み検証（インストールしない）。`{ manifest, requested_permissions }` を返す。                                                |
+| `POST /api/v1/plugins/install`               | `{ path, granted_permissions }`。宣言ファイルをコピーして登録（`201`）。未要求の権限や他プラグインと重複する chat block 言語は拒否。                                                |
+| `PATCH /api/v1/plugins/:plugin_id`           | `{ enabled?, granted_permissions? }`。有効化 / 権限変更（要求権限の部分集合のみ）。                                                                                                 |
+| `DELETE /api/v1/plugins/:plugin_id`          | 台帳・KV・プラグインディレクトリを削除（`204`）。                                                                                                                                   |
+| `GET /api/v1/plugins/:plugin_id/ui`          | 有効かつ `ui.panel`、または `ui.chat_block`（chat block 宣言あり）付与済みのとき宣言 UI を `text/html` で返す。CSP は `default-src 'none'; connect-src 'none'` を含み、`no-store`。 |
+| `GET/PUT /api/v1/plugins/:plugin_id/kv/:key` | プラグイン専用 KV（JSON 値、64 KiB 上限）。有効かつ `storage` 付与済みのときのみ。                                                                                                  |
+| `POST /api/v1/plugins/:plugin_id/rpc`        | `{ method, params }`。有効・`background` 付与済みで worker が動いているとき、`fxg.rpc.handle` 登録済みの同期 handler を呼ぶ。引数 64 KiB / 結果 256 KiB / 1.5 秒タイムアウト。      |
+
+ハブ API は他のエンドポイントと同じトークン認証・Host 検証の対象。KV・RPC・UI 配信は
+サーバー側でも付与権限と有効状態を検査する。ホストブリッジ経由のセッション読み取りや
+`composer.queue` は Web UI 側でも付与権限を検査する。
+
+マニフェストは `ui`（`title`、`entry`、`chat_blocks`）、`worker`（`runtime`、
+`entry`、`events`、`hooks`）、`capabilities`（`storage`、`sessions`、`composer`）で
+構成する。PoC の `worker.runtime` は `quickjs` のみ、イベントは
+`session.event_appended`、フックは `prompt.before_send` のみを扱う。UI は
+`ui.panel`、chat block は `ui.chat_block`、worker は `background`、イベント購読は
+`events.subscribe`、フックは `hooks.prompt.before_send`、KV は `storage`、
+セッション読み取りは `sessions.read`、コンポーザー追記は `composer.queue` の
+権限に対応する。イベント配信は fire-and-forget、`prompt.before_send` は
+タイムアウト/失敗時に許可する。イベント適用の途中で履歴を書き換えるフックは持たない。
 
 #### プロジェクト / Worktree / ノード
 

@@ -6,8 +6,10 @@
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import HistoryIcon from "@lucide/svelte/icons/history";
+  import PuzzleIcon from "@lucide/svelte/icons/puzzle";
   import SearchIcon from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
+  import { pluginStore } from "#lib/plugins/store.svelte.ts";
 
   interface Props {
     onNavigate?: () => void;
@@ -18,6 +20,18 @@
   let open = $state(false);
 
   const path = $derived(page.url.pathname);
+
+  const pluginItems = $derived(
+    pluginStore.uiPanels.map((plugin) => {
+      const href = `/plugins/${encodeURIComponent(plugin.manifest.id)}`;
+      return {
+        href,
+        label: plugin.manifest.ui?.title ?? plugin.manifest.name,
+        icon: PuzzleIcon,
+        active: path === href,
+      };
+    }),
+  );
 
   const items = $derived([
     {
@@ -38,6 +52,7 @@
       icon: SearchIcon,
       active: path.startsWith("/search"),
     },
+    ...pluginItems,
     {
       href: "/settings",
       label: m.shell_settings(),

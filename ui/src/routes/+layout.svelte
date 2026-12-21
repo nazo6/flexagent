@@ -1,6 +1,6 @@
 <script lang="ts">
   import { beforeNavigate, goto } from "$app/navigation";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import "../app.css";
   import AppShell from "#lib/components/layout/AppShell.svelte";
   import BrandIcon from "#lib/components/BrandIcon.svelte";
@@ -8,6 +8,7 @@
   import TokenDialog from "#lib/components/TokenDialog.svelte";
   import { Button } from "#lib/components/ui/button/index.ts";
   import { Toaster } from "#lib/components/ui/sonner/index.ts";
+  import { pluginStore } from "#lib/plugins/store.svelte.ts";
   import { connection, initApp, sync } from "#lib/stores/app.svelte.ts";
   import { problems, type AppProblem } from "#lib/stores/problems.svelte.ts";
   import { motion } from "#lib/motion.svelte.ts";
@@ -59,6 +60,12 @@
     const disposeViewport = initViewport();
     void initApp();
     return disposeViewport;
+  });
+
+  $effect(() => {
+    if (connection.authenticated) {
+      untrack(() => void pluginStore.load());
+    }
   });
 
   /**

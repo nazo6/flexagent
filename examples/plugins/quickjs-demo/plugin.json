@@ -1,0 +1,17 @@
+{
+  "id": "quickjs-demo",
+  "name": "QuickJS Demo",
+  "version": "0.1.0",
+  "api_version": 1,
+  "description": "PoC background plugin: counts applied session events, reads sessions, and blocks prompts containing BLOCK_ME.",
+  "worker": {
+    "runtime": "quickjs",
+    "entry": "worker.js",
+    "events": ["session.event_appended"],
+    "hooks": ["prompt.before_send"]
+  },
+  "capabilities": {
+    "storage": true,
+    "sessions": ["read"]
+  }
+}

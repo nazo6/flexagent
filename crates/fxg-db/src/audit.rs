@@ -68,6 +68,8 @@ pub mod actions {
     pub const AUTH_TOKEN_ROTATE: AuditAction = AuditAction::AuthTokenRotate;
     /// Settings updated
     pub const SETTINGS_UPDATE: AuditAction = AuditAction::SettingsUpdate;
+    /// Plugin installed / updated / uninstalled
+    pub const PLUGIN_MANAGE: AuditAction = AuditAction::PluginManage;
     /// Hub pairing updated / cleared
     pub const PAIRING_UPDATE: AuditAction = AuditAction::PairingUpdate;
     /// Secret created / updated / deleted / rotated

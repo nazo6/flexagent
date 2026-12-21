@@ -1473,6 +1473,153 @@ export type PlanEntry = {
 	status: string,
 };
 
+/**  Hub capabilities requested by the plugin's UI and worker. */
+export type PluginCapabilities = {
+	/**  Read and write the plugin's private key-value storage. */
+	storage?: boolean,
+	/**  Session capabilities requested by the plugin. */
+	sessions?: string[],
+	/**  Composer capabilities requested by the plugin. */
+	composer?: string[],
+};
+
+/**
+ *  One fenced chat block language rendered by a plugin inside assistant
+ *  messages.
+ */
+export type PluginChatBlock = {
+	/**  Markdown fence info language (lowercase ASCII letters, digits, `-`, `_`) */
+	language: string,
+	/**  Optional title shown above the embedded block */
+	title?: string,
+};
+
+/**  ID of a hub-installed plugin (also its directory name under `<data>/hub/plugins`). */
+export type PluginId = string;
+
+/**  `POST /api/v1/plugins/inspect` request. */
+export type PluginInspectRequest = {
+	/**  Plugin directory path on the hub machine (`plugin.json` plus declared files) */
+	path: string,
+};
+
+/**  `POST /api/v1/plugins/inspect` response. */
+export type PluginInspectResponse = {
+	/**  Parsed and validated manifest */
+	manifest: PluginManifest,
+	/**  Permissions derived from the manifest declarations */
+	requested_permissions: string[],
+};
+
+/**  `POST /api/v1/plugins/install` request. */
+export type PluginInstallRequest = {
+	/**  Plugin directory path on the hub machine */
+	path: string,
+	/**  Permissions the user approved at install time (subset of requested) */
+	granted_permissions: string[],
+};
+
+/**  `GET /api/v1/plugins/{plugin_id}/kv/{key}` response. */
+export type PluginKvGetResponse = {
+	/**  Stored JSON value, or `None` when the key does not exist */
+	value: RawJson | null,
+};
+
+/**  `PUT /api/v1/plugins/{plugin_id}/kv/{key}` request. */
+export type PluginKvSetRequest = {
+	/**  JSON value to store (must serialize to at most 64 KiB) */
+	value: RawJson,
+};
+
+/**  `GET /api/v1/plugins` response. */
+export type PluginListResponse = {
+	/**  Installed plugins, oldest first */
+	plugins: PluginSummary[],
+};
+
+/**  Contents of `plugin.json` (the plugin manifest). */
+export type PluginManifest = {
+	/**  Stable plugin identifier (lowercase ASCII, digits, `-`, `_`). */
+	id: PluginId,
+	/**  Display name */
+	name: string,
+	/**  Plugin version */
+	version: string,
+	/**  Plugin API version (`PLUGIN_API_VERSION`) */
+	api_version: number,
+	/**  Short description */
+	description?: string,
+	/**  Optional sandboxed UI (panel and/or chat blocks). */
+	ui?: PluginUi | null,
+	/**  Optional background script worker. */
+	worker?: PluginWorker | null,
+	/**  Hub capabilities the plugin requests; the user may grant a subset. */
+	capabilities?: PluginCapabilities,
+};
+
+/**  `POST /api/v1/plugins/{plugin_id}/rpc` request. */
+export type PluginRpcRequest = {
+	/**  Handler method name registered with `fxg.rpc.handle` in the worker */
+	method: string,
+	/**  JSON value passed to the handler */
+	params: RawJson,
+};
+
+/**  `POST /api/v1/plugins/{plugin_id}/rpc` response. */
+export type PluginRpcResponse = {
+	/**  JSON value returned by the worker handler */
+	result: RawJson,
+};
+
+/**  Installed plugin summary returned by the hub API. */
+export type PluginSummary = {
+	/**  Parsed manifest (declarations that imply the requested permissions) */
+	manifest: PluginManifest,
+	/**  Permissions derived from the manifest declarations */
+	requested_permissions: string[],
+	/**  Permissions currently granted by the user (subset of `requested_permissions`) */
+	granted_permissions: string[],
+	/**  Whether the plugin is enabled */
+	enabled: boolean,
+	/**  Install time (Unix epoch ms) */
+	installed_at: number,
+	/**  Last metadata change time (Unix epoch ms) */
+	updated_at: number,
+};
+
+/**
+ *  UI contribution declared in the manifest. The HTML entry can serve both
+ *  the dedicated panel and every declared chat block language.
+ */
+export type PluginUi = {
+	/**  Title shown in navigation and as the panel heading. */
+	title: string,
+	/**  Self-contained HTML file in the plugin root (default `index.html`) */
+	entry?: string,
+	/**  Fenced chat block languages this UI renders inside the timeline. */
+	chat_blocks?: PluginChatBlock[],
+};
+
+/**  `PATCH /api/v1/plugins/{plugin_id}` request. */
+export type PluginUpdateRequest = {
+	/**  Enable / disable the plugin */
+	enabled: boolean | null,
+	/**  Update granted permissions (subset of the manifest's requested permissions) */
+	granted_permissions: string[] | null,
+};
+
+/**  Background script worker declaration (`plugin.json` `worker`). */
+export type PluginWorker = {
+	/**  Script runtime kind */
+	runtime: string,
+	/**  Entry script file in the plugin root (single `.js` file, no path separators) */
+	entry: string,
+	/**  Hub event topics this worker subscribes to. */
+	events?: string[],
+	/**  Synchronous hooks this worker participates in. */
+	hooks?: string[],
+};
+
 /**  `POST /api/v1/nodes/{node_id}/agents/{agent_id}/probe` request. */
 export type ProbeAgentRequest = {
 	/**  Working directory used to create the temporary ACP session */

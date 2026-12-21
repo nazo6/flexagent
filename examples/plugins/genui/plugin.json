@@ -1,0 +1,26 @@
+{
+  "id": "genui",
+  "name": "Generative UI",
+  "version": "0.1.0",
+  "api_version": 1,
+  "description": "PoC Generative UI plugin: renders ```ui fenced blocks in assistant messages as interactive cards, calls its QuickJS worker for data, and queues reply text into the composer.",
+  "ui": {
+    "title": "Generative UI",
+    "entry": "index.html",
+    "chat_blocks": [
+      {
+        "language": "ui",
+        "title": "Generative UI card"
+      }
+    ]
+  },
+  "worker": {
+    "runtime": "quickjs",
+    "entry": "worker.js"
+  },
+  "capabilities": {
+    "storage": true,
+    "sessions": ["read"],
+    "composer": ["queue"]
+  }
+}

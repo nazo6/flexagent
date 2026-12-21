@@ -49,6 +49,8 @@ pub const SECRETS_DIR_NAME: &str = "secrets";
 pub const WORKTREES_DIR_NAME: &str = "worktrees";
 /// Directory holding shared composer-draft attachment blobs.
 pub const DRAFT_BLOBS_DIR_NAME: &str = "drafts/blobs";
+/// Directory holding hub-installed plugins (`<data>/hub/plugins`).
+pub const PLUGINS_DIR_NAME: &str = "plugins";
 
 /// Execution role of a process (and owner of its paths).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -266,6 +268,11 @@ impl Paths {
     /// Content-addressed draft attachment directory (`<data>/<role>/drafts/blobs`).
     pub fn drafts_blobs_dir(&self) -> PathBuf {
         self.data_dir().join(DRAFT_BLOBS_DIR_NAME)
+    }
+
+    /// Hub-installed plugin directory (`<data>/hub/plugins`).
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.data_dir().join(PLUGINS_DIR_NAME)
     }
 
     /// Web Push VAPID key pair (`<data>/<role>/vapid.json`).

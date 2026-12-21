@@ -65,6 +65,7 @@
       { id: "general", label: m.settings_tab_general() },
       { id: "process", label: m.settings_tab_process() },
       { id: "tokens", label: m.settings_tab_tokens() },
+      { id: "plugins", label: m.settings_tab_plugins() },
       { id: "audit", label: m.settings_tab_audit() },
     ],
     node: [
