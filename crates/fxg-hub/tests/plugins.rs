@@ -3,10 +3,12 @@
 
 use fxg_hub::Hub;
 use fxg_hub::state::HubOptions;
+use fxg_protocol::client_api::SendPromptRequest;
+use fxg_protocol::common::{ClientSource, CommandResult, PromptInput};
 use fxg_protocol::paths::{Paths, Role};
 use fxg_protocol::plugin::{
-    PluginInstallRequest, PluginKvGetResponse, PluginListResponse, PluginManifest,
-    PluginPermission, PluginSummary, PluginUpdateRequest,
+    PluginHook, PluginInstallRequest, PluginKvGetResponse, PluginListResponse, PluginManifest,
+    PluginPermission, PluginRuntimeKind, PluginSummary, PluginUpdateRequest,
 };
 use reqwest::{Method, StatusCode, header};
 
@@ -312,6 +314,149 @@ async fn plugin_lifecycle_enforces_permissions_and_serves_isolated_ui() {
     )
     .await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quickjs_background_plugin_starts_and_blocks_prompts() {
+    let (home, server) = start_hub().await;
+    let token = auth_token(&home);
+    let http = reqwest::Client::new();
+    let base = format!("http://{}", server.listen_addr());
+    let source = tempfile::tempdir().expect("plugin dir");
+    std::fs::write(
+        source.path().join("plugin.json"),
+        r#"{
+  "id": "quickjs-blocker",
+  "name": "QuickJS Blocker",
+  "version": "0.1.0",
+  "api_version": 1,
+  "permissions": ["background", "storage", "hooks.prompt.before_send"],
+  "runtime": { "kind": "quickjs", "entry": "worker.js" },
+  "hooks": ["prompt.before_send"]
+}"#,
+    )
+    .expect("write manifest");
+    std::fs::write(
+        source.path().join("worker.js"),
+        r#"
+fxg.storage.set("started", true);
+function onPromptBeforeSend(prompt) {
+  if (prompt.text.includes("BLOCK_ME")) {
+    return { allow: false, reason: "test block" };
+  }
+  return { allow: true };
+}
+"#,
+    )
+    .expect("write script");
+    let path = source.path().to_string_lossy().into_owned();
+
+    let installed = request(
+        &http,
+        Method::POST,
+        format!("{base}/api/v1/plugins/install"),
+        &token,
+        Some(&PluginInstallRequest {
+            path,
+            granted_permissions: vec![
+                PluginPermission::Background,
+                PluginPermission::Storage,
+                PluginPermission::HooksPromptBeforeSend,
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(installed.status(), StatusCode::CREATED);
+    let summary: PluginSummary = installed.json().await.expect("summary");
+    assert_eq!(
+        summary
+            .manifest
+            .runtime
+            .as_ref()
+            .map(|runtime| &runtime.kind),
+        Some(&PluginRuntimeKind::QuickJs)
+    );
+    assert_eq!(summary.manifest.hooks, vec![PluginHook::PromptBeforeSend]);
+
+    // The QuickJS worker starts in the background and runs its top-level script.
+    let mut started = false;
+    for _ in 0..100 {
+        let response = request(
+            &http,
+            Method::GET,
+            format!("{base}/api/v1/plugins/quickjs-blocker/kv/started"),
+            &token,
+            None::<&()>,
+        )
+        .await;
+        if response.status() == StatusCode::OK {
+            let kv: PluginKvGetResponse = response.json().await.expect("kv");
+            if kv.value.map(|value| value.into_inner()) == Some(serde_json::json!(true)) {
+                started = true;
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(started, "QuickJS worker did not run the startup script");
+
+    let blocked = request(
+        &http,
+        Method::POST,
+        format!("{base}/api/v1/sessions/session-1/prompt"),
+        &token,
+        Some(&SendPromptRequest {
+            command_id: fxg_protocol::CommandId::new("cmd-blocked"),
+            input: PromptInput::text("please BLOCK_ME now"),
+            client_source: ClientSource::Web,
+        }),
+    )
+    .await;
+    assert_eq!(blocked.status(), StatusCode::OK);
+    let result: CommandResult = blocked.json().await.expect("blocked result");
+    assert!(!result.success);
+    let error = result.error.expect("error");
+    assert_eq!(error.code, fxg_protocol::common::ErrorCode::Forbidden);
+    assert!(
+        error.message.contains("QuickJS Blocker") && error.message.contains("test block"),
+        "unexpected hook error: {}",
+        error.message
+    );
+
+    // Disabling the plugin stops the worker; the prompt is no longer routed through it.
+    let disabled = request(
+        &http,
+        Method::PATCH,
+        format!("{base}/api/v1/plugins/quickjs-blocker"),
+        &token,
+        Some(&PluginUpdateRequest {
+            enabled: Some(false),
+            granted_permissions: None,
+        }),
+    )
+    .await;
+    assert_eq!(disabled.status(), StatusCode::OK);
+    let not_blocked = request(
+        &http,
+        Method::POST,
+        format!("{base}/api/v1/sessions/session-1/prompt"),
+        &token,
+        Some(&SendPromptRequest {
+            command_id: fxg_protocol::CommandId::new("cmd-allowed"),
+            input: PromptInput::text("please BLOCK_ME now"),
+            client_source: ClientSource::Web,
+        }),
+    )
+    .await;
+    assert_eq!(not_blocked.status(), StatusCode::OK);
+    let result: CommandResult = not_blocked.json().await.expect("result");
+    assert!(
+        result
+            .error
+            .as_ref()
+            .is_none_or(|error| !error.message.contains("Blocked by plugin")),
+        "disabled plugin should not block prompts"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

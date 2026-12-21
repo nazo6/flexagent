@@ -1478,7 +1478,7 @@ export type PluginId = string;
 
 /**  `POST /api/v1/plugins/inspect` request. */
 export type PluginInspectRequest = {
-	/**  Plugin directory path on the hub machine (`plugin.json` + `index.html`) */
+	/**  Plugin directory path on the hub machine (`plugin.json` plus declared files) */
 	path: string,
 };
 
@@ -1524,6 +1524,20 @@ export type PluginManifest = {
 	permissions?: string[],
 	/**  Optional UI panel contribution (requires `ui.panel` in `permissions`). */
 	ui?: PluginUiContribution | null,
+	/**  Optional background script runtime (requires `background` + worker file). */
+	runtime?: PluginRuntime | null,
+	/**  Hub event topics this plugin subscribes to (`events.subscribe`). */
+	events?: string[],
+	/**  Synchronous hooks this plugin participates in. */
+	hooks?: string[],
+};
+
+/**  Background script runtime declaration (`plugin.json` `runtime`). */
+export type PluginRuntime = {
+	/**  Script runtime kind */
+	kind: string,
+	/**  Entry script file in the plugin root (single `.js` file, no path separators) */
+	entry: string,
 };
 
 /**  Installed plugin summary returned by the hub API. */

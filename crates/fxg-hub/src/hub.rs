@@ -1840,6 +1840,8 @@ async fn apply_event_batch(
     // Newly inserted events. Notification targets are selected after all batches apply so the
     // running-turn state sees the whole message in order.
     let mut inserted_events: Vec<fxg_protocol::events::SessionEventEnvelope> = Vec::new();
+    // Inserted events with their hub cursor for background plugin subscribers.
+    let mut plugin_events: Vec<(fxg_protocol::events::SessionEventEnvelope, u64)> = Vec::new();
 
     for (session_id, batch) in batches {
         let acked_up_to_node_seq = batch.last().map(|event| event.node_seq).unwrap_or(0);
@@ -1865,6 +1867,7 @@ async fn apply_event_batch(
                             "broadcast a persisted event to clients"
                         );
                         inserted_events.push(event.clone());
+                        plugin_events.push((event.clone(), outcome.cursor));
                     }
                 }
                 if let Err(err) = state
@@ -1930,6 +1933,13 @@ async fn apply_event_batch(
                 );
             }
         }
+    }
+
+    // Background plugin subscribers observe newly applied events (fire-and-forget).
+    for (event, cursor) in &plugin_events {
+        state
+            .plugin_runtime()
+            .dispatch_session_event(event, *cursor);
     }
 
     // Web Push notifications for approvals, questions and finished turns.

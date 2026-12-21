@@ -282,6 +282,16 @@ Client API はハブだけが実装します。ノードは loopback の制御 A
 サーバー側でも付与権限を検査し、ホストブリッジ経由のセッション読み取りは
 Web UI 側で付与権限を検査する。
 
+マニフェストは UI だけでなく、背景実行の `runtime`（PoC は
+`{ "kind": "quickjs", "entry": "worker.js" }` のみ）、購読イベント
+`events`（`session.event_appended`）、同期フック `hooks`
+（`prompt.before_send`）を宣言できる。対応する権限はそれぞれ
+`background`、`events.subscribe`、`hooks.prompt.before_send` で、要求権限の
+部分集合だけを付与できる。有効化・権限更新・削除時はハブが該当 worker を
+停止し、有効かつ `background` 付与済みなら新しい設定で起動し直す。
+イベント配信は fire-and-forget、`prompt.before_send` はタイムアウト/失敗時に
+許可する。イベント適用の途中で履歴を書き換えるフックは持たない。
+
 #### プロジェクト / Worktree / ノード
 
 | Method / Path                                                      | 内容                                                                                                                                                   |

@@ -20,6 +20,7 @@ fxg-ui-assets = { workspace = true }
 http = "1.5.0"
 rand = { workspace = true }
 reqwest = { workspace = true }
+rquickjs = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

@@ -195,8 +195,9 @@ DDL・カラム・インデックスの正は `crates/fxg-db/migrations/` です
 （`node.db` の `plugins` / `plugin_kv` は単一スキーマ原則のための未使用テーブル）。
 台帳（`plugins`）は検証済みマニフェスト、ユーザーが付与した権限の部分集合、
 有効フラグを持つ。プラグインのファイルは
-`<data>/hub/plugins/<id>/{plugin.json,index.html}` に置き、`plugin.json` と
-自己完結の `index.html` だけをコピーする。`plugin_kv` はプラグインごとに名前空間を
+`<data>/hub/plugins/<id>/` に置き、`plugin.json` と、マニフェストが宣言した
+自己完結の `index.html`（UI）または背景 runtime の単一スクリプトファイルだけを
+コピーする。`plugin_kv` はプラグインごとに名前空間を
 分けた可変 JSON ストアで、イベントログや同期対象には含めない。
 
 ## 2. 正データと派生カラム

@@ -38,6 +38,12 @@
         return m.plugin_permission_sessions_read();
       case "storage":
         return m.plugin_permission_storage();
+      case "background":
+        return m.plugin_permission_background();
+      case "events.subscribe":
+        return m.plugin_permission_events_subscribe();
+      case "hooks.prompt.before_send":
+        return m.plugin_permission_hooks_prompt_before_send();
       default:
         return permission;
     }
@@ -51,6 +57,12 @@
         return m.plugin_permission_sessions_read_desc();
       case "storage":
         return m.plugin_permission_storage_desc();
+      case "background":
+        return m.plugin_permission_background_desc();
+      case "events.subscribe":
+        return m.plugin_permission_events_subscribe_desc();
+      case "hooks.prompt.before_send":
+        return m.plugin_permission_hooks_prompt_before_send_desc();
       default:
         return m.plugin_permission_unknown_desc();
     }
@@ -303,6 +315,24 @@
         </div>
         {#if (preview.description ?? "") !== ""}
           <p class="text-muted-foreground text-[12px]">{preview.description}</p>
+        {/if}
+        {#if preview.runtime}
+          <p class="text-muted-foreground font-mono text-[11px]">
+            {m.plugins_runtime_summary({
+              kind: preview.runtime.kind,
+              entry: preview.runtime.entry,
+            })}
+          </p>
+        {/if}
+        {#if (preview.events ?? []).length > 0}
+          <p class="text-muted-foreground font-mono text-[11px]">
+            {m.plugins_events_summary({ events: (preview.events ?? []).join(", ") })}
+          </p>
+        {/if}
+        {#if (preview.hooks ?? []).length > 0}
+          <p class="text-muted-foreground font-mono text-[11px]">
+            {m.plugins_hooks_summary({ hooks: (preview.hooks ?? []).join(", ") })}
+          </p>
         {/if}
         <div class="flex flex-col gap-1.5">
           <span class="text-muted-foreground text-[11px] font-semibold uppercase">

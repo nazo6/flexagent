@@ -34,7 +34,8 @@ impl HubState {
         request: &PluginInstallRequest,
         client: &ClientInfo,
     ) -> Result<PluginSummary, HubError> {
-        let (manifest, index_html, granted) = plugin_fs::inspect_install_request(request)?;
+        let (inspected, granted) = plugin_fs::inspect_install_request(request)?;
+        let manifest = inspected.manifest;
         let plugin_id = manifest.id.clone();
         if db_plugins::installed_plugin(self.db().pool(), &plugin_id)
             .await?
@@ -48,7 +49,8 @@ impl HubState {
         let dir = plugin_fs::write_installed_plugin(
             &self.options().paths.plugins_dir(),
             &manifest,
-            &index_html,
+            inspected.index_html.as_deref(),
+            inspected.runtime_script.as_deref(),
         )?;
         let summary = match db_plugins::insert_plugin(
             self.db().pool(),
@@ -66,6 +68,7 @@ impl HubState {
                 return Err(err.into());
             }
         };
+        self.plugin_runtime().sync_plugin(&summary);
         self.record_audit(
             fxg_db::audit::actions::PLUGIN_MANAGE,
             client,
@@ -108,6 +111,7 @@ impl HubState {
         .ok_or_else(|| {
             HubError::PluginNotFound(format!("plugin {} is not installed", plugin_id.as_str()))
         })?;
+        self.plugin_runtime().sync_plugin(&updated);
         self.record_audit(
             fxg_db::audit::actions::PLUGIN_MANAGE,
             client,
@@ -135,6 +139,7 @@ impl HubState {
                 plugin_id.as_str()
             )));
         }
+        self.plugin_runtime().stop_plugin(plugin_id.as_str());
         plugin_fs::remove_installed_plugin(&self.options().paths.plugins_dir(), plugin_id);
         self.record_audit(
             fxg_db::audit::actions::PLUGIN_MANAGE,

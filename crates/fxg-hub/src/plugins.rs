@@ -11,16 +11,19 @@ use std::path::{Path, PathBuf};
 
 use fxg_protocol::PluginId;
 use fxg_protocol::plugin::{
-    PLUGIN_MANIFEST_MAX_BYTES, PLUGIN_UI_MAX_BYTES, PluginInstallRequest, PluginManifest,
-    PluginPermission, PluginUiContribution,
+    PLUGIN_MANIFEST_MAX_BYTES, PLUGIN_SCRIPT_MAX_BYTES, PLUGIN_UI_MAX_BYTES, PluginInstallRequest,
+    PluginManifest, PluginPermission, PluginUiContribution, is_valid_plugin_script_entry,
 };
 
 use crate::error::HubError;
 
-/// Manifest and panel read from a local plugin directory.
+/// Manifest files read from a local plugin directory.
 pub(crate) struct InspectedPlugin {
     pub manifest: PluginManifest,
-    pub index_html: String,
+    /// Present when the manifest declares a UI panel.
+    pub index_html: Option<String>,
+    /// Present when the manifest declares a background runtime.
+    pub runtime_script: Option<String>,
 }
 
 fn read_limited(path: &Path, max_bytes: usize, label: &str) -> Result<Vec<u8>, HubError> {
@@ -71,17 +74,48 @@ pub(crate) fn inspect_plugin_dir(path: &str) -> Result<InspectedPlugin, HubError
         .map_err(|err| HubError::PluginInvalid(format!("invalid plugin.json: {err}")))?;
     manifest.validate().map_err(HubError::PluginInvalid)?;
 
-    let html_bytes = read_limited(&dir.join("index.html"), PLUGIN_UI_MAX_BYTES, "index.html")?;
-    let index_html = String::from_utf8(html_bytes)
-        .map_err(|err| HubError::PluginInvalid(format!("index.html must be UTF-8: {err}")))?;
-    if index_html.trim().is_empty() {
-        return Err(HubError::PluginInvalid(
-            "index.html must not be empty".to_owned(),
-        ));
-    }
+    let index_html = if manifest.ui.is_some() {
+        let html_bytes = read_limited(&dir.join("index.html"), PLUGIN_UI_MAX_BYTES, "index.html")?;
+        let html = String::from_utf8(html_bytes)
+            .map_err(|err| HubError::PluginInvalid(format!("index.html must be UTF-8: {err}")))?;
+        if html.trim().is_empty() {
+            return Err(HubError::PluginInvalid(
+                "index.html must not be empty".to_owned(),
+            ));
+        }
+        Some(html)
+    } else {
+        None
+    };
+
+    let runtime_script = if let Some(runtime) = &manifest.runtime {
+        if !is_valid_plugin_script_entry(&runtime.entry) {
+            return Err(HubError::PluginInvalid(
+                "invalid runtime entry filename".to_owned(),
+            ));
+        }
+        let script_bytes = read_limited(
+            &dir.join(&runtime.entry),
+            PLUGIN_SCRIPT_MAX_BYTES,
+            &runtime.entry,
+        )?;
+        let script = String::from_utf8(script_bytes).map_err(|err| {
+            HubError::PluginInvalid(format!("runtime script must be UTF-8: {err}"))
+        })?;
+        if script.trim().is_empty() {
+            return Err(HubError::PluginInvalid(
+                "runtime script must not be empty".to_owned(),
+            ));
+        }
+        Some(script)
+    } else {
+        None
+    };
+
     Ok(InspectedPlugin {
         manifest,
         index_html,
+        runtime_script,
     })
 }
 
@@ -108,11 +142,12 @@ pub(crate) fn validate_granted(
         .collect())
 }
 
-/// Copies the validated manifest + panel into `<plugins>/<id>/`.
+/// Copies the validated manifest + declared files into `<plugins>/<id>/`.
 pub(crate) fn write_installed_plugin(
     plugins_dir: &Path,
     manifest: &PluginManifest,
-    index_html: &str,
+    index_html: Option<&str>,
+    runtime_script: Option<&str>,
 ) -> Result<PathBuf, HubError> {
     fs::create_dir_all(plugins_dir)?;
     let dir = plugins_dir.join(manifest.id.as_str());
@@ -132,7 +167,12 @@ pub(crate) fn write_installed_plugin(
             HubError::PluginInvalid(format!("failed to serialize manifest: {err}"))
         })?;
         fs::write(dir.join("plugin.json"), manifest_json)?;
-        fs::write(dir.join("index.html"), index_html)?;
+        if let Some(html) = index_html {
+            fs::write(dir.join("index.html"), html)?;
+        }
+        if let (Some(runtime), Some(script)) = (&manifest.runtime, runtime_script) {
+            fs::write(dir.join(&runtime.entry), script)?;
+        }
         Ok(())
     };
     if let Err(err) = write() {
@@ -168,14 +208,31 @@ pub(crate) fn read_installed_ui(
         .map_err(|err| HubError::PluginInvalid(format!("index.html must be UTF-8: {err}")))
 }
 
+/// Reads an installed plugin's background script entry.
+pub(crate) fn read_installed_script(
+    plugins_dir: &Path,
+    plugin_id: &PluginId,
+    entry: &str,
+) -> Result<String, HubError> {
+    if !is_valid_plugin_script_entry(entry) {
+        return Err(HubError::PluginInvalid(
+            "invalid runtime entry filename".to_owned(),
+        ));
+    }
+    let path = plugins_dir.join(plugin_id.as_str()).join(entry);
+    let bytes = read_limited(&path, PLUGIN_SCRIPT_MAX_BYTES, entry)?;
+    String::from_utf8(bytes)
+        .map_err(|err| HubError::PluginInvalid(format!("runtime script must be UTF-8: {err}")))
+}
+
 /// Validates the install request shape and delegates to the filesystem reader.
 pub(crate) fn inspect_install_request(
     request: &PluginInstallRequest,
-) -> Result<(PluginManifest, String, Vec<PluginPermission>), HubError> {
+) -> Result<(InspectedPlugin, Vec<PluginPermission>), HubError> {
     let inspected = inspect_plugin_dir(&request.path)?;
     let granted = validate_granted(&inspected.manifest, &request.granted_permissions)
         .map_err(HubError::PluginInvalid)?;
-    Ok((inspected.manifest, inspected.index_html, granted))
+    Ok((inspected, granted))
 }
 
 /// Returns whether a manifest declares a UI panel.
@@ -229,6 +286,9 @@ mod tests {
             ui: Some(PluginUiContribution {
                 title: "Hello".to_owned(),
             }),
+            runtime: None,
+            events: Vec::new(),
+            hooks: Vec::new(),
         };
         let granted = validate_granted(
             &manifest,
@@ -237,6 +297,41 @@ mod tests {
         .expect("valid");
         assert_eq!(granted, vec![PluginPermission::Storage]);
         assert!(validate_granted(&manifest, &[PluginPermission::SessionsRead]).is_err());
+    }
+
+    #[test]
+    fn inspect_accepts_runtime_only_plugin_and_copies_worker_script() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let source = root.path().join("worker-only");
+        fs::create_dir_all(&source).expect("create plugin dir");
+        fs::write(
+            source.join("plugin.json"),
+            r#"{"id":"worker","name":"Worker","version":"0.1.0","api_version":1,"permissions":["background"],"runtime":{"kind":"quickjs","entry":"worker.js"}}"#,
+        )
+        .expect("write manifest");
+        fs::write(source.join("worker.js"), "fxg.storage.set('ok', true);").expect("write script");
+
+        let inspected = inspect_plugin_dir(source.to_str().expect("path")).expect("valid");
+        assert!(inspected.index_html.is_none());
+        assert_eq!(
+            inspected.runtime_script.as_deref(),
+            Some("fxg.storage.set('ok', true);")
+        );
+        let plugins_dir = root.path().join("plugins");
+        let dir = write_installed_plugin(
+            &plugins_dir,
+            &inspected.manifest,
+            inspected.index_html.as_deref(),
+            inspected.runtime_script.as_deref(),
+        )
+        .expect("install files");
+        assert!(dir.join("worker.js").is_file());
+        assert!(!dir.join("index.html").exists());
+        assert_eq!(
+            read_installed_script(&plugins_dir, &inspected.manifest.id, "worker.js")
+                .expect("read script"),
+            "fxg.storage.set('ok', true);"
+        );
     }
 
     #[test]
@@ -252,10 +347,16 @@ mod tests {
             ui: Some(PluginUiContribution {
                 title: "Hello".to_owned(),
             }),
+            runtime: None,
+            events: Vec::new(),
+            hooks: Vec::new(),
         };
         let plugins_dir = root.path().join("plugins");
-        let dir = write_installed_plugin(&plugins_dir, &manifest, "<html></html>").expect("write");
+        let dir = write_installed_plugin(&plugins_dir, &manifest, Some("<html></html>"), None)
+            .expect("write");
         assert!(dir.join("plugin.json").is_file());
-        assert!(write_installed_plugin(&plugins_dir, &manifest, "<html></html>").is_err());
+        assert!(
+            write_installed_plugin(&plugins_dir, &manifest, Some("<html></html>"), None).is_err()
+        );
     }
 }
