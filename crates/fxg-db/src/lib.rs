@@ -36,6 +36,7 @@ pub mod error;
 pub mod events;
 pub mod organization;
 pub mod outbox;
+pub mod plugins;
 pub mod push;
 pub mod queries;
 pub mod registration;

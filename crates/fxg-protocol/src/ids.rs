@@ -115,6 +115,31 @@ string_id! {
     SecretId
 }
 
+string_id! {
+    /// ID of a hub-installed plugin (also its directory name under `<data>/hub/plugins`).
+    PluginId
+}
+
+impl PluginId {
+    /// Whether the ID is safe to use as a directory name.
+    ///
+    /// Allowed: lowercase ASCII alphanumerics plus `-` and `_`; 1 to 64
+    /// characters, starting with an alphanumeric character.
+    pub fn is_valid(&self) -> bool {
+        !self.0.is_empty()
+            && self.0.len() <= 64
+            && self
+                .0
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric())
+            && self
+                .0
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_'))
+    }
+}
+
 impl SecretId {
     /// Whether the ID is safe to use as a file name.
     ///

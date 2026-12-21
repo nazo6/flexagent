@@ -1473,6 +1473,87 @@ export type PlanEntry = {
 	status: string,
 };
 
+/**  ID of a hub-installed plugin (also its directory name under `<data>/hub/plugins`). */
+export type PluginId = string;
+
+/**  `POST /api/v1/plugins/inspect` request. */
+export type PluginInspectRequest = {
+	/**  Plugin directory path on the hub machine (`plugin.json` + `index.html`) */
+	path: string,
+};
+
+/**  `POST /api/v1/plugins/install` request. */
+export type PluginInstallRequest = {
+	/**  Plugin directory path on the hub machine */
+	path: string,
+	/**  Permissions the user approved at install time (subset of requested) */
+	granted_permissions: string[],
+};
+
+/**  `GET /api/v1/plugins/{plugin_id}/kv/{key}` response. */
+export type PluginKvGetResponse = {
+	/**  Stored JSON value, or `None` when the key does not exist */
+	value: RawJson | null,
+};
+
+/**  `PUT /api/v1/plugins/{plugin_id}/kv/{key}` request. */
+export type PluginKvSetRequest = {
+	/**  JSON value to store (must serialize to at most 64 KiB) */
+	value: RawJson,
+};
+
+/**  `GET /api/v1/plugins` response. */
+export type PluginListResponse = {
+	/**  Installed plugins, oldest first */
+	plugins: PluginSummary[],
+};
+
+/**  Contents of `plugin.json` (the plugin manifest). */
+export type PluginManifest = {
+	/**  Stable plugin identifier (lowercase ASCII, digits, `-`, `_`). */
+	id: PluginId,
+	/**  Display name */
+	name: string,
+	/**  Plugin version */
+	version: string,
+	/**  Plugin API version (`PLUGIN_API_VERSION`) */
+	api_version: number,
+	/**  Short description */
+	description?: string,
+	/**  Capabilities the plugin requests; the user may grant a subset. */
+	permissions?: string[],
+	/**  Optional UI panel contribution (requires `ui.panel` in `permissions`). */
+	ui?: PluginUiContribution | null,
+};
+
+/**  Installed plugin summary returned by the hub API. */
+export type PluginSummary = {
+	/**  Parsed manifest (includes requested permissions) */
+	manifest: PluginManifest,
+	/**  Permissions currently granted by the user (subset of `manifest.permissions`) */
+	granted_permissions: string[],
+	/**  Whether the plugin is enabled */
+	enabled: boolean,
+	/**  Install time (Unix epoch ms) */
+	installed_at: number,
+	/**  Last metadata change time (Unix epoch ms) */
+	updated_at: number,
+};
+
+/**  UI contribution declared in the manifest (one panel per plugin). */
+export type PluginUiContribution = {
+	/**  Title shown in navigation and as the panel heading. */
+	title: string,
+};
+
+/**  `PATCH /api/v1/plugins/{plugin_id}` request. */
+export type PluginUpdateRequest = {
+	/**  Enable / disable the plugin */
+	enabled: boolean | null,
+	/**  Update granted permissions (subset of the manifest's requested permissions) */
+	granted_permissions: string[] | null,
+};
+
 /**  `POST /api/v1/nodes/{node_id}/agents/{agent_id}/probe` request. */
 export type ProbeAgentRequest = {
 	/**  Working directory used to create the temporary ACP session */

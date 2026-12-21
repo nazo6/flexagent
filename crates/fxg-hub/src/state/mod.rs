@@ -227,5 +227,6 @@ impl HubState {
 }
 
 mod api_impl;
+mod plugins;
 mod sessions;
 pub(crate) mod settings;

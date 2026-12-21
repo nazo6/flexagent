@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE plugins\n           SET enabled = ?, granted_permissions_json = ?, updated_at = ?\n         WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "cf5cbbd864f720d02020e1f96d6d5df6b80a1ed2d0425c24d50add27bb305080"
+}

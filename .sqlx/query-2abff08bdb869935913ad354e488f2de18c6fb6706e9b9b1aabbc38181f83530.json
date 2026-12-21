@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO plugins\n            (id, manifest_json, granted_permissions_json, enabled, installed_at, updated_at)\n        VALUES (?, ?, ?, 1, ?, ?)\n        ON CONFLICT(id) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2abff08bdb869935913ad354e488f2de18c6fb6706e9b9b1aabbc38181f83530"
+}
