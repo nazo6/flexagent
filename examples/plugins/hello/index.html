@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hello Sessions</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        padding: 20px;
+        background: var(--background, #ffffff);
+        color: var(--foreground, #1f1f1f);
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-size: 13px;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        max-width: 720px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0;
+        font-size: 16px;
+      }
+      p {
+        margin: 0;
+        color: var(--muted-foreground, #666666);
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      button {
+        border: 1px solid var(--border, #cccccc);
+        border-radius: 8px;
+        background: var(--card, #ffffff);
+        color: inherit;
+        padding: 5px 10px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--accent, #eeeeee);
+      }
+      ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      li {
+        border: 1px solid var(--border, #cccccc);
+        border-radius: 8px;
+        padding: 8px 10px;
+        background: var(--card, #ffffff);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .meta {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: var(--muted-foreground, #666666);
+      }
+      .error {
+        color: var(--destructive, #b42318);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div>
+        <h1>Hello Sessions</h1>
+        <p>
+          This panel runs in a sandboxed iframe. It can only call the parent through the host bridge
+          using its granted permissions.
+        </p>
+      </div>
+
+      <section class="row">
+        <button id="refresh" type="button">Refresh sessions</button>
+        <button id="increment" type="button">Counter: loading…</button>
+      </section>
+      <p id="error" class="error" role="status"></p>
+
+      <section>
+        <p id="sessions-label">Sessions</p>
+        <ul id="sessions"></ul>
+      </section>
+    </main>
+
+    <script>
+      (function () {
+        "use strict";
+        /** @type {MessagePort | null} */
+        var port = null;
+        var nextId = 1;
+        /** @type {Map<string, {resolve: (value: any) => void, reject: (error: Error) => void}>} */
+        var pending = new Map();
+        var counter = 0;
+
+        var errorEl = document.getElementById("error");
+        var sessionsEl = document.getElementById("sessions");
+        var sessionsLabel = document.getElementById("sessions-label");
+        var counterButton = document.getElementById("increment");
+
+        function showError(message) {
+          errorEl.textContent = message || "";
+        }
+
+        function call(method, params) {
+          return new Promise(function (resolve, reject) {
+            if (!port) {
+              reject(new Error("host bridge is not connected"));
+              return;
+            }
+            var id = String(nextId++);
+            pending.set(id, { resolve: resolve, reject: reject });
+            port.postMessage({ type: "fxg-plugin:rpc", id: id, method: method, params: params });
+          });
+        }
+
+        function renderCounter() {
+          counterButton.textContent = "Counter: " + counter;
+        }
+
+        async function loadCounter() {
+          try {
+            var value = await call("storage.get", { key: "counter" });
+            counter = typeof value === "number" ? value : 0;
+            showError("");
+          } catch (error) {
+            showError(error.message);
+          }
+          renderCounter();
+        }
+
+        async function loadSessions() {
+          try {
+            var sessions = await call("sessions.list", { limit: 10 });
+            sessionsEl.replaceChildren();
+            sessionsLabel.textContent = "Sessions (" + sessions.length + ")";
+            if (sessions.length === 0) {
+              var empty = document.createElement("li");
+              empty.textContent = "No active sessions.";
+              sessionsEl.appendChild(empty);
+              return;
+            }
+            sessions.forEach(function (session) {
+              var item = document.createElement("li");
+              var title = document.createElement("span");
+              title.textContent = session.title || "(untitled)";
+              var meta = document.createElement("span");
+              meta.className = "meta";
+              meta.textContent =
+                session.status + " · " + session.agent_id + " · " + session.session_id;
+              item.appendChild(title);
+              item.appendChild(meta);
+              sessionsEl.appendChild(item);
+            });
+            showError("");
+          } catch (error) {
+            sessionsEl.replaceChildren();
+            sessionsLabel.textContent = "Sessions";
+            showError(error.message);
+          }
+        }
+
+        window.addEventListener("message", function (event) {
+          var data = event.data;
+          if (!data || data.type !== "fxg-plugin:init") return;
+          port = event.ports[0];
+          if (!port) return;
+          port.onmessage = function (messageEvent) {
+            var message = messageEvent.data;
+            if (!message || message.type !== "fxg-plugin:rpc-result") return;
+            var entry = pending.get(message.id);
+            if (!entry) return;
+            pending.delete(message.id);
+            if (message.ok) {
+              entry.resolve(message.result);
+            } else {
+              var code = message.error && message.error.code ? message.error.code + ": " : "";
+              var text =
+                message.error && message.error.message ? message.error.message : "request failed";
+              entry.reject(new Error(code + text));
+            }
+          };
+          port.start();
+          void loadCounter();
+          void loadSessions();
+        });
+
+        document.getElementById("refresh").addEventListener("click", function () {
+          void loadSessions();
+        });
+
+        counterButton.addEventListener("click", async function () {
+          counter += 1;
+          renderCounter();
+          try {
+            await call("storage.set", { key: "counter", value: counter });
+            showError("");
+          } catch (error) {
+            showError(error.message);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

@@ -22,6 +22,7 @@
     "/",
     "/new",
     "/projects/[project_key]/workspaces/[node_id]/[path_key]",
+    "/plugins/[plugin_id]",
   ]);
   const mainScrolls = $derived(!SELF_SCROLLING_ROUTES.has(page.route.id ?? ""));
   /** Session and workbench pages render their own top chrome. */

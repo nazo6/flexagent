@@ -47,6 +47,8 @@ export function settingsTabLabel(tab: SettingsTabId): string {
       return m.settings_tab_pairing();
     case "tokens":
       return m.settings_tab_tokens();
+    case "plugins":
+      return m.settings_tab_plugins();
     case "agents":
       return m.settings_tab_agents();
     case "audit":
@@ -83,6 +85,12 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntryDef[] = [
     tab: "process",
     label: m.settings_catalog_listen_address,
     keywords: "port host bind address listen",
+  },
+  {
+    scope: "hub",
+    tab: "plugins",
+    label: m.settings_tab_plugins,
+    keywords: "plugin extension iframe permissions",
   },
   {
     scope: "node",

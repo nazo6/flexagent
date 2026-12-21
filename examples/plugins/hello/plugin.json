@@ -1,0 +1,11 @@
+{
+  "id": "hello",
+  "name": "Hello Sessions",
+  "version": "0.1.0",
+  "api_version": 1,
+  "description": "PoC plugin: shows session summaries, stores a counter, and renders inside the sandboxed plugin host.",
+  "permissions": ["ui.panel", "sessions.read", "storage"],
+  "ui": {
+    "title": "Hello Sessions"
+  }
+}

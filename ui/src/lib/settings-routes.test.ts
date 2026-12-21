@@ -19,6 +19,7 @@ describe("settings-routes", () => {
   it("builds settings paths and encodes node ids", () => {
     expect(hubSettingsPath()).toBe("/settings/hub/general");
     expect(hubSettingsPath("tokens")).toBe("/settings/hub/tokens");
+    expect(hubSettingsPath("plugins")).toBe("/settings/hub/plugins");
     expect(browserSettingsPath()).toBe("/settings/browser/appearance");
     expect(nodeSettingsPath("agents", "node/1")).toBe("/settings/nodes/node%2F1/agents");
     expect(nodeSettingsPath("agents", null)).toBe("/settings/nodes");

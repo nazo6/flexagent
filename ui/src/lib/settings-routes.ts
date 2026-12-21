@@ -10,7 +10,7 @@
 export type SettingsScope = "hub" | "node" | "browser";
 export type SettingsScopeRef = SettingsScope | "current";
 
-export const HUB_TABS = ["general", "process", "tokens", "audit"] as const;
+export const HUB_TABS = ["general", "process", "tokens", "plugins", "audit"] as const;
 export const NODE_TABS_ALL = ["general", "process", "pairing", "agents", "audit"] as const;
 export const BROWSER_TABS = ["appearance", "notifications"] as const;
 

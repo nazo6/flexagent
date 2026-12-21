@@ -41,6 +41,13 @@ import type {
   ProjectUnlinkResponse,
   ProjectSummary,
   ProjectsResponse,
+  PluginInstallRequest,
+  PluginInspectRequest,
+  PluginKvGetResponse,
+  PluginListResponse,
+  PluginManifest,
+  PluginSummary,
+  PluginUpdateRequest,
   PruneWorktreesRequest,
   PushSubscribeRequest,
   PushSubscribeResponse,
@@ -990,6 +997,62 @@ export class ApiClient {
   /** `DELETE /api/v1/nodes/tokens/:node_id` (revoke a node pairing token; hub only). */
   async revokeNodeToken(nodeId: string): Promise<void> {
     await this.#request("DELETE", `/api/v1/nodes/tokens/${encodeURIComponent(nodeId)}`);
+  }
+
+  // ------------------------------------------------------------------
+  // Plugins (hub-only; installed on the hub, rendered in a sandboxed iframe)
+  // ------------------------------------------------------------------
+
+  /** `GET /api/v1/plugins` */
+  async plugins(): Promise<PluginSummary[]> {
+    const response = await this.#request<PluginListResponse>("GET", "/api/v1/plugins");
+    return response.plugins;
+  }
+
+  /** `POST /api/v1/plugins/inspect` (read manifest from a local directory, no install). */
+  inspectPlugin(path: string): Promise<PluginManifest> {
+    const request: PluginInspectRequest = { path };
+    return this.#request("POST", "/api/v1/plugins/inspect", { body: request });
+  }
+
+  /** `POST /api/v1/plugins/install` (copies the plugin into the hub data dir). */
+  installPlugin(request: PluginInstallRequest): Promise<PluginSummary> {
+    return this.#request("POST", "/api/v1/plugins/install", { body: request });
+  }
+
+  /** `PATCH /api/v1/plugins/:plugin_id` (enable/disable, grant/revoke permissions). */
+  updatePlugin(pluginId: string, request: PluginUpdateRequest): Promise<PluginSummary> {
+    return this.#request("PATCH", `/api/v1/plugins/${encodeURIComponent(pluginId)}`, {
+      body: request,
+    });
+  }
+
+  /** `DELETE /api/v1/plugins/:plugin_id` */
+  async deletePlugin(pluginId: string): Promise<void> {
+    await this.#request("DELETE", `/api/v1/plugins/${encodeURIComponent(pluginId)}`);
+  }
+
+  /** `GET /api/v1/plugins/:plugin_id/ui` (self-contained HTML panel). */
+  async pluginUi(pluginId: string): Promise<string> {
+    const response = await this.#send("GET", `/api/v1/plugins/${encodeURIComponent(pluginId)}/ui`);
+    return await response.text();
+  }
+
+  /** `GET /api/v1/plugins/:plugin_id/kv/:key` (plugin-private storage). */
+  pluginKvGet(pluginId: string, key: string): Promise<PluginKvGetResponse> {
+    return this.#request(
+      "GET",
+      `/api/v1/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+    );
+  }
+
+  /** `PUT /api/v1/plugins/:plugin_id/kv/:key` (plugin-private storage). */
+  async pluginKvSet(pluginId: string, key: string, value: unknown): Promise<void> {
+    await this.#request(
+      "PUT",
+      `/api/v1/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+      { body: { value } },
+    );
   }
 }
 

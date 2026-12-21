@@ -70,6 +70,7 @@
     workspace_file_write: m.settings_audit_action_workspace_file_write(),
     worktree_manage: m.settings_audit_action_worktree_manage(),
     session_resume: m.settings_audit_action_session_resume(),
+    plugin_manage: m.settings_audit_action_plugin_manage(),
   };
 </script>
 
