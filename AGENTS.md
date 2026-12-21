@@ -51,12 +51,16 @@
 - **プラグインはハブ専用**:
   - プラグインはハブだけにインストールし、ノードには配布・同期しない。
     台帳・付与権限・専用 KV は `hub.db`（`plugins` / `plugin_kv`）、実体は
-    `<data>/hub/plugins/<id>/`（`plugin.json` + 宣言した `index.html` / 背景スクリプト）。
+    `<data>/hub/plugins/<id>/`（`plugin.json` + 宣言した `ui.entry` / `worker.entry`）。
+    要求権限は `ui` / `worker` / `capabilities` 宣言から導出する。
   - UI は same-origin JS として読み込まず、`sandbox="allow-scripts"` の iframe
     （opaque origin）+ ホストの `MessageChannel` RPC で描画し、呼び出しごとに
-    ハブが保存する付与権限をホスト側で検査する。背景実行はマニフェストの
-    `runtime`（PoC: QuickJS worker、`plugin_runtime`）を専用スレッドで動かし、
-    イベント購読と `prompt.before_send` フックを権限付きで提供する。詳細:
+    ハブが保存する付与権限をホスト側で検査する。アシスタント本文の
+    `ui.chat_blocks` フェンスはホストが同じ iframe としてタイムラインに埋め込み、
+    `worker.call` で QuickJS worker の `fxg.rpc.handle` を呼び、`composer.queue`
+    で返信テキストをコンポーザーへ追記する。worker（`worker.runtime = "quickjs"`、
+    `plugin_runtime`）は専用スレッドで動かし、イベント購読・`prompt.before_send`
+    フック・同期 RPC を権限付きで提供する。詳細:
     [`docs/07-web-ui-and-pwa.md`](docs/07-web-ui-and-pwa.md) §3.3・
     [`docs/01-architecture-and-sync.md`](docs/01-architecture-and-sync.md) §6.6・
     [`docs/03-protocol-and-api.md`](docs/03-protocol-and-api.md) §3.1。

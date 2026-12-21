@@ -27,4 +27,7 @@ pub enum HubError {
     /// Plugin is installed but lacks the capability required for this operation
     #[error("plugin is not allowed to do this: {0}")]
     PluginForbidden(String),
+    /// A plugin worker RPC call failed
+    #[error("plugin RPC failed: {0}")]
+    PluginRpc(String),
 }

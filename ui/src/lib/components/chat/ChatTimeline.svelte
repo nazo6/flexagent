@@ -2,6 +2,7 @@
   import ElicitationCard from "#lib/components/ElicitationCard.svelte";
   import PermissionCard from "#lib/components/PermissionCard.svelte";
   import MarkdownText from "#lib/components/MarkdownText.svelte";
+  import ChatMessageText from "#lib/components/plugins/ChatMessageText.svelte";
   import ActivityBlock from "./ActivityBlock.svelte";
   import MessageAttachments from "./MessageAttachments.svelte";
   import ForkOrigin from "./ForkOrigin.svelte";
@@ -435,9 +436,10 @@
           </span>
           <div class="min-w-0 max-w-[92%] flex-1">
             <MessageAttachments attachments={item.attachments} />
-            <MarkdownText
+            <ChatMessageText
               text={item.text}
               streaming={item.streaming}
+              {sessionId}
               class="text-[15px] leading-relaxed lg:text-[14px]"
             />
           </div>

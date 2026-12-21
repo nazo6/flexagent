@@ -83,6 +83,10 @@ export function createComposerDraftBinding(
     }
     if (draft.revision !== loadedRevision) {
       loadedRevision = draft.revision;
+    }
+    // External local-store edits (for example plugin `composer.queue`) update
+    // the active draft body without changing its revision.
+    if (draft.body !== text) {
       text = draft.body;
     }
   }

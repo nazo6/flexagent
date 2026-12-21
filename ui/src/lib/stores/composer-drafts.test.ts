@@ -185,6 +185,22 @@ describe("ComposerDraftStore", () => {
     expect(store.activeDraft(scope)?.draft_id).toBe(first.draft_id);
   });
 
+  it("appends plugin-queued reply text to the active draft", async () => {
+    const store = new ComposerDraftStore(memoryStorage());
+    const api = fakeApi();
+    const scope = "session:session-a";
+    const active = await firstDraft(store, api, "session-a", "Existing text");
+
+    store.queueText(scope, "Queued reply");
+    expect(store.activeDraft(scope)?.body).toBe("Existing text\nQueued reply");
+    expect(store.activeDraft(scope)?.draft_id).toBe(active.draft_id);
+
+    store.clearActive(scope);
+    store.queueText(scope, "Fresh reply");
+    await vi.waitFor(() => expect(store.list(scope)).toHaveLength(2));
+    expect(store.activeDraft(scope)?.body).toBe("Fresh reply");
+  });
+
   it("autosaves the body with the observed revision", async () => {
     const store = new ComposerDraftStore(memoryStorage());
     const api = fakeApi();

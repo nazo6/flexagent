@@ -43,9 +43,11 @@ import type {
   ProjectsResponse,
   PluginInstallRequest,
   PluginInspectRequest,
+  PluginInspectResponse,
   PluginKvGetResponse,
   PluginListResponse,
-  PluginManifest,
+  PluginRpcRequest,
+  PluginRpcResponse,
   PluginSummary,
   PluginUpdateRequest,
   PruneWorktreesRequest,
@@ -1010,7 +1012,7 @@ export class ApiClient {
   }
 
   /** `POST /api/v1/plugins/inspect` (read manifest from a local directory, no install). */
-  inspectPlugin(path: string): Promise<PluginManifest> {
+  inspectPlugin(path: string): Promise<PluginInspectResponse> {
     const request: PluginInspectRequest = { path };
     return this.#request("POST", "/api/v1/plugins/inspect", { body: request });
   }
@@ -1053,6 +1055,13 @@ export class ApiClient {
       `/api/v1/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
       { body: { value } },
     );
+  }
+
+  /** `POST /api/v1/plugins/:plugin_id/rpc` (call a worker-registered RPC handler). */
+  pluginRpc(pluginId: string, request: PluginRpcRequest): Promise<PluginRpcResponse> {
+    return this.#request("POST", `/api/v1/plugins/${encodeURIComponent(pluginId)}/rpc`, {
+      body: request,
+    });
   }
 }
 

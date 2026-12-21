@@ -6,7 +6,7 @@
   import { Card } from "#lib/components/ui/card/index.ts";
   import { Input } from "#lib/components/ui/input/index.ts";
   import { Label } from "#lib/components/ui/label/index.ts";
-  import type { PluginManifest, PluginSummary } from "#lib/generated/bindings.ts";
+  import type { PluginInspectResponse, PluginSummary } from "#lib/generated/bindings.ts";
   import { m } from "#lib/paraglide/messages.js";
   import { pluginStore } from "#lib/plugins/store.svelte.ts";
   import { connection } from "#lib/stores/app.svelte.ts";
@@ -18,7 +18,7 @@
   let installPath = $state("");
   let inspecting = $state(false);
   let installing = $state(false);
-  let preview = $state<PluginManifest | null>(null);
+  let preview = $state<PluginInspectResponse | null>(null);
   let selectedPermissions = $state<string[]>([]);
   let busyPluginId = $state<string | null>(null);
   let deleteTarget = $state<PluginSummary | null>(null);
@@ -34,8 +34,12 @@
     switch (permission) {
       case "ui.panel":
         return m.plugin_permission_ui_panel();
+      case "ui.chat_block":
+        return m.plugin_permission_ui_chat_block();
       case "sessions.read":
         return m.plugin_permission_sessions_read();
+      case "composer.queue":
+        return m.plugin_permission_composer_queue();
       case "storage":
         return m.plugin_permission_storage();
       case "background":
@@ -53,8 +57,12 @@
     switch (permission) {
       case "ui.panel":
         return m.plugin_permission_ui_panel_desc();
+      case "ui.chat_block":
+        return m.plugin_permission_ui_chat_block_desc();
       case "sessions.read":
         return m.plugin_permission_sessions_read_desc();
+      case "composer.queue":
+        return m.plugin_permission_composer_queue_desc();
       case "storage":
         return m.plugin_permission_storage_desc();
       case "background":
@@ -84,9 +92,9 @@
     if (path === "" || inspecting) return;
     inspecting = true;
     try {
-      const manifest = await connection.client.inspectPlugin(path);
-      preview = manifest;
-      selectedPermissions = [...(manifest.permissions ?? [])];
+      const inspected = await connection.client.inspectPlugin(path);
+      preview = inspected;
+      selectedPermissions = [...inspected.requested_permissions];
     } catch (cause) {
       preview = null;
       selectedPermissions = [];
@@ -104,7 +112,7 @@
         path: installPath.trim(),
         granted_permissions: selectedPermissions,
       });
-      toast.success(m.plugins_installed({ name: preview.name }));
+      toast.success(m.plugins_installed({ name: preview.manifest.name }));
       installPath = "";
       resetPreview();
     } catch (cause) {
@@ -196,7 +204,7 @@
     {:else}
       <ul class="flex list-none flex-col gap-3 p-0">
         {#each pluginStore.plugins as plugin (plugin.manifest.id)}
-          {@const requested = plugin.manifest.permissions ?? []}
+          {@const requested = plugin.requested_permissions ?? []}
           {@const busy = busyPluginId === plugin.manifest.id}
           <li>
             <Card class="gap-3 p-3">
@@ -305,34 +313,49 @@
     </div>
 
     {#if preview !== null}
-      {@const requested = preview.permissions ?? []}
+      {@const inspectedManifest = preview.manifest}
+      {@const requested = preview.requested_permissions ?? []}
+      {@const ui = inspectedManifest.ui ?? null}
+      {@const worker = inspectedManifest.worker ?? null}
       <div class="border-border flex flex-col gap-2 rounded-md border p-3">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="text-[13px] font-semibold">{preview.name}</span>
+          <span class="text-[13px] font-semibold">{inspectedManifest.name}</span>
           <span class="text-muted-foreground font-mono text-[11px]">
-            {preview.id} v{preview.version}
+            {inspectedManifest.id} v{inspectedManifest.version}
           </span>
         </div>
-        {#if (preview.description ?? "") !== ""}
-          <p class="text-muted-foreground text-[12px]">{preview.description}</p>
+        {#if (inspectedManifest.description ?? "") !== ""}
+          <p class="text-muted-foreground text-[12px]">{inspectedManifest.description}</p>
         {/if}
-        {#if preview.runtime}
+        {#if ui}
+          <p class="text-muted-foreground font-mono text-[11px]">
+            {m.plugins_ui_summary({ entry: ui.entry ?? "index.html" })}
+          </p>
+          {#if (ui.chat_blocks ?? []).length > 0}
+            <p class="text-muted-foreground font-mono text-[11px]">
+              {m.plugins_chat_blocks_summary({
+                languages: (ui.chat_blocks ?? []).map((block) => block.language).join(", "),
+              })}
+            </p>
+          {/if}
+        {/if}
+        {#if worker}
           <p class="text-muted-foreground font-mono text-[11px]">
             {m.plugins_runtime_summary({
-              kind: preview.runtime.kind,
-              entry: preview.runtime.entry,
+              kind: worker.runtime,
+              entry: worker.entry,
             })}
           </p>
-        {/if}
-        {#if (preview.events ?? []).length > 0}
-          <p class="text-muted-foreground font-mono text-[11px]">
-            {m.plugins_events_summary({ events: (preview.events ?? []).join(", ") })}
-          </p>
-        {/if}
-        {#if (preview.hooks ?? []).length > 0}
-          <p class="text-muted-foreground font-mono text-[11px]">
-            {m.plugins_hooks_summary({ hooks: (preview.hooks ?? []).join(", ") })}
-          </p>
+          {#if (worker.events ?? []).length > 0}
+            <p class="text-muted-foreground font-mono text-[11px]">
+              {m.plugins_events_summary({ events: (worker.events ?? []).join(", ") })}
+            </p>
+          {/if}
+          {#if (worker.hooks ?? []).length > 0}
+            <p class="text-muted-foreground font-mono text-[11px]">
+              {m.plugins_hooks_summary({ hooks: (worker.hooks ?? []).join(", ") })}
+            </p>
+          {/if}
         {/if}
         <div class="flex flex-col gap-1.5">
           <span class="text-muted-foreground text-[11px] font-semibold uppercase">

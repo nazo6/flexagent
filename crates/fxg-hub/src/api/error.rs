@@ -258,6 +258,9 @@ impl From<crate::error::HubError> for ApiError {
             crate::error::HubError::PluginForbidden(message) => {
                 Self::from_code(ErrorCode::PermissionDenied, message)
             }
+            crate::error::HubError::PluginRpc(message) => {
+                Self::new(StatusCode::BAD_GATEWAY, ErrorCode::HubError, message)
+            }
             other => Self::internal(other),
         }
     }

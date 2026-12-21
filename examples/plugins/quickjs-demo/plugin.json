@@ -4,17 +4,14 @@
   "version": "0.1.0",
   "api_version": 1,
   "description": "PoC background plugin: counts applied session events, reads sessions, and blocks prompts containing BLOCK_ME.",
-  "permissions": [
-    "background",
-    "events.subscribe",
-    "hooks.prompt.before_send",
-    "sessions.read",
-    "storage"
-  ],
-  "runtime": {
-    "kind": "quickjs",
-    "entry": "worker.js"
+  "worker": {
+    "runtime": "quickjs",
+    "entry": "worker.js",
+    "events": ["session.event_appended"],
+    "hooks": ["prompt.before_send"]
   },
-  "events": ["session.event_appended"],
-  "hooks": ["prompt.before_send"]
+  "capabilities": {
+    "storage": true,
+    "sessions": ["read"]
+  }
 }

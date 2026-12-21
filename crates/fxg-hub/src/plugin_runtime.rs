@@ -1,12 +1,13 @@
 //! Embedded QuickJS background workers for hub plugins.
 //!
-//! A background plugin declares `runtime` in its manifest. When enabled and
+//! A background plugin declares `worker` in its manifest. When enabled and
 //! granted the `background` permission, the hub starts one dedicated OS thread
 //! with its own QuickJS runtime and injects a minimal `fxg` host object:
 //!
 //! - `fxg.log(message)`
 //! - `fxg.storage.get(key)` / `fxg.storage.set(key, value)` (`storage`)
 //! - `fxg.sessions.list(limit)` (`sessions.read`)
+//! - `fxg.rpc.handle(method, handler)` (called from the UI through the hub)
 //!
 //! Scripts may define `onEvent(topic, event)` for subscribed topics and
 //! `onPromptBeforeSend(prompt)` to deny prompts. QuickJS has no filesystem,
@@ -26,8 +27,8 @@ use fxg_protocol::common::{ArchiveState, ClientSource, PromptInput, RawJson};
 use fxg_protocol::events::SessionEventEnvelope;
 use fxg_protocol::paths::Paths;
 use fxg_protocol::plugin::{
-    PLUGIN_KV_VALUE_MAX_BYTES, PluginEventTopic, PluginHook, PluginManifest, PluginPermission,
-    PluginRuntimeKind, PluginSummary, is_valid_plugin_kv_key,
+    PLUGIN_KV_VALUE_MAX_BYTES, PLUGIN_RPC_RESULT_MAX_BYTES, PluginEventTopic, PluginHook,
+    PluginManifest, PluginPermission, PluginRuntimeKind, PluginSummary, is_valid_plugin_kv_key,
 };
 use fxg_protocol::util::now_ms;
 use fxg_protocol::{PluginId, SessionId};
@@ -42,8 +43,12 @@ const WORKER_MAX_STACK_BYTES: usize = 512 * 1024;
 const JS_CALL_DEADLINE_MS: u64 = 500;
 /// Deadline for top-level script initialization.
 const JS_INIT_DEADLINE_MS: u64 = 2_000;
+/// Deadline for one RPC handler invocation.
+const JS_RPC_DEADLINE_MS: u64 = 1_000;
 /// Maximum time the hub waits for a prompt hook before treating it as allow.
 const PROMPT_HOOK_TIMEOUT: Duration = Duration::from_millis(750);
+/// Maximum time an RPC caller waits for a worker handler.
+const WORKER_RPC_TIMEOUT: Duration = Duration::from_millis(1_500);
 /// Maximum number of sessions returned to a worker.
 const WORKER_SESSIONS_MAX_LIMIT: u32 = 50;
 /// Default number of sessions returned to a worker.
@@ -51,49 +56,73 @@ const WORKER_SESSIONS_DEFAULT_LIMIT: u32 = 20;
 
 /// JavaScript prelude defining the ergonomic `fxg` API and dispatchers.
 const PRELUDE: &str = r#"
-globalThis.fxg = Object.freeze({
-  log(message) {
-    __fxg_log(String(message));
-  },
-  storage: Object.freeze({
-    get(key) {
-      const raw = __fxg_storage_get(String(key));
-      return JSON.parse(raw);
+(function () {
+  const rpcHandlers = new Map();
+  globalThis.fxg = Object.freeze({
+    log(message) {
+      __fxg_log(String(message));
     },
-    set(key, value) {
-      __fxg_storage_set(String(key), JSON.stringify(value === undefined ? null : value));
-    },
-  }),
-  sessions: Object.freeze({
-    list(limit) {
-      const raw = __fxg_sessions_list(limit === undefined ? 20 : Number(limit));
-      return JSON.parse(raw);
-    },
-  }),
-});
+    storage: Object.freeze({
+      get(key) {
+        const raw = __fxg_storage_get(String(key));
+        return JSON.parse(raw);
+      },
+      set(key, value) {
+        __fxg_storage_set(String(key), JSON.stringify(value === undefined ? null : value));
+      },
+    }),
+    sessions: Object.freeze({
+      list(limit) {
+        const raw = __fxg_sessions_list(limit === undefined ? 20 : Number(limit));
+        return JSON.parse(raw);
+      },
+    }),
+    rpc: Object.freeze({
+      handle(method, handler) {
+        if (typeof method !== "string" || method.length === 0) {
+          throw new Error("RPC_METHOD_INVALID: method must be a non-empty string");
+        }
+        if (typeof handler !== "function") {
+          throw new Error("RPC_HANDLER_INVALID: handler must be a function");
+        }
+        rpcHandlers.set(method, handler);
+      },
+    }),
+  });
 
-globalThis.__fxg_dispatch_event = function (topic, payloadJson) {
-  if (typeof globalThis.onEvent === "function") {
-    globalThis.onEvent(topic, JSON.parse(payloadJson));
-  }
-};
+  globalThis.__fxg_dispatch_event = function (topic, payloadJson) {
+    if (typeof globalThis.onEvent === "function") {
+      globalThis.onEvent(topic, JSON.parse(payloadJson));
+    }
+  };
 
-globalThis.__fxg_dispatch_prompt_hook = function (payloadJson) {
-  if (typeof globalThis.onPromptBeforeSend !== "function") {
+  globalThis.__fxg_dispatch_prompt_hook = function (payloadJson) {
+    if (typeof globalThis.onPromptBeforeSend !== "function") {
+      return JSON.stringify({ allow: true, reason: null });
+    }
+    const result = globalThis.onPromptBeforeSend(JSON.parse(payloadJson));
+    if (result === false) {
+      return JSON.stringify({ allow: false, reason: "denied by plugin hook" });
+    }
+    if (result && typeof result === "object") {
+      return JSON.stringify({
+        allow: result.allow !== false,
+        reason: result.reason === undefined || result.reason === null ? null : String(result.reason),
+      });
+    }
     return JSON.stringify({ allow: true, reason: null });
-  }
-  const result = globalThis.onPromptBeforeSend(JSON.parse(payloadJson));
-  if (result === false) {
-    return JSON.stringify({ allow: false, reason: "denied by plugin hook" });
-  }
-  if (result && typeof result === "object") {
-    return JSON.stringify({
-      allow: result.allow !== false,
-      reason: result.reason === undefined || result.reason === null ? null : String(result.reason),
-    });
-  }
-  return JSON.stringify({ allow: true, reason: null });
-};
+  };
+
+  globalThis.__fxg_dispatch_rpc = function (method, paramsJson) {
+    const handler = rpcHandlers.get(method);
+    if (typeof handler !== "function") {
+      throw new Error("RPC_METHOD_NOT_FOUND: " + method);
+    }
+    const result = handler(JSON.parse(paramsJson));
+    const encoded = JSON.stringify(result === undefined ? null : result);
+    return encoded === undefined ? "null" : encoded;
+  };
+})();
 "#;
 
 /// Decision returned by a plugin from `onPromptBeforeSend`.
@@ -119,7 +148,23 @@ enum WorkerCommand {
         payload_json: String,
         respond: oneshot::Sender<Result<PromptHookDecision, String>>,
     },
+    Rpc {
+        method: String,
+        params_json: String,
+        respond: oneshot::Sender<Result<String, String>>,
+    },
     Shutdown,
+}
+
+/// Error returned when an RPC call to a plugin worker fails.
+#[derive(Debug)]
+pub(crate) enum PluginRpcError {
+    /// No worker is running for the plugin (disabled, not started, or stopped).
+    NotRunning,
+    /// The worker did not answer within the RPC timeout.
+    TimedOut,
+    /// The script handler threw an error or returned an invalid / oversized value.
+    Failed(String),
 }
 
 /// Clone of the worker's runtime metadata used by the manager for dispatch.
@@ -193,14 +238,14 @@ impl PluginRuntimeManager {
         if !plugin.enabled {
             return;
         }
-        let Some(runtime) = plugin.manifest.runtime.as_ref() else {
+        let Some(worker_config) = plugin.manifest.worker.as_ref() else {
             return;
         };
-        if runtime.kind != PluginRuntimeKind::QuickJs {
+        if worker_config.runtime != PluginRuntimeKind::QuickJs {
             tracing::warn!(
                 plugin_id,
                 "unsupported plugin runtime kind: {}",
-                runtime.kind
+                worker_config.runtime
             );
             return;
         }
@@ -213,7 +258,7 @@ impl PluginRuntimeManager {
         let script = match crate::plugins::read_installed_script(
             &self.inner.paths.plugins_dir(),
             &plugin.manifest.id,
-            &runtime.entry,
+            &worker_config.entry,
         ) {
             Ok(script) => script,
             Err(err) => {
@@ -228,8 +273,8 @@ impl PluginRuntimeManager {
             plugin_id: plugin_id.clone(),
             plugin_name: plugin.manifest.name.clone(),
             granted: plugin.granted_permissions.clone(),
-            events: plugin.manifest.events.clone(),
-            hooks: plugin.manifest.hooks.clone(),
+            events: worker_config.events.clone(),
+            hooks: worker_config.hooks.clone(),
             tx,
             stop: Arc::clone(&stop),
         };
@@ -424,6 +469,53 @@ impl PluginRuntimeManager {
         }
         None
     }
+
+    /// Calls a handler registered with `fxg.rpc.handle` in the plugin worker.
+    ///
+    /// The caller checks the plugin's granted permissions before invoking this.
+    pub(crate) async fn call_plugin_rpc(
+        &self,
+        plugin_id: &str,
+        method: &str,
+        params_json: String,
+    ) -> Result<String, PluginRpcError> {
+        let worker = {
+            let workers = self
+                .inner
+                .workers
+                .lock()
+                .expect("plugin worker registry poisoned");
+            workers
+                .get(plugin_id)
+                .map(|worker| (worker.tx.clone(), worker.granted.clone()))
+        };
+        let Some((tx, granted)) = worker else {
+            return Err(PluginRpcError::NotRunning);
+        };
+        if !granted.contains(&PluginPermission::Background) {
+            return Err(PluginRpcError::Failed(
+                "background permission is not granted".to_owned(),
+            ));
+        }
+        let (respond, response) = oneshot::channel();
+        if let Err(err) = tx.send(WorkerCommand::Rpc {
+            method: method.to_owned(),
+            params_json,
+            respond,
+        }) {
+            tracing::debug!(plugin_id, "plugin worker RPC channel closed: {err}");
+            return Err(PluginRpcError::NotRunning);
+        }
+        match tokio::time::timeout(WORKER_RPC_TIMEOUT, response).await {
+            Ok(Ok(Ok(result))) => Ok(result),
+            Ok(Ok(Err(err))) => Err(PluginRpcError::Failed(err)),
+            Ok(Err(_)) => Err(PluginRpcError::NotRunning),
+            Err(_) => {
+                tracing::warn!(plugin_id, method, "plugin RPC handler timed out");
+                Err(PluginRpcError::TimedOut)
+            }
+        }
+    }
 }
 
 impl Drop for ManagerInner {
@@ -572,6 +664,31 @@ fn run_worker(
                     tracing::debug!(
                         plugin_id = host.plugin_id.as_str(),
                         "prompt hook response receiver already closed"
+                    );
+                }
+            }
+            WorkerCommand::Rpc {
+                method,
+                params_json,
+                respond,
+            } => {
+                arm_deadline(&deadline, JS_RPC_DEADLINE_MS);
+                let result = ctx.with(|ctx| -> rquickjs::Result<String> {
+                    let dispatch: Function = ctx.globals().get("__fxg_dispatch_rpc")?;
+                    dispatch.call((method.as_str(), params_json))
+                });
+                deadline.store(0, Ordering::Relaxed);
+                let outcome = match result {
+                    Ok(json) if json.len() > PLUGIN_RPC_RESULT_MAX_BYTES => Err(format!(
+                        "plugin RPC result exceeds {PLUGIN_RPC_RESULT_MAX_BYTES} bytes"
+                    )),
+                    Ok(json) => Ok(json),
+                    Err(err) => Err(ctx.with(|ctx| describe_js_error(&ctx, err))),
+                };
+                if respond.send(outcome).is_err() {
+                    tracing::debug!(
+                        plugin_id = host.plugin_id.as_str(),
+                        "plugin RPC response receiver already closed"
                     );
                 }
             }
@@ -747,7 +864,9 @@ impl PluginRuntimeManager {
 mod tests {
     use super::*;
     use fxg_protocol::paths::Role;
-    use fxg_protocol::plugin::PluginRuntime;
+    use fxg_protocol::plugin::{
+        PluginCapabilities, PluginRuntimeKind, PluginSessionCapability, PluginWorker,
+    };
     use fxg_protocol::{PluginId, SessionId};
     use std::time::Duration;
 
@@ -758,26 +877,26 @@ mod tests {
             version: "0.1.0".to_owned(),
             api_version: 1,
             description: String::new(),
-            permissions: vec![
-                PluginPermission::Background,
-                PluginPermission::EventsSubscribe,
-                PluginPermission::HooksPromptBeforeSend,
-                PluginPermission::Storage,
-                PluginPermission::SessionsRead,
-            ],
             ui: None,
-            runtime: Some(PluginRuntime {
-                kind: PluginRuntimeKind::QuickJs,
+            worker: Some(PluginWorker {
+                runtime: PluginRuntimeKind::QuickJs,
                 entry: "worker.js".to_owned(),
+                events: vec![PluginEventTopic::SessionEventAppended],
+                hooks: vec![PluginHook::PromptBeforeSend],
             }),
-            events: vec![PluginEventTopic::SessionEventAppended],
-            hooks: vec![PluginHook::PromptBeforeSend],
+            capabilities: PluginCapabilities {
+                storage: true,
+                sessions: vec![PluginSessionCapability::Read],
+                composer: Vec::new(),
+            },
         }
     }
 
     fn summary(manifest: PluginManifest, granted: Vec<PluginPermission>) -> PluginSummary {
+        let requested_permissions = manifest.requested_permissions();
         PluginSummary {
             manifest,
+            requested_permissions,
             granted_permissions: granted,
             enabled: true,
             installed_at: 1,
@@ -828,10 +947,13 @@ function onPromptBeforeSend(prompt) {
   }
   return { allow: true };
 }
+fxg.rpc.handle("echo", function (params) {
+  return { value: params.value, count: fxg.sessions.list(5).length };
+});
 "#,
         )
         .expect("script");
-        let granted = manifest.permissions.clone();
+        let granted = manifest.requested_permissions();
         fxg_db::plugins::insert_plugin(db.pool(), &manifest, &granted, 1)
             .await
             .expect("insert plugin");
@@ -883,6 +1005,19 @@ function onPromptBeforeSend(prompt) {
         assert_eq!(
             denied.as_deref(),
             Some("Blocked by plugin QuickJS Demo: contains BLOCK_ME")
+        );
+
+        let rpc = manager
+            .call_plugin_rpc("quickjs-demo", "echo", r#"{"value":7}"#.to_owned())
+            .await
+            .expect("rpc result");
+        let rpc: serde_json::Value = serde_json::from_str(&rpc).expect("rpc json");
+        assert_eq!(rpc, serde_json::json!({ "value": 7, "count": 0 }));
+        let missing = manager
+            .call_plugin_rpc("quickjs-demo", "missing", "null".to_owned())
+            .await;
+        assert!(
+            matches!(missing, Err(PluginRpcError::Failed(message)) if message.contains("RPC_METHOD_NOT_FOUND"))
         );
     }
 

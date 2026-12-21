@@ -506,12 +506,28 @@ Web PTY（対話シェル起動）は権限が強い操作ですが、ハブ / �
   保存している付与権限（マニフェスト要求権限の部分集合）を検査する。UI 配信と
   KV はサーバー側でも付与権限と有効状態を検査し、iframe には CSP
   （`connect-src 'none'` 等）を適用する。
-- バックグラウンド実行（PoC: `runtime.kind = "quickjs"`）は、プラグインごとに
-  専用スレッド上の埋め込み QuickJS で `runtime.entry` を実行する。ファイル・
+- マニフェストは「提供するもの」と「要求するハブ機能」を分けて宣言する。
+  `ui` はサンドボックス UI（`entry`、`chat_blocks`）、`worker` は QuickJS の
+  `runtime` / `entry` と購読 `events`（`session.event_appended`）/ 同期フック
+  `hooks`（`prompt.before_send`）、`capabilities` は `storage` / `sessions` /
+  `composer` を表す。要求権限は宣言からハブが導出し（例: `ui` → `ui.panel`、
+  `ui.chat_blocks` → `ui.chat_block`、`worker` → `background`）、ユーザーは
+  その部分集合だけを付与できる。有効化・権限更新・削除時はハブが該当 worker を
+  停止し、有効かつ `background` 付与済みなら新しい設定で起動し直す。
+- チャット内の Generative UI は、アシスタント本文のフェンス
+  （`ui.chat_blocks` に宣言した言語）をホストが切り出し、同じプラグイン UI を
+  埋め込み iframe として描画する。iframe は初期化メッセージでセッション ID と
+  フェンス本文を受け取り、`worker.call` はハブの RPC エンドポイントへ転送され、
+  worker の `fxg.rpc.handle` handler が応答する。カード操作の結果は
+  `composer.queue` でコンポーザー本文へ追記されるだけで、送信は常にユーザーが行う。
+  worker から UI への自発 push は PoC では持たず、データは RPC で取得する。
+- バックグラウンド実行（PoC: `worker.runtime = "quickjs"`）は、プラグインごとに
+  専用スレッド上の埋め込み QuickJS で `worker.entry` を実行する。ファイル・
   ネットワーク・環境変数へのアクセスは与えず、注入したホスト関数
-  （`fxg.log` / `fxg.storage.*` / `fxg.sessions.list`）だけを公開し、呼び出しごとに
-  付与権限を検査する。ヒープ上限・スタック上限・呼び出しごとの割り込み期限を
-  設定し、イベント配信は fire-and-forget、`prompt.before_send` フックは
-  タイムアウト/失敗時に許可（fail-open）とする。エンジン異常はハブと同一
-  プロセスに影響しうるため、信頼できないプラグインを扱う段階では WASM など
-  別 runtime アダプタへ切り替える前提とする。
+  （`fxg.log` / `fxg.storage.*` / `fxg.sessions.list` / `fxg.rpc.handle`）だけを
+  公開し、呼び出しごとに付与権限を検査する。ヒープ上限・スタック上限・呼び出しごとの
+  割り込み期限を設定し、イベント配信は fire-and-forget、`prompt.before_send` フックは
+  タイムアウト/失敗時に許可（fail-open）とする。RPC は同期 handler のみで、
+  タイムアウト・引数/結果サイズ上限・メソッド名検証を設ける。エンジン異常は
+  ハブと同一プロセスに影響しうるため、信頼できないプラグインを扱う段階では
+  WASM など別 runtime アダプタへ切り替える前提とする。

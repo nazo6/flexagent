@@ -28,8 +28,11 @@ fn summary_from_row(
     installed_at: i64,
     updated_at: i64,
 ) -> Result<PluginSummary, DbError> {
+    let manifest = decode_manifest(manifest_json)?;
+    let requested_permissions = manifest.requested_permissions();
     Ok(PluginSummary {
-        manifest: decode_manifest(manifest_json)?,
+        manifest,
+        requested_permissions,
         granted_permissions: decode_permissions(granted_permissions_json)?,
         enabled,
         installed_at,
@@ -127,6 +130,7 @@ pub async fn insert_plugin(
     }
     Ok(PluginSummary {
         manifest: manifest.clone(),
+        requested_permissions: manifest.requested_permissions(),
         granted_permissions: granted_permissions.to_vec(),
         enabled: true,
         installed_at: now,

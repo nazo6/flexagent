@@ -1,23 +1,35 @@
 /**
- * Host-side permission check and RPC dispatch for plugin panels.
+ * Host-side permission check and RPC dispatch for plugin UI (panels and chat
+ * blocks).
  *
  * Plugin code runs in a sandboxed iframe (opaque origin) and can only reach the
  * hub through this bridge. Every method checks the permissions the user
- * actually granted on the hub before calling the authenticated API client.
+ * actually granted on the hub before calling the authenticated API client or
+ * touching the host composer.
  */
 
 import type { ApiClient } from "#lib/api/client.ts";
-import type { PluginSummary } from "#lib/generated/bindings.ts";
+import type { JsonValue, PluginSummary } from "#lib/generated/bindings.ts";
 
 export type PluginRpcOutcome =
   | { ok: true; result: unknown }
   | { ok: false; error: { code: string; message: string } };
 
-export type PluginBridgeClient = Pick<ApiClient, "pluginKvGet" | "pluginKvSet" | "sessions">;
+export type PluginBridgeClient = Pick<
+  ApiClient,
+  "pluginKvGet" | "pluginKvSet" | "sessions" | "pluginRpc"
+>;
+
+export interface PluginRpcOptions {
+  /** Queues reply text into the current session composer (`composer.queue`). */
+  queueComposerReply?: (text: string) => void;
+}
 
 const STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const RPC_METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const MAX_SESSIONS_LIMIT = 50;
 const DEFAULT_SESSIONS_LIMIT = 20;
+const MAX_COMPOSER_QUEUE_TEXT_LEN = 8000;
 
 function failure(code: string, message: string): PluginRpcOutcome {
   return { ok: false, error: { code, message } };
@@ -25,6 +37,13 @@ function failure(code: string, message: string): PluginRpcOutcome {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Normalizes a bridge payload to a JSON value across the postMessage boundary. */
+function normalizeJson(value: unknown): JsonValue {
+  const encoded = JSON.stringify(value === undefined ? null : value);
+  if (encoded === undefined) return null;
+  return JSON.parse(encoded) as JsonValue;
 }
 
 /** Whether the user granted `permission` to this plugin. */
@@ -44,12 +63,17 @@ function requirePermission(plugin: PluginSummary, permission: string): PluginRpc
  * - `storage.get { key }` / `storage.set { key, value }` require `storage`
  * - `sessions.list { limit? }` requires `sessions.read` and returns only
  *   summary fields (session id, title, status, agent id, update time)
+ * - `worker.call { method, params? }` requires a declared worker and
+ *   `background`; forwards to the hub RPC endpoint
+ * - `composer.queue { text }` requires `composer.queue` and an active
+ *   session composer in the host view
  */
 export async function handlePluginRpc(
   plugin: PluginSummary,
   client: PluginBridgeClient,
   method: string,
   params: unknown,
+  options: PluginRpcOptions = {},
 ): Promise<PluginRpcOutcome> {
   if (params !== undefined && !isRecord(params)) {
     return failure("INVALID_REQUEST", "params must be an object");
@@ -102,6 +126,42 @@ export async function handlePluginRpc(
         })),
       };
     }
+    case "worker.call": {
+      if (plugin.manifest.worker == null) {
+        return failure("METHOD_NOT_FOUND", "plugin has no worker");
+      }
+      const denied = requirePermission(plugin, "background");
+      if (denied) return denied;
+      const workerMethod = input.method;
+      if (typeof workerMethod !== "string" || !RPC_METHOD_PATTERN.test(workerMethod)) {
+        return failure("INVALID_REQUEST", "invalid worker method");
+      }
+      const response = await client.pluginRpc(plugin.manifest.id, {
+        method: workerMethod,
+        params: normalizeJson(input.params ?? null),
+      });
+      return { ok: true, result: response.result };
+    }
+    case "composer.queue": {
+      const denied = requirePermission(plugin, "composer.queue");
+      if (denied) return denied;
+      const text = input.text;
+      if (
+        typeof text !== "string" ||
+        text.trim() === "" ||
+        text.length > MAX_COMPOSER_QUEUE_TEXT_LEN
+      ) {
+        return failure(
+          "INVALID_REQUEST",
+          `text must be a non-empty string within ${MAX_COMPOSER_QUEUE_TEXT_LEN} characters`,
+        );
+      }
+      if (options.queueComposerReply === undefined) {
+        return failure("INVALID_CONTEXT", "composer is not available in this view");
+      }
+      options.queueComposerReply(text);
+      return { ok: true, result: null };
+    }
     default:
       return failure("METHOD_NOT_FOUND", `unknown method: ${method}`);
   }
@@ -115,9 +175,10 @@ export async function dispatchPluginRpc(
   client: PluginBridgeClient,
   method: string,
   params: unknown,
+  options: PluginRpcOptions = {},
 ): Promise<PluginRpcOutcome> {
   try {
-    return await handlePluginRpc(plugin, client, method, params);
+    return await handlePluginRpc(plugin, client, method, params, options);
   } catch (error) {
     return failure("HOST_ERROR", error instanceof Error ? error.message : String(error));
   }

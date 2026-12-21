@@ -151,25 +151,37 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 ### 3.3 プラグインホスト（ハブ専用）
 
 プラグインはハブの `設定 > Hub > Plugins`（`/settings/hub/plugins`）でローカル
-ディレクトリのパスを検査し、要求権限を確認・取捨してインストールする。管理画面では
-有効化 / 無効化、付与権限の変更、アンインストールができる。`ui.panel` を付与された
-有効なプラグインはサイドバーの **More** メニューに項目を追加し、
+ディレクトリのパスを検査し、宣言から導出された要求権限を確認・取捨してインストールする。
+管理画面では有効化 / 無効化、付与権限の変更、アンインストールができる。`ui.panel` を
+付与された有効なプラグインはサイドバーの **More** メニューに項目を追加し、
 `/plugins/[plugin_id]` でパネルを開く。
 
-- **描画境界**: プラグインの `index.html` はホストが認証付き API で取得し、
-  `sandbox="allow-scripts"`（`allow-same-origin` なし）の iframe に `srcdoc` で
-  渡す。CSP（`default-src 'none'; connect-src 'none'`）を meta として注入し、
+- **描画境界**: プラグインの UI エントリ（既定 `index.html`）はホストが認証付き
+  API で取得し、`sandbox="allow-scripts"`（`allow-same-origin` なし）の iframe に
+  `srcdoc` で渡す。CSP（`default-src 'none'; connect-src 'none'`）を meta として注入し、
   semantic CSS 変数をコピーする。iframe は opaque origin なのでハブの
   Cookie / トークン / same-origin JS に触れられない。
+- **Generative UI（チャット埋め込み）**: アシスタント本文のフェンス文字列のうち、
+  有効なプラグインが `ui.chat_blocks` で宣言しユーザーが `ui.chat_block` を付与した
+  言語（例: `ui`）だけをホストが切り出し、同じ UI を埋め込み iframe として
+  タイムラインに描画する。未完了のフェンスは Markdown のまま表示し、完了後に
+  切り替える。初期化メッセージには `context.sessionId` と
+  `context.chatBlock { language, source, title }` を渡し、iframe は
+  `fxg-plugin:resize { height }` で高さを通知できる（ホスト側で clamp）。
 - **ホストブリッジ**: 親は `MessageChannel` の port を初期化メッセージで渡し、
   プラグインは `storage.get` / `storage.set`（`storage`）、`sessions.list`
-  （`sessions.read`）だけを呼べる。ホストは呼び出しごとにそのプラグインの付与権限を
-  検査し、未付与は `PERMISSION_DENIED` を返す。`sessions.list` はセッションの
-  要約フィールドだけを返す。初期化メッセージにはプラグインの表示情報と付与権限を含める。
+  （`sessions.read`）、`worker.call`（宣言 worker と `background`）、
+  `composer.queue`（`composer.queue`、セッション文脈のあるビューのみ）を呼べる。
+  ホストは呼び出しごとにそのプラグインの付与権限を検査し、未付与は
+  `PERMISSION_DENIED` を返す。`sessions.list` はセッションの要約フィールドだけを
+  返す。`composer.queue` は返信テキストをコンポーザーの下書きへ追記するだけで、
+  送信はユーザーが行う。初期化メッセージにはプラグインの表示情報・付与権限・
+  セッション / chat block 文脈を含める。
 - **管理 UI**: インストール前の検査（inspect）でマニフェストの要求権限を表示し、
-  既定で全選択・個別解除できる。背景 runtime / 購読イベント / フックもプレビューに
-  表示する。インストール済み一覧では権限のチェックを切り替えられ、変更は即座に
-  ハブへ保存されて worker の再起動または次のパネル描画から反映される。
+  既定で全選択・個別解除できる。UI エントリ / chat block 言語 / worker runtime /
+  購読イベント / フックもプレビューに表示する。インストール済み一覧では権限の
+  チェックを切り替えられ、変更は即座にハブへ保存されて worker の再起動または
+  次のパネル・chat block 描画から反映される。
 
 ---
 

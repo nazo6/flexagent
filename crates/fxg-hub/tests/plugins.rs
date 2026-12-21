@@ -7,8 +7,9 @@ use fxg_protocol::client_api::SendPromptRequest;
 use fxg_protocol::common::{ClientSource, CommandResult, PromptInput};
 use fxg_protocol::paths::{Paths, Role};
 use fxg_protocol::plugin::{
-    PluginHook, PluginInstallRequest, PluginKvGetResponse, PluginListResponse, PluginManifest,
-    PluginPermission, PluginRuntimeKind, PluginSummary, PluginUpdateRequest,
+    PluginHook, PluginInspectResponse, PluginInstallRequest, PluginKvGetResponse,
+    PluginListResponse, PluginPermission, PluginRpcRequest, PluginRpcResponse, PluginRuntimeKind,
+    PluginSummary, PluginUpdateRequest,
 };
 use reqwest::{Method, StatusCode, header};
 
@@ -21,8 +22,8 @@ const MANIFEST_JSON: &str = r#"{
   "version": "0.1.0",
   "api_version": 1,
   "description": "PoC plugin",
-  "permissions": ["ui.panel", "sessions.read", "storage"],
-  "ui": { "title": "Hello" }
+  "ui": { "title": "Hello" },
+  "capabilities": { "sessions": ["read"], "storage": true }
 }"#;
 
 async fn start_hub() -> (tempfile::TempDir, Hub) {
@@ -88,9 +89,25 @@ async fn plugin_lifecycle_enforces_permissions_and_serves_isolated_ui() {
     )
     .await;
     assert_eq!(inspect.status(), StatusCode::OK);
-    let manifest: PluginManifest = inspect.json().await.expect("manifest");
+    let inspected: PluginInspectResponse = inspect.json().await.expect("inspect response");
+    let manifest = &inspected.manifest;
     assert_eq!(manifest.id.as_str(), "hello");
-    assert_eq!(manifest.permissions.len(), 3);
+    assert_eq!(inspected.requested_permissions.len(), 3);
+    assert!(
+        inspected
+            .requested_permissions
+            .contains(&PluginPermission::UiPanel)
+    );
+    assert!(
+        inspected
+            .requested_permissions
+            .contains(&PluginPermission::SessionsRead)
+    );
+    assert!(
+        inspected
+            .requested_permissions
+            .contains(&PluginPermission::Storage)
+    );
 
     // A permission that the manifest did not request is rejected.
     let bad_grant = request(
@@ -317,6 +334,141 @@ async fn plugin_lifecycle_enforces_permissions_and_serves_isolated_ui() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn genui_chat_block_manifest_derives_permissions_and_serves_ui() {
+    let (home, server) = start_hub().await;
+    let token = auth_token(&home);
+    let http = reqwest::Client::new();
+    let base = format!("http://{}", server.listen_addr());
+    let source = tempfile::tempdir().expect("plugin dir");
+    std::fs::write(
+        source.path().join("plugin.json"),
+        r#"{
+  "id": "genui",
+  "name": "Generative UI",
+  "version": "0.1.0",
+  "api_version": 1,
+  "ui": {
+    "title": "Generative UI",
+    "entry": "index.html",
+    "chat_blocks": [{ "language": "ui", "title": "Card" }]
+  },
+  "capabilities": { "storage": true, "composer": ["queue"] }
+}"#,
+    )
+    .expect("write manifest");
+    std::fs::write(source.path().join("index.html"), UI_HTML).expect("write html");
+    let path = source.path().to_string_lossy().into_owned();
+
+    let inspect = request(
+        &http,
+        Method::POST,
+        format!("{base}/api/v1/plugins/inspect"),
+        &token,
+        Some(&fxg_protocol::plugin::PluginInspectRequest { path: path.clone() }),
+    )
+    .await;
+    assert_eq!(inspect.status(), StatusCode::OK);
+    let inspected: PluginInspectResponse = inspect.json().await.expect("inspect");
+    assert_eq!(
+        inspected.requested_permissions,
+        vec![
+            PluginPermission::UiPanel,
+            PluginPermission::UiChatBlock,
+            PluginPermission::Storage,
+            PluginPermission::ComposerQueue,
+        ]
+    );
+
+    let install = request(
+        &http,
+        Method::POST,
+        format!("{base}/api/v1/plugins/install"),
+        &token,
+        Some(&PluginInstallRequest {
+            path: path.clone(),
+            granted_permissions: vec![
+                PluginPermission::UiChatBlock,
+                PluginPermission::ComposerQueue,
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(install.status(), StatusCode::CREATED);
+    let summary: PluginSummary = install.json().await.expect("summary");
+    assert_eq!(
+        summary.granted_permissions,
+        vec![
+            PluginPermission::UiChatBlock,
+            PluginPermission::ComposerQueue
+        ]
+    );
+
+    // Chat-block permission alone is enough to fetch the shared UI document.
+    let ui = request(
+        &http,
+        Method::GET,
+        format!("{base}/api/v1/plugins/genui/ui"),
+        &token,
+        None::<&()>,
+    )
+    .await;
+    assert_eq!(ui.status(), StatusCode::OK);
+
+    // A second plugin cannot claim the same fence language.
+    let duplicate = tempfile::tempdir().expect("plugin dir");
+    std::fs::write(
+        duplicate.path().join("plugin.json"),
+        r#"{
+  "id": "genui-two",
+  "name": "Generative UI Two",
+  "version": "0.1.0",
+  "api_version": 1,
+  "ui": {
+    "title": "Generative UI Two",
+    "chat_blocks": [{ "language": "ui" }]
+  }
+}"#,
+    )
+    .expect("write manifest");
+    std::fs::write(duplicate.path().join("index.html"), UI_HTML).expect("write html");
+    let duplicate_install = request(
+        &http,
+        Method::POST,
+        format!("{base}/api/v1/plugins/install"),
+        &token,
+        Some(&PluginInstallRequest {
+            path: duplicate.path().to_string_lossy().into_owned(),
+            granted_permissions: vec![PluginPermission::UiChatBlock],
+        }),
+    )
+    .await;
+    assert_eq!(duplicate_install.status(), StatusCode::BAD_REQUEST);
+
+    // Revoking ui.chat_block blocks UI delivery again.
+    let update = request(
+        &http,
+        Method::PATCH,
+        format!("{base}/api/v1/plugins/genui"),
+        &token,
+        Some(&PluginUpdateRequest {
+            enabled: None,
+            granted_permissions: Some(vec![PluginPermission::ComposerQueue]),
+        }),
+    )
+    .await;
+    assert_eq!(update.status(), StatusCode::OK);
+    let denied_ui = request(
+        &http,
+        Method::GET,
+        format!("{base}/api/v1/plugins/genui/ui"),
+        &token,
+        None::<&()>,
+    )
+    .await;
+    assert_eq!(denied_ui.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn quickjs_background_plugin_starts_and_blocks_prompts() {
     let (home, server) = start_hub().await;
     let token = auth_token(&home);
@@ -330,9 +482,12 @@ async fn quickjs_background_plugin_starts_and_blocks_prompts() {
   "name": "QuickJS Blocker",
   "version": "0.1.0",
   "api_version": 1,
-  "permissions": ["background", "storage", "hooks.prompt.before_send"],
-  "runtime": { "kind": "quickjs", "entry": "worker.js" },
-  "hooks": ["prompt.before_send"]
+  "worker": {
+    "runtime": "quickjs",
+    "entry": "worker.js",
+    "hooks": ["prompt.before_send"]
+  },
+  "capabilities": { "storage": true }
 }"#,
     )
     .expect("write manifest");
@@ -346,6 +501,11 @@ function onPromptBeforeSend(prompt) {
   }
   return { allow: true };
 }
+fxg.rpc.handle("record_choice", function (params) {
+  const count = (fxg.storage.get("choice_count") ?? 0) + 1;
+  fxg.storage.set("choice_count", count);
+  return { count: count, label: params.label };
+});
 "#,
     )
     .expect("write script");
@@ -368,15 +528,25 @@ function onPromptBeforeSend(prompt) {
     .await;
     assert_eq!(installed.status(), StatusCode::CREATED);
     let summary: PluginSummary = installed.json().await.expect("summary");
-    assert_eq!(
+    let worker = summary.manifest.worker.as_ref().expect("worker");
+    assert_eq!(worker.runtime, PluginRuntimeKind::QuickJs);
+    assert_eq!(worker.entry, "worker.js");
+    assert_eq!(worker.hooks, vec![PluginHook::PromptBeforeSend]);
+    assert!(
         summary
-            .manifest
-            .runtime
-            .as_ref()
-            .map(|runtime| &runtime.kind),
-        Some(&PluginRuntimeKind::QuickJs)
+            .requested_permissions
+            .contains(&PluginPermission::Background)
     );
-    assert_eq!(summary.manifest.hooks, vec![PluginHook::PromptBeforeSend]);
+    assert!(
+        summary
+            .requested_permissions
+            .contains(&PluginPermission::Storage)
+    );
+    assert!(
+        summary
+            .requested_permissions
+            .contains(&PluginPermission::HooksPromptBeforeSend)
+    );
 
     // The QuickJS worker starts in the background and runs its top-level script.
     let mut started = false;
@@ -399,6 +569,26 @@ function onPromptBeforeSend(prompt) {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(started, "QuickJS worker did not run the startup script");
+
+    let rpc = request(
+        &http,
+        Method::POST,
+        format!("{base}/api/v1/plugins/quickjs-blocker/rpc"),
+        &token,
+        Some(&PluginRpcRequest {
+            method: "record_choice".to_owned(),
+            params: fxg_protocol::common::RawJson::new(serde_json::json!({
+                "label": "Ship it"
+            })),
+        }),
+    )
+    .await;
+    assert_eq!(rpc.status(), StatusCode::OK);
+    let rpc: PluginRpcResponse = rpc.json().await.expect("rpc response");
+    assert_eq!(
+        rpc.result.into_inner(),
+        serde_json::json!({ "count": 1, "label": "Ship it" })
+    );
 
     let blocked = request(
         &http,

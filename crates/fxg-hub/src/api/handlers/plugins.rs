@@ -8,7 +8,7 @@ use axum::{Extension, Json};
 use fxg_protocol::PluginId;
 use fxg_protocol::plugin::{
     PluginInspectRequest, PluginInstallRequest, PluginKvGetResponse, PluginKvSetRequest,
-    PluginListResponse, PluginUpdateRequest,
+    PluginListResponse, PluginRpcRequest, PluginUpdateRequest,
 };
 
 use crate::api::{ApiError, ApiState, ClientInfo};
@@ -134,6 +134,22 @@ pub(crate) async fn plugin_kv_set(
         .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// `POST /api/v1/plugins/{plugin_id}/rpc`
+pub(crate) async fn plugin_rpc(
+    State(state): State<ApiState>,
+    UrlPath(plugin_id): UrlPath<String>,
+    Json(request): Json<PluginRpcRequest>,
+) -> Response {
+    match state
+        .hub
+        .plugin_rpc(&PluginId::new(plugin_id), &request)
+        .await
+    {
+        Ok(response) => Json(response).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
