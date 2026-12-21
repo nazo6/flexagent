@@ -75,7 +75,8 @@ PC ブラウザと PWA を単一 SPA で提供するため、レイアウトの�
 | `/external`                                               | エージェント側の既存セッション一覧と取り込み                                                                                                                                                                      |
 | `/search`                                                 | FTS5 全文検索（3 文字以上または LIKE フォールバック、`?seq=` で該当イベントへ）                                                                                                                                   |
 | `/projects/[project_key]/workspaces/[node_id]/[path_key]` | 正規の Workspace ワークベンチ。`?session=` で対象 chat タブ、`?seq=` で該当イベントを開き、`?new=1` で新規セッションのドラフトビューを開く（保存済みのペイン構成を復元。復元だけでは URL を書き換えない）         |
-| `/settings/hub/[tab]`                                     | Hub スコープ設定（`general`, `process`, `tokens`, `audit`）                                                                                                                                                       |
+| `/settings/hub/[tab]`                                     | Hub スコープ設定（`general`, `process`, `tokens`, `plugins`, `audit`）                                                                                                                                            |
+| `/plugins/[plugin_id]`                                    | ハブにインストールされ有効なプラグインの UI パネル（サンドボックス iframe）。                                                                                                                                     |
 | `/settings/nodes/[node_id]/[tab]`                         | Node スコープ設定（`general`, `process`, `pairing`, `agents`, `audit`）                                                                                                                                           |
 | `/settings/browser/[tab]`                                 | Browser スコープ設定（`appearance`, `notifications`）                                                                                                                                                             |
 
@@ -146,6 +147,28 @@ Settings 画面の中間パス（`/settings`, `/settings/hub`, `/settings/nodes`
 5. **Problem center & 接続スイッチャー**:
    - ブラウザで収集したエラー / 警告はサイドバー下部・モバイルヘッダーの件数バッジから開く **Problem center** シートに集約し、レイアウトを押し下げない。
    - 接続先バッジはハブへの接続状態を表示し、緊急停止（Kill Switch）は Hub 設定の Process タブに配置する。
+
+### 3.3 プラグインホスト（ハブ専用）
+
+プラグインはハブの `設定 > Hub > Plugins`（`/settings/hub/plugins`）でローカル
+ディレクトリのパスを検査し、要求権限を確認・取捨してインストールする。管理画面では
+有効化 / 無効化、付与権限の変更、アンインストールができる。`ui.panel` を付与された
+有効なプラグインはサイドバーの **More** メニューに項目を追加し、
+`/plugins/[plugin_id]` でパネルを開く。
+
+- **描画境界**: プラグインの `index.html` はホストが認証付き API で取得し、
+  `sandbox="allow-scripts"`（`allow-same-origin` なし）の iframe に `srcdoc` で
+  渡す。CSP（`default-src 'none'; connect-src 'none'`）を meta として注入し、
+  semantic CSS 変数をコピーする。iframe は opaque origin なのでハブの
+  Cookie / トークン / same-origin JS に触れられない。
+- **ホストブリッジ**: 親は `MessageChannel` の port を初期化メッセージで渡し、
+  プラグインは `storage.get` / `storage.set`（`storage`）、`sessions.list`
+  （`sessions.read`）だけを呼べる。ホストは呼び出しごとにそのプラグインの付与権限を
+  検査し、未付与は `PERMISSION_DENIED` を返す。`sessions.list` はセッションの
+  要約フィールドだけを返す。初期化メッセージにはプラグインの表示情報と付与権限を含める。
+- **管理 UI**: インストール前の検査（inspect）でマニフェストの要求権限を表示し、
+  既定で全選択・個別解除できる。インストール済み一覧では権限のチェックを切り替え
+  られ、変更は即座にハブへ保存されて次のパネル描画から反映される。
 
 ---
 

@@ -492,3 +492,17 @@ Web PTY（対話シェル起動）は権限が強い操作ですが、ハブ / �
   - ハブ経由の操作は `hub.db`、ノードが受けた操作（ハブからリレーされた
     RPC・コマンド）は実行ノードの `node.db` にも記録します。参照はハブの
     `/api/v1/audit/logs` と `/api/v1/nodes/{node_id}/audit/logs` から行います。
+
+### 6.6 プラグインの権限境界（ハブ専用）
+
+- プラグインはハブだけにインストールし、ノードには配布・同期しない。台帳と
+  付与権限は `hub.db`、実体は `<data>/hub/plugins/<id>/` にある。
+- プラグイン UI はホストの DOM / JS コンテキストに読み込まず、
+  `sandbox="allow-scripts"`（same-origin なし）の iframe で実行する。これにより
+  opaque origin となり、ハブの認証 Cookie・トークン・same-origin API に直接
+  アクセスできない。
+- ハブ API へ到達できるのはホスト側の認証済みクライアントだけであり、プラグインは
+  `MessageChannel` 上の RPC でホストに依頼する。ホストは呼び出しごとに、ハブが
+  保存している付与権限（マニフェスト要求権限の部分集合）を検査する。UI 配信と
+  KV はサーバー側でも付与権限と有効状態を検査し、iframe には CSP
+  （`connect-src 'none'` 等）を適用する。

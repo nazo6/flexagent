@@ -48,6 +48,15 @@
   - プロジェクト同一性は `project_path_links` → Git リモート → `local:` の順で
     解決し、表示名は自動導出する。Worktree の作成先は
     `<data>/node/worktrees/{project}/{branch}` に固定。
+- **プラグインはハブ専用**:
+  - プラグインはハブだけにインストールし、ノードには配布・同期しない。
+    台帳・付与権限・専用 KV は `hub.db`（`plugins` / `plugin_kv`）、実体は
+    `<data>/hub/plugins/<id>/`（`plugin.json` + 自己完結の `index.html`）。
+  - UI は same-origin JS として読み込まず、`sandbox="allow-scripts"` の iframe
+    （opaque origin）+ ホストの `MessageChannel` RPC で描画し、呼び出しごとに
+    ハブが保存する付与権限をホスト側で検査する。詳細:
+    [`docs/07-web-ui-and-pwa.md`](docs/07-web-ui-and-pwa.md) §3.3・
+    [`docs/01-architecture-and-sync.md`](docs/01-architecture-and-sync.md) §6.6。
 - **セキュリティ原則**:
   - `fxg node start` の制御 API は既定で `127.0.0.1:7860` にバインドする
     （`--listen` / `--port` / `node.toml` / `FXG_NODE_LISTEN_ADDR` で明示的に変更可能）。
@@ -73,7 +82,7 @@
     用）、ローカル PATH 実行
   - `fxg-node`: ノード (ループバック HTTP 制御 API、Outbox 同期、Git
     Worktree 管理、ACP ネイティブ Fork/Resume)
-  - `fxg-hub`: ハブ (Axum Client REST/WS/PTY WS・静的UI配信・Node Hub・VAPID Web Push・監査ログ)
+  - `fxg-hub`: ハブ (Axum Client REST/WS/PTY WS・静的UI配信・Node Hub・VAPID Web Push・監査ログ・プラグイン配信/権限)
   - `fxg-cli`: `fxg` バイナリエントリポイント (`fxg hub web` で Web UI
     をブラウザで自動オープン)
 - **Frontend (`ui/`)**:
